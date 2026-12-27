@@ -110,7 +110,7 @@
   --filter-border: var(--input);
   --hero: #4b49d1;
   --hero-text: #ffffff;
-  --mint: #62ead0;
+  --hero-highlight: #62ead0;
   --panel: white;
   --filter-selected: #ededff;
   --panel-shadow: #24256308;
@@ -213,7 +213,7 @@
   --filter-border: var(--input);
   --hero: #4b49d1;
   --hero-text: #ffffff;
-  --mint: #62ead0;
+  --hero-highlight: #62ead0;
   --panel: var(--card);
   --filter-selected: #302f55;
   --panel-shadow: #08091c40;
@@ -259,9 +259,66 @@
   --requirement-link: #c3bfff;
 }
 
+:root {
+  --hero-track: #ffffff30;
+  --legend-track: color-mix(in srgb, var(--primary) 30%, var(--background));
+}
+
+/* Indigo uses the original theme palettes above. The other accents share these tints. */
+.accent-swatch[data-swatch=indigo] { --accent-light: #4b49d1; --accent-dark: #bebaff; }
+:root[data-accent=pink], .accent-swatch[data-swatch=pink] { --accent-light: #b8236f; --accent-dark: #ffaed2; }
+:root[data-accent=blue], .accent-swatch[data-swatch=blue] { --accent-light: #1a5fc4; --accent-dark: #a8ccff; }
+:root[data-accent=green], .accent-swatch[data-swatch=green] { --accent-light: #0a6b4b; --accent-dark: #86dfb9; }
+:root[data-accent=orange], .accent-swatch[data-swatch=orange] { --accent-light: #a84300; --accent-dark: #ffbf94; }
+
+:root[data-accent]:not([data-accent=indigo]) {
+  --primary: light-dark(var(--accent-light), var(--accent-dark));
+  --primary-foreground: light-dark(#ffffff, #17181d);
+  --hover-base: light-dark(#000000, #ffffff);
+  --primary-hover: color-mix(in srgb, var(--primary) 86%, var(--hover-base));
+  --hero: var(--accent-light);
+  --hero-highlight: color-mix(in srgb, var(--hero) 10%, white);
+  --hero-track: color-mix(in srgb, var(--hero) 75%, black);
+  --filter-selected: color-mix(in srgb, var(--primary) 10%, var(--card));
+  --current-day: var(--filter-selected);
+  --upcoming: color-mix(in srgb, var(--primary) 5%, var(--card));
+  --upcoming-selected: var(--filter-selected);
+  --track: color-mix(in srgb, var(--primary) 18%, var(--card));
+  --card-hover: var(--primary);
+  --requirement-link: color-mix(in srgb, var(--primary) 85%, var(--foreground));
+  --more-events: var(--requirement-link);
+  --task-project: var(--requirement-link);
+  --progress-text: color-mix(in srgb, var(--primary) 30%, var(--foreground));
+  --weekday: var(--progress-text);
+  --event-text: var(--foreground);
+  --calendar-task: var(--upcoming);
+  --calendar-task-text: var(--progress-text);
+  --upcoming-text: var(--progress-text);
+  --lane-text: var(--progress-text);
+  --drag-handle: var(--muted-foreground);
+  --shadow-tint: color-mix(in srgb, var(--hero) 25%, black);
+  --panel-shadow: color-mix(in srgb, var(--shadow-tint) 10%, transparent);
+  --card-shadow: var(--panel-shadow);
+  --drag-shadow: color-mix(in srgb, var(--shadow-tint) 35%, transparent);
+  --overlay: color-mix(in srgb, var(--shadow-tint) 55%, transparent);
+  --confetti-mid: color-mix(in srgb, var(--accent-light), var(--accent-dark));
+  --confetti-deep: var(--accent-light);
+}
+
+:root[data-accent]:not([data-accent=indigo]) .next-deadline {
+  --focus-ring: var(--hero-text);
+}
+
+.accent-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: light-dark(var(--accent-light), var(--accent-dark));
+}
+
 body { font-size: 14px; }
 button:not(:disabled) { cursor: pointer; }
-:focus-visible { outline: 2px solid var(--primary) !important; outline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--focus-ring, var(--ring)) !important; outline-offset: 3px; }
 svg { flex-shrink: 0; }
 .shell h1, .shell h2 { font-weight: 700; line-height: 1.2; }
 .shell h1 { font-size: 26px; }
@@ -396,7 +453,7 @@ input[type=radio] { accent-color: var(--primary); width: 17px; height: 17px; }
   background: var(--sidebar); border-right: 1px solid var(--border); padding: 16px 10px;
 }
 .brand { padding: 0 9px 16px; font-size: 17px; font-weight: 700; }
-.brand span { width: 22px; height: 22px; border-radius: 7px; background: var(--hero); box-shadow: inset 0 -8px var(--mint); }
+.brand span { width: 22px; height: 22px; border-radius: 7px; background: #4b49d1; box-shadow: inset 0 -8px #62ead0; }
 .rail nav { margin-top: 12px; }
 .rail .areas { overflow-y: auto; margin-top: 0; padding: 4px; margin-inline: -4px; }
 .rail header { display: flex; align-items: center; justify-content: space-between; margin: 16px 0 0 10px; color: var(--muted-foreground); font-size: 13px; }

@@ -3,6 +3,7 @@ import { getMessages, type Language } from "../i18n/messages";
 import { translateNotifications } from "../i18n/notifications";
 
 export const views = ["list", "board", "timeline", "calendar"] as const;
+export const accents = ["indigo", "pink", "blue", "green", "orange"] as const;
 export const groups = ["starred", "overdue", "due_today", "upcoming", "done_today"] as const;
 export type Group = typeof groups[number];
 
@@ -12,10 +13,11 @@ export interface Settings {
   view: typeof views[number];
   hideDone: boolean;
   theme: "light" | "dark";
+  accent: typeof accents[number];
 }
 
 const key = "pimp.settings";
-const defaults: Settings = { language: "tr", folded: [], theme: "light", view: "list", hideDone: false };
+const defaults: Settings = { language: "tr", folded: [], theme: "light", accent: "indigo", view: "list", hideDone: false };
 
 export function readSettings(): Settings {
   try {
@@ -24,6 +26,7 @@ export function readSettings(): Settings {
       language: stored?.language === "en" ? "en" : defaults.language,
       folded: Array.isArray(stored?.folded) ? groups.filter(group => stored.folded.includes(group)) : [],
       theme: stored?.theme === "dark" ? "dark" : defaults.theme,
+      accent: accents.find(accent => accent === stored?.accent) ?? defaults.accent,
       view: views.find(view => view === stored?.view) ?? defaults.view,
       hideDone: stored?.hideDone === true,
     };
@@ -34,6 +37,10 @@ export function readSettings(): Settings {
 
 export function applyTheme(theme: Settings["theme"]) {
   document.documentElement.classList.toggle("dark", theme === "dark");
+}
+
+export function applyAccent(accent: Settings["accent"]) {
+  document.documentElement.dataset.accent = accent;
 }
 
 export function applyLanguage(language: Language) {
@@ -51,6 +58,7 @@ const Context = createContext<{
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState(readSettings);
   useLayoutEffect(() => applyTheme(settings.theme), [settings.theme]);
+  useLayoutEffect(() => applyAccent(settings.accent), [settings.accent]);
   useLayoutEffect(() => applyLanguage(settings.language), [settings.language]);
 
   function update(patch: Partial<Settings>) {

@@ -149,6 +149,8 @@ export const en = {
   tasks: "Tasks",
   tasksCompleted: "Tasks completed",
   theme: "Theme",
+  accentColor: "Accent color",
+  accents: { indigo: "Indigo", pink: "Pink", blue: "Blue", green: "Green", orange: "Orange" },
   time: "Time",
   timeMissing: "no time set",
   timePlaceholder: "HH:MM",

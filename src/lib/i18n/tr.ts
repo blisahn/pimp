@@ -148,6 +148,8 @@ export const tr = {
   tasks: "Görevler",
   tasksCompleted: "Tamamlanan görevler",
   theme: "Tema",
+  accentColor: "Vurgu rengi",
+  accents: { indigo: "Mor", pink: "Pembe", blue: "Mavi", green: "Yeşil", orange: "Turuncu" },
   time: "Saat",
   timeMissing: "saat belirtilmemiş",
   timePlaceholder: "SS:DD",

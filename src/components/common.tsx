@@ -152,7 +152,7 @@ export function useCelebration(done: number, total: number) {
   return celebrating;
 }
 
-const confetti = ["var(--mint)", "var(--primary)", "var(--label-4)", "var(--label-3)"];
+const confetti = ["var(--hero-highlight)", "var(--primary)", "var(--confetti-mid, var(--label-4))", "var(--confetti-deep, var(--label-3))"];
 
 export function CompletionRing({ done, total, label, celebrating }: {
   done: number; total: number; label: string; celebrating: boolean;

@@ -34,7 +34,7 @@
 .next-list button > :last-child:not(:first-child) { flex: none; }
 .next-list small { display: block; font-weight: 400; }
 .next-deadline.empty { justify-content: center; align-items: center; text-align: center; }
-.next-deadline.empty > svg { color: var(--mint); }
+.next-deadline.empty > svg { color: var(--hero-highlight); }
 .next-deadline.empty .next-list { width: 100%; margin-top: 0; }
 .next-deadline.empty .next-list button { justify-content: center; }
 .stage-counts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 28px; margin-top: 8px; }
@@ -42,8 +42,8 @@
 .next-deadline strong { display: block; font-size: 21px; line-height: 1.15; }
 .days-left { margin-top: auto; font-size: 17px; }
 .days-left b { font-size: min(84px, 30cqi); line-height: .95; letter-spacing: -.05em; }
-.next-deadline .track { flex: none; height: 9px; background: #ffffff30; }
-.next-deadline .track > span { background: var(--mint); transition: width .25s; }
+.next-deadline .track { flex: none; height: 9px; background: var(--hero-track); }
+.next-deadline .track > span { background: var(--hero-highlight); transition: width .25s; }
 .today { position: relative; grid-area: 1 / 2 / 3 / 3; }
 .today header { margin-bottom: 6px; }
 .today .today-task {
@@ -58,7 +58,7 @@
 .today-task > span { font-weight: 510; }
 .today-task > small { gap: 4px; }
 .today-task > [aria-pressed] { grid-area: 1 / 4 / 3 / 5; }
-.today-task > small:last-child { grid-column: 2 / 4; color: var(--violet); }
+.today-task > small:last-child { grid-column: 2 / 4; color: var(--task-project, var(--violet)); }
 .group-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 0; font-weight: 600; }
 /* Same column as the stars below. */
 .group-toggle svg { margin: 0 4px 0 auto; width: 24px; height: 24px; border: 1px solid var(--border); border-radius: 6px; padding: 3px; }

@@ -32,6 +32,7 @@ beforeEach(() => {
 afterEach(() => {
   localStorage.removeItem("pimp.settings");
   document.documentElement.classList.remove("dark");
+  delete document.documentElement.dataset.accent;
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -982,6 +983,39 @@ test("theme remains usable without storage", async () => {
   const user = await home();
   await user.click(screen.getByRole("button", { name: "Ayarlar" }));
   await user.click(screen.getByRole("radio", { name: "Koyu" }));
+  expect(document.documentElement.classList.contains("dark")).toBe(true);
+});
+
+test("accent radios apply the selection by keyboard and persist across mounts", async () => {
+  const user = await home();
+  const root = document.documentElement;
+  expect(root.dataset.accent).toBe("indigo");
+  await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  const group = within(screen.getByRole("group", { name: "Vurgu rengi" }));
+  expect(group.getAllByRole("radio").map(radio => radio.closest("label")?.textContent))
+    .toEqual(["Mor", "Pembe", "Mavi", "Yeşil", "Turuncu"]);
+  group.getByRole("radio", { name: "Mor", checked: true }).focus();
+  await user.keyboard("{ArrowRight}");
+  expect(group.getByRole("radio", { name: "Pembe", checked: true })).toBeTruthy();
+  expect(root.dataset.accent).toBe("pink");
+  expect(JSON.parse(localStorage.getItem("pimp.settings")!)).toMatchObject({ accent: "pink" });
+
+  await user.click(screen.getByRole("radio", { name: "English" }));
+  cleanup();
+  delete root.dataset.accent;
+  render(<App/>);
+  await user.click(await screen.findByRole("button", { name: "Settings" }));
+  const english = within(screen.getByRole("group", { name: "Accent color" }));
+  expect(english.getAllByRole("radio").map(radio => radio.closest("label")?.textContent))
+    .toEqual(["Indigo", "Pink", "Blue", "Green", "Orange"]);
+  expect(english.getByRole("radio", { name: "Pink", checked: true })).toBeTruthy();
+  expect(root.dataset.accent).toBe("pink");
+});
+
+test.each([{ accent: "purple" }, { accent: ["pink"] }, { accent: null }])("invalid settings %j fall back to indigo", async stored => {
+  localStorage.setItem("pimp.settings", JSON.stringify({ ...stored, theme: "dark" }));
+  await home();
+  expect(document.documentElement.dataset.accent).toBe("indigo");
   expect(document.documentElement.classList.contains("dark")).toBe(true);
 });
 

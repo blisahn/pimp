@@ -122,7 +122,7 @@ button.time-row:hover { background: var(--accent); }
 }
 .timeline-legend span { display: flex; align-items: center; gap: 8px; }
 .legend-bar { width: 26px; height: 10px; border-radius: 0 5px 5px 0;
-  background: linear-gradient(90deg, var(--primary) 50%, color-mix(in srgb, var(--primary) 30%, var(--background)) 0); }
+  background: linear-gradient(90deg, var(--primary) 50%, var(--legend-track) 0); }
 .legend-milestone { width: 9px; height: 9px; rotate: 45deg; background: var(--foreground); }
 .legend-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--primary); }
 .timeline h2 { padding-left: 14px; }
