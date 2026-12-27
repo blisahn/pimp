@@ -1,7 +1,7 @@
 # Product spec
 
 A local desktop app that shows the state of one person's projects, with shared
-tasks that count toward several cards. `pimp` is a working title.
+tasks that count toward several projects. `pimp` is a working title.
 
 The first real use is managing master's applications across several countries.
 Software project tracking comes later on the same core.
@@ -17,29 +17,37 @@ Software project tracking comes later on the same core.
 
 | Concept | Meaning |
 |---|---|
-| Project | Holds cards and its own ordered workflow columns |
-| Card | One application now; a feature or bug in a later template |
-| Task | A piece of work linked to one or many cards; completed once |
-| Deadline | Belongs to a card; a card can have several (application, referee) |
-| Label | "Waiting for reply" is a label, never a column |
-| Link | Official source or other URL on a card |
+| Area | Groups projects of one kind, e.g. "Master's 2027", and owns their ordered stages |
+| Project | One university program now; one app or product in a later software area |
+| Task | A piece of work linked to one or many projects; completed once |
+| Deadline | Belongs to a project; a project can have several (application, referee) |
+| Waiting | A note on a project about an expected reply; never a stage |
+| Link | Official source or other URL on a project |
 
 A deadline has a date, an optional time, an optional time zone, and a
 verified/unverified flag. Never invent a missing time or zone: show it as missing.
 Keep the original zone and also show the user's local time when it can be computed.
 
+A stage can be marked closed (Submitted, Decided). Project health, first match wins:
+
+1. **Done:** the stage is closed.
+2. **Late:** the next deadline has passed.
+3. **At risk:** 14 days or fewer remain and a task is open.
+4. **On track:** anything else. No deadline is shown as such.
+
 ## Version 1
 
-1. **Applications board.** Columns: Researching, Preparing, Submitted, Decided.
-   Cards show institution, country, days left, task progress (3/8), next step,
-   and waiting and unverified markers. Cards can be dragged between columns.
-2. **Calendar.** Month view with deadlines colored by country, plus a side panel
-   with today's work and upcoming deadlines.
-3. **Shared documents.** Each shared task, its state, and every card that needs it.
-   Program-specific documents stay on their own card.
+1. **Overview (home).** Every project with its stage, progress, next step, days left
+   and health, most urgent first.
+2. **Board.** Projects by stage: Researching, Preparing, Submitted, Decided. Drag to move.
+   Waiting and unverified markers are visible.
+3. **Calendar.** Month view with deadlines colored by country, plus a side panel with
+   today's work and upcoming deadlines.
+4. **Shared documents.** Each task linked to several projects, its state, and who needs it.
+5. **Project detail.** Edit tasks, deadlines, links, notes and the waiting note.
 
-Users can create, edit and delete projects, cards, tasks and deadlines. Columns
-can be added, renamed, reordered and removed. Data persists locally and works offline.
+Users can create, edit and delete areas, projects, tasks and deadlines. Stages can be
+added, renamed, reordered and removed. Data persists locally and works offline.
 The user's existing notes are imported locally; they never enter the repository.
 
 ## Look and feel

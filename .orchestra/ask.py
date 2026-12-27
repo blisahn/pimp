@@ -2,8 +2,9 @@
 """Send one message to Codex or Antigravity, print the reply and record both.
 
 The agent runs in its own worktree outside this repository, so ignored personal
-files are not there. Live activity goes to state/<agent>.log and the conversation
-to state/conversation.jsonl, which the tmux panes display.
+files are not there. Codex answers in the session open in its tmux pane when there is
+one (state/codex.live holds its id); otherwise it runs in the background. The
+conversation goes to state/conversation.jsonl, which the bottom pane displays.
 """
 import argparse
 import fcntl
@@ -14,11 +15,14 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / ".orchestra" / "state"
+CODEX_SESSIONS = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "sessions"
+START_SECONDS = 45  # how long an open Codex session may take to pick up a message
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
@@ -105,6 +109,52 @@ def read_agy(event, result):
     return ""
 
 
+def live_session():
+    """Return the id of the Codex session open in the tmux pane, or None."""
+    saved = STATE / "codex.live"
+    panes = subprocess.run(["tmux", "list-panes", "-a", "-F",
+                            "#{pane_dead} #{pane_current_command} #{@agent} #{session_name}"],
+                           capture_output=True, text=True).stdout.splitlines()
+    if saved.exists() and f"0 codex CODEX {ROOT.name}" in panes:
+        return saved.read_text().strip()
+    return None
+
+
+def ask_live(thread, message, minutes):
+    """Queue a message into the open session and wait for the end of its turn."""
+    path = next(CODEX_SESSIONS.rglob(f"*{thread}.jsonl"), None)
+    if path is None:
+        return None, f"No log found for Codex session {thread}."
+    text = f"[Claude] {message}"
+    with path.open(encoding="utf-8", errors="replace") as log:
+        log.seek(0, os.SEEK_END)
+        queued = subprocess.run(["codex", "queue", "--thread", thread, "--message", text],
+                                capture_output=True, text=True)
+        if queued.returncode:
+            return None, queued.stderr.strip()
+        started, turn, pending = time.monotonic(), None, ""
+        while time.monotonic() - started < minutes * 60:
+            pending += log.readline()
+            if not pending.endswith("\n"):
+                if turn is None and time.monotonic() - started > START_SECONDS:
+                    return None, ("Codex has not picked the message up; another session may be "
+                                  "open in its pane. It stays queued there, so do not resend it.")
+                time.sleep(0.5)
+                continue
+            payload = json.loads(pending).get("payload") or {}
+            pending = ""
+            item = payload.get("item") or {}
+            if item.get("type") == "UserMessage":
+                if "".join(c.get("text", "") for c in item.get("content", [])).strip() == text.strip():
+                    turn = payload.get("turn_id")
+            elif turn and payload.get("turn_id") == turn:
+                if payload.get("type") == "task_complete":
+                    return payload.get("last_agent_message"), None
+                if payload.get("type") == "turn_aborted":
+                    return None, "The turn was interrupted."
+    return None, f"No reply within {minutes:g} minutes; Codex may still be working in its pane."
+
+
 def stop(process):
     """Kill the agent and its children, which could otherwise keep the output open."""
     try:
@@ -118,7 +168,9 @@ def main():
     parser.add_argument("agent", choices=["codex", "agy"])
     parser.add_argument("message")
     parser.add_argument("--continue", dest="resume", action="store_true",
-                        help="continue this agent's previous conversation")
+                        help="continue this agent's previous background conversation")
+    parser.add_argument("--background", action="store_true",
+                        help="run Codex apart from its pane, with no earlier context")
     parser.add_argument("--write", action="store_true", help="let Codex edit its worktree")
     parser.add_argument("--keep", action="store_true", help="keep the worktree as it is")
     parser.add_argument("--ref", default="main", help="commit to work on (default: main)")
@@ -143,6 +195,18 @@ def main():
     tree = prepare(args.agent, args.ref, args.keep)
 
     record("claude", args.agent, args.message)
+    live = None
+    if args.agent == "codex" and not (args.background or args.write or args.resume):
+        live = live_session()
+    if live:
+        reply, problem = ask_live(live, args.message, args.minutes)
+        if not problem and not (reply or "").strip():
+            problem = "Codex returned an empty reply."
+        record(args.agent, "claude", f"FAILED: {problem}" if problem else reply)
+        if problem:
+            sys.exit(f"FAILED: {problem}")
+        print(reply)
+        return
     reader = read_codex if args.agent == "codex" else read_agy
     result = {"reply": "", "done": False, "error": None, "thread": None}
     with (STATE / f"{args.agent}.log").open("a", encoding="utf-8") as log:

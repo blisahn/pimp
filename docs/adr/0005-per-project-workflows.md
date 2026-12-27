@@ -1,6 +1,6 @@
 # 0005: Workflows belong to projects
 
-Status: Accepted, 2026-12-27
+Status: Superseded by 0009, 2026-12-27
 
 ## Context
 Applications and software work move through different stages. Waiting for a reply can

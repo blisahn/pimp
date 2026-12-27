@@ -1,6 +1,6 @@
 # 0006: Tasks can be linked to many cards
 
-Status: Accepted, 2026-12-27
+Status: Superseded by 0010, 2026-12-27
 
 ## Context
 One transcript or language certificate serves many applications.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Open Claude, Codex's live activity and the conversation panel in one tmux session.
+# Open Claude, Codex and the conversation panel in one tmux session.
 # Usage: start.sh [--detached]    CLAUDE_CMD replaces the command in the Claude pane.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -14,11 +14,14 @@ if [ "${1:-}" != --detached ] && [ ! -t 0 ]; then attach; fi
 if tmux has-session -t "=$name" 2>/dev/null; then attach "$@"; exit; fi
 
 mkdir -p "$state"
-touch "$state/codex.log"
+tree="$(dirname "$root")/$(basename "$root")-agents/codex"
+[ -d "$tree" ] || git -C "$root" worktree add --detach "$tree" main
+codex_cmd="codex -s read-only -a never"
+[ ! -s "$state/codex.live" ] || codex_cmd="codex resume $(cat "$state/codex.live") -s read-only -a never"
 claude=$(tmux new-session -d -P -F '#{pane_id}' -s "$name" -c "$root" -x 200 -y 50 "${CLAUDE_CMD:-claude -c}")
 # Keep a pane that exits visible, so its error can be read.
 tmux set -w -t "$claude" remain-on-exit on
-codex=$(tmux split-window -h -l 45% -P -F '#{pane_id}' -t "$claude" -c "$root" "tail -n 200 -F '$state/codex.log'")
+codex=$(tmux split-window -h -l 45% -P -F '#{pane_id}' -t "$claude" -c "$tree" "$codex_cmd")
 panel=$(tmux split-window -f -v -l 30% -P -F '#{pane_id}' -t "$claude" -c "$root" "python3 .orchestra/panel.py")
 label() { tmux set -p -t "$1" @agent "$2"; tmux set -p -t "$1" @color "$3"; }
 label "$claude" CLAUDE '#d97757'; label "$codex" CODEX '#10a37f'; label "$panel" PANEL '#60a5fa'

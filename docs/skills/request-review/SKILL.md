@@ -8,7 +8,8 @@ If you are the reviewer, do not run this skill; just review.
 1. Run the `verify-change` skill and commit.
 2. Ask, naming the commits, the intent and what to look for:
    `.orchestra/ask.py codex "Review main~2..main. Intent: ... Focus: ..."`
-   - `--continue` keeps the previous conversation; leave it out for fresh eyes.
+   - Codex answers in the session open in its pane, so the user can watch.
+   - `--background` starts a separate run with no earlier context, for fresh eyes.
    - `--write` lets Codex edit its own worktree. Read the diff before taking any of it.
    - Replace `codex` with `agy` for Antigravity.
 3. Never include personal data from `example-docs/` or the app database.

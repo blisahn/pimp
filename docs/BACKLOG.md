@@ -23,6 +23,5 @@ When an item starts, move it into `docs/SPEC.md`; when a new idea is postponed, 
 
 ## Agent tooling
 
-- [ ] Show Claude's messages in the live Codex pane, and open the real Codex from `start.sh`
 - [ ] `ask.py`: report files an agent changed even when its run fails or times out
 - [ ] `ask.py`: detect a different repository placed at a stale worktree path
