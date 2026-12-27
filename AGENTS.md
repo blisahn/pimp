@@ -15,5 +15,6 @@ Read `docs/SPEC.md` for scope and `docs/adr/` for decisions before changing or r
   especially its `example-docs/`.
 - For reviews, change nothing. Report real defects first, with `file:line` and a failure case.
   Say so plainly if you find none.
-- Reply in Turkish; the user follows the conversation live.
+- Reply in Turkish; the user follows the conversation live. Start the final reply with two or three plain
+  sentences on what now works, without file names or code terms. Details come after that.
 - Do not commit. Claude reads and integrates your changes.

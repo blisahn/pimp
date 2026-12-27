@@ -22,6 +22,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import render
+
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / ".orchestra" / "state"
 CODEX_SESSIONS = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "sessions"
@@ -112,8 +114,9 @@ def read_agy(event, result):
             return step.get("text_delta", "")
         if step.get("state") == "ACTIVE" and step.get("step_type") != "user_input":
             info = (step.get("tool_info") or {}).get("parameters") or {}
-            detail = info.get("CommandLine") or info.get("Path") or ""
-            return f"\n● {step.get('tool_name') or step.get('step_type')}  {detail}\n"
+            if not step.get("tool_name"):
+                return ""
+            return f"\n{render.step(step['tool_name'], info)}\n"
     return ""
 
 
@@ -134,7 +137,7 @@ def label(pane, name, color):
 def show_log(pane, log):
     """Follow a background agent's log in the pane. The idle Codex session stays saved."""
     subprocess.run(["tmux", "respawn-pane", "-k", "-t", pane, "-c", str(ROOT),
-                    shlex.join(["tail", "-n", "0", "-F", str(log)])], check=True)
+                    shlex.join(["python3", ".orchestra/view.py", str(log)])], check=True)
     label(pane, "AGY", "#a78bfa")
 
 
@@ -297,7 +300,8 @@ def main():
     reader = read_codex if args.agent == "codex" else read_agy
     result = {"reply": "", "done": False, "error": None, "thread": None}
     with (STATE / f"{args.agent}.log").open("a", encoding="utf-8") as log:
-        log.write(f"\n── {datetime.now():%H:%M:%S} " + "─" * 30 + "\n")
+        started = time.monotonic()
+        log.write(f"\n## {args.agent} · {datetime.now():%H:%M}\n")
         log.flush()
         process = subprocess.Popen(command(args.agent, args.message, thread, args.write,
                                            args.model, args.effort),
@@ -320,7 +324,9 @@ def main():
             timer.cancel()
             if process.poll() is None:
                 stop(process)
-        log.write("\n")
+        ok = process.returncode == 0 and result["done"]
+        minutes = max(1, round((time.monotonic() - started) / 60))
+        log.write(f"\n\n{'✓ Bitti' if ok else '✗ Tamamlanamadı'} ({minutes} dk)\n")
 
     if result["thread"]:
         thread_file.write_text(result["thread"])

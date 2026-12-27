@@ -3,10 +3,11 @@
 import json
 import re
 import shutil
-import textwrap
 import time
 from datetime import datetime
 from pathlib import Path
+
+from render import wrap
 
 LOG = Path(__file__).resolve().parent / "state" / "conversation.jsonl"
 HISTORY = 20
@@ -21,7 +22,7 @@ def show(entry):
     text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", entry["text"])
     width = max(20, shutil.get_terminal_size().columns - 3)
     for line in text.splitlines():
-        for part in textwrap.wrap(line, width, drop_whitespace=False) or [""]:
+        for part in wrap(line.rstrip(), width):
             print("  " + part)
     print(flush=True)
 
