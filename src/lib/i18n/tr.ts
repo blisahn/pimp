@@ -216,6 +216,8 @@ export const tr = {
     stage_not_empty: "Önce bu aşamadaki projeleri taşı.",
     last_stage: "Son aşama silinemez.",
     storage: "Veritabanına erişilemedi.",
+    busy: "Şu an bir yapay zekâ verileri kullanıyor. Birazdan yeniden dene.",
+    changed_since: "Bu kayıt sonradan değişti, geri alınamaz.",
     backup: "Yedekleme işlemi tamamlanamadı.",
   },
   applicationStages: ["Araştırılıyor", "Hazırlanıyor", "Gönderildi", "Sonuçlandı"],

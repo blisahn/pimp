@@ -217,6 +217,8 @@ export const en = {
     stage_not_empty: "Move the projects out of this stage first.",
     last_stage: "You can’t delete the last stage.",
     storage: "Could not access the database.",
+    busy: "An assistant is using the data right now. Try again in a moment.",
+    changed_since: "This was changed since, so it cannot be undone.",
     backup: "Could not complete the backup operation.",
   },
   applicationStages: ["Researching", "Preparing", "Submitted", "Decided"],

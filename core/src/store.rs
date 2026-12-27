@@ -1,6 +1,6 @@
 use crate::{Error, Result, model::*};
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 use std::{
     collections::HashSet,
     path::Path,
@@ -10,6 +10,8 @@ use std::{
 
 // A reopened store must never accept a token from an earlier store.
 static NEXT_UNDO_TOKEN: AtomicI64 = AtomicI64::new(1);
+
+const BUSY: Duration = Duration::from_secs(5);
 
 pub struct Store {
     pub(crate) db: Connection,
@@ -27,8 +29,25 @@ impl Store {
         Self::init(Connection::open_in_memory()?, None)
     }
 
+    /// For [`crate::agent::AgentStore`]: never creates or upgrades a database.
+    pub(crate) fn open_existing(path: &Path) -> Result<Self> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        db.busy_timeout(BUSY)?;
+        db.pragma_update(None, "foreign_keys", true)?;
+        match crate::migration::version(&db)? {
+            crate::migration::VERSION => {}
+            0 => return Err(Error::NoDatabase),
+            _ => return Err(Error::OlderVersion),
+        }
+        Ok(Self {
+            db,
+            deletion: None,
+            token: 0,
+        })
+    }
+
     fn init(mut db: Connection, path: Option<&Path>) -> Result<Self> {
-        db.busy_timeout(Duration::from_secs(5))?;
+        db.busy_timeout(BUSY)?;
         db.pragma_update(None, "foreign_keys", true)?;
         crate::migration::initialize(&mut db, path)?;
         if path.is_some() {
@@ -59,7 +78,10 @@ impl Store {
         let deletion = crate::undo::Deletion::capture(&tx, &action)?;
         let expires_undo = matches!(
             action,
-            Action::DeleteArea { .. } | Action::DeleteStage { .. } | Action::DeleteField { .. }
+            Action::DeleteArea { .. }
+                | Action::DeleteStage { .. }
+                | Action::DeleteField { .. }
+                | Action::UndoChange { .. }
         );
         let id = apply(&tx, action, now)?;
         tx.commit()?;
@@ -464,6 +486,7 @@ pub(crate) fn apply(tx: &Transaction, action: Action, now: DateTime<Utc>) -> Res
             params![done, now.to_rfc3339(), id],
         )?)?,
         UndoDelete { .. } => return Err(Error::NotFound),
+        UndoChange { id } => crate::history::undo(tx, id, now)?,
         SetTaskStarred { id, starred } => changed(tx.execute(
             "UPDATE tasks SET starred=? WHERE id=?",
             params![starred, id],

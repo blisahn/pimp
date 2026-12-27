@@ -96,7 +96,7 @@ fn upgrades_v1_and_keeps_a_versioned_backup() {
     assert_eq!(project(1).links[0].url, "https://example.org");
     assert_eq!(snap.tasks[0].project_ids, [1, 2]);
     let updated = Connection::open(&path).unwrap();
-    assert_eq!(version(&updated), 3);
+    assert_eq!(version(&updated), 4);
     counts(&updated);
     let columns = updated
         .prepare("SELECT * FROM projects")
@@ -186,7 +186,7 @@ fn rejects_a_newer_version_before_writing() {
     let path = dir.path().join("sample.db");
     v1_file(&path, "DELETE");
     let db = Connection::open(&path).unwrap();
-    db.pragma_update(None, "user_version", 4).unwrap();
+    db.pragma_update(None, "user_version", 5).unwrap();
     drop(db);
     let before = fs::read(&path).unwrap();
     assert!(matches!(Store::open(&path), Err(Error::NewerVersion)));
@@ -219,11 +219,57 @@ fn upgrades_v2_without_losing_rows_or_replacing_a_backup() {
         snap.projects.iter().find(|p| p.id == 1).unwrap().values[0].value,
         "Blue"
     );
-    assert_eq!(version(&db), 3);
+    assert_eq!(version(&db), 4);
     counts(&db);
     assert_eq!(fs::read_to_string(existing).unwrap(), "Old");
     let backup = Connection::open(dir.path().join("sample.db.v2.bak.1")).unwrap();
     counts(&backup);
     assert_eq!(version(&backup), 2);
     assert!(backup.prepare("SELECT starred FROM tasks").is_err());
+}
+
+#[test]
+fn upgrades_v3_and_keeps_every_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.db");
+    v1_file(&path, "WAL");
+    drop(Store::open(&path).unwrap());
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("UPDATE tasks SET starred=1; DROP TABLE changes; PRAGMA user_version=3;")
+        .unwrap();
+    let before = snapshot_of(&db);
+    let store = Store::open(&path).unwrap();
+    assert!(snapshot(&store).tasks[0].starred);
+    assert!(store.history(10, None).unwrap().is_empty());
+    assert_eq!(version(&db), 4);
+    counts(&db);
+    assert_eq!(snapshot_of(&db), before);
+    let backup = Connection::open(dir.path().join("sample.db.v3.bak")).unwrap();
+    assert_eq!(version(&backup), 3);
+    assert_eq!(snapshot_of(&backup), before);
+}
+
+fn snapshot_of(db: &Connection) -> Vec<String> {
+    [
+        "projects",
+        "project_values",
+        "tasks",
+        "task_links",
+        "deadlines",
+        "links",
+    ]
+    .iter()
+    .flat_map(|table| {
+        let mut stmt = db.prepare(&format!("SELECT * FROM {table}")).unwrap();
+        let columns = stmt.column_count();
+        stmt.query_map([], |row| {
+            Ok((0..columns)
+                .map(|i| format!("{:?}", row.get_ref(i).unwrap()))
+                .collect::<String>())
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect::<Vec<_>>()
+    })
+    .collect()
 }

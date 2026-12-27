@@ -236,6 +236,10 @@ pub enum Action {
     UndoDelete {
         token: Id,
     },
+    /// Takes back one assistant change from the history (ADR 0019).
+    UndoChange {
+        id: Id,
+    },
     SetTaskStarred {
         id: Id,
         starred: bool,

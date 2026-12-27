@@ -1,0 +1,6 @@
+CREATE TABLE changes(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL, agent TEXT NOT NULL,
+    item TEXT NOT NULL, item_id INTEGER NOT NULL, title TEXT NOT NULL,
+    before TEXT, after TEXT NOT NULL, undone_at TEXT
+);

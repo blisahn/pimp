@@ -14,6 +14,14 @@ pub enum Error {
     StageNotEmpty,
     #[error("An area needs at least one stage.")]
     LastStage,
+    #[error("This was changed since, so it cannot be undone.")]
+    ChangedSince,
+    #[error("The database is busy. Try again.")]
+    Busy,
+    #[error("There is no database yet. Open the Projelerim app once.")]
+    NoDatabase,
+    #[error("The database is from an older version. Open the Projelerim app once.")]
+    OlderVersion,
     #[error("Database operation failed.")]
     Storage(#[source] rusqlite::Error),
     #[error("Database requires a newer app version.")]
@@ -46,7 +54,14 @@ impl Error {
             Self::StageNotEmpty => "stage_not_empty",
             Self::LastStage => "last_stage",
             Self::BackupOperation(_) => "backup",
-            Self::Storage(_) | Self::File(_) | Self::Backup(_) | Self::NewerVersion => "storage",
+            Self::ChangedSince => "changed_since",
+            Self::Busy => "busy",
+            Self::Storage(_)
+            | Self::File(_)
+            | Self::Backup(_)
+            | Self::NoDatabase
+            | Self::OlderVersion
+            | Self::NewerVersion => "storage",
         }
     }
 }

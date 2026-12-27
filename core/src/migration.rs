@@ -1,12 +1,12 @@
-use crate::{Error, Result, model::Id, store::insert_field};
+use crate::{Error, Result, lock, model::Id, store::insert_field};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 use std::{collections::BTreeMap, path::Path};
 
-pub(crate) const VERSION: i64 = 3;
+pub(crate) const VERSION: i64 = 4;
 pub(crate) const INSTITUTION_FIELD: &str = "Üniversite";
 pub(crate) const COUNTRY_FIELD: &str = "Ülke";
 
-fn version(db: &Connection) -> Result<i64> {
+pub(crate) fn version(db: &Connection) -> Result<i64> {
     let version = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if version > VERSION {
         return Err(Error::NewerVersion);
@@ -18,13 +18,15 @@ pub(crate) fn initialize(db: &mut Connection, path: Option<&Path>) -> Result<()>
     if version(db)? == VERSION {
         return Ok(());
     }
+    let _lock = path.map(|path| lock::acquire(path, true)).transpose()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    match version(&tx)? {
+    let old = version(&tx)?;
+    match old {
         0 => {
             tx.execute_batch(include_str!("schema.sql"))?;
             tx.execute_batch(include_str!("fields.sql"))?;
         }
-        old @ (1 | 2) => {
+        1..VERSION => {
             if let Some(path) = path {
                 backup(path, old)?;
             }
@@ -35,9 +37,12 @@ pub(crate) fn initialize(db: &mut Connection, path: Option<&Path>) -> Result<()>
         VERSION => return Ok(()),
         _ => return Err(Error::NewerVersion),
     }
-    tx.execute_batch(
-        "ALTER TABLE tasks ADD COLUMN starred INTEGER NOT NULL DEFAULT 0 CHECK(starred IN (0,1))",
-    )?;
+    if old < 3 {
+        tx.execute_batch(
+            "ALTER TABLE tasks ADD COLUMN starred INTEGER NOT NULL DEFAULT 0 CHECK(starred IN (0,1))",
+        )?;
+    }
+    tx.execute_batch(include_str!("changes.sql"))?;
     tx.pragma_update(None, "user_version", VERSION)?;
     tx.commit()?;
     Ok(())

@@ -335,6 +335,8 @@ pub fn restore_store(
     now: DateTime<Utc>,
 ) -> Result<()> {
     let staging = prepare(path, day, now).map_err(Error::BackupOperation)?;
+    // Before the open store is closed: when an assistant is busy, nothing changes.
+    let _lock = crate::lock::acquire(path, true)?;
     let was_open = current.is_some();
     drop(current.take());
     match swap(path, staging, now) {

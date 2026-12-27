@@ -136,7 +136,7 @@ export type TaskFields = Pick<Task, "title" | "notes" | "priority" | "due"> & {
 export type DeadlineFields = Pick<Deadline, "label" | "date" | "time" | "zone" | "verified">;
 
 export interface ApiError {
-  code: "duplicate_name" | "not_found" | "invalid" | "stage_not_empty" | "last_stage" | "storage" | "backup";
+  code: "duplicate_name" | "not_found" | "invalid" | "stage_not_empty" | "last_stage" | "storage" | "backup" | "busy" | "changed_since";
   message: string;
 }
 

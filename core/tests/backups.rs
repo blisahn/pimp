@@ -193,7 +193,7 @@ fn upgrades_a_v1_backup_when_restored() {
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap()
     };
-    assert_eq!(version(path), 3);
+    assert_eq!(version(path), 4);
     assert_eq!(version(old), 1);
 }
 
@@ -217,7 +217,7 @@ fn rejects_damaged_unversioned_and_newer_backups_without_modifying_the_database(
         );
         assert_eq!(fs::read(&path).unwrap(), before);
     }
-    for invalid_version in [0, 4] {
+    for invalid_version in [0, 5] {
         fs::write(&selected, &original).unwrap();
         Connection::open(&selected)
             .unwrap()
