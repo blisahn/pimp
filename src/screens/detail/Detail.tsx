@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { ArrowLeft, CalendarDays, ExternalLink, ListChecks, Link2, MessageCircle, Pencil, Plus, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
-import { Country, dateText, Progress, Status, Tick } from "@/components/common";
+import { Country, dateText, Progress, StagePill, Status, Tick } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -128,7 +128,7 @@ export function Detail({ project: p, back }: { project: Project; back: () => voi
       <header><div><h1>{p.name}</h1>
         <div className="identity">{p.institution}<Country name={p.country}/></div>
       </div><Button variant="outline" onClick={() => setEditing(true)}><Pencil/>Projeyi düzenle</Button></header>
-      <div className="identity"><Status health={p.health}/>{area.name} · {area.stages.find(s => s.id === p.stage_id)?.name}</div>
+      <div className="identity"><Status health={p.health}/>{area.name} <StagePill stages={area.stages} id={p.stage_id}/></div>
       {p.waiting && <p className="waiting"><MessageCircle size={16}/>Yanıt bekleniyor · {p.waiting}</p>}
       {p.notes && <p>{p.notes}</p>}
     </section>

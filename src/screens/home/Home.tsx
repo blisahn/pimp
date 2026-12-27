@@ -1,24 +1,38 @@
-import { useState } from "react";
-import { ArrowRight, CalendarClock, Clock3, GraduationCap, MessageCircle, Plus, Sun, Users } from "lucide-react";
-import { Country, dateText, Progress, Status, statuses, Tick } from "@/components/common";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Checkbox } from "@/components/ui/checkbox";
+import { useState, type Ref } from "react";
+import { ChevronDown, CalendarClock, Clock3, GraduationCap, MessageCircle, Plus, Sun, Users } from "lucide-react";
+import { Country, dateText, Progress, StagePill, Status, statuses, Tick } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { ProjectForm } from "@/components/forms/Forms";
-import type { Health, Id, Project } from "@/lib/model";
+import type { Health, Id, Project, Task } from "@/lib/model";
 import { useApp } from "@/lib/state";
+
+function FocusTask({ task, ref }: { task: Task; ref?: Ref<HTMLDivElement> }) {
+  const present = useIsPresent();
+  const reduced = useReducedMotion();
+  return <motion.div ref={ref} layout="position" className="today-task" aria-hidden={!present} inert={!present}
+    transition={{ layout: { duration: reduced ? 0 : 0.24, ease: [0.7, 0, 0.35, 1] } }}
+    exit={{ opacity: [1, 1, 0], x: [0, 0, 12], transition: { duration: reduced ? 0 : 0.22, times: [0, 0.52, 1] } }}>
+    {present ? <Tick task={task}/> : <Checkbox checked tabIndex={-1}/>}
+    <span className="truncate" title={task.title}>{task.title}</span>
+    {task.due && <small><Clock3 size={14}/>{dateText(task.due)}</small>}
+    <small><Users size={14}/>{task.project_ids.length} proje</small>
+  </motion.div>;
+}
 
 function Today() {
   const { snapshot } = useApp();
   return <section className="panel today">
     <header><h2><Sun size={20}/>Bugün</h2><span>{dateText(snapshot.today)}</span></header>
     {!snapshot.focus.length && <p>Bugün için öncelikli görev yok.</p>}
-    {snapshot.focus.slice(0, 5).map(id => {
-      const task = snapshot.tasks.find(t => t.id === id)!;
-      return <div key={id} className="today-task">
-        <Tick task={task}/><span>{task.title}</span>
-        {task.due && <small><Clock3 size={14}/>{dateText(task.due)}</small>}
-        <small><Users size={14}/>{task.project_ids.length} proje</small>
-      </div>;
-    })}
+    <AnimatePresence mode="popLayout" initial={false}>
+      {snapshot.focus.slice(0, 5).map(id =>
+        <FocusTask key={id} task={snapshot.tasks.find(t => t.id === id)!}/>)}
+    </AnimatePresence>
   </section>;
 }
 
@@ -26,36 +40,70 @@ function Countdown({ project: p }: { project: Project }) {
   const days = p.days_left;
   if (days === null) return <span className="countdown">Son tarih yok</span>;
   const matching = p.deadlines.filter(d => d.days_left === days);
-  return <span className="countdown">
+  return <span className="countdown" title={matching.map(d => d.label).join(" · ")}>
     <strong className={p.health}>
       {days === 0 ? "Bugün" : days < 0 ? `${-days} gün geçti` : `${days} gün kaldı`}
     </strong>
-    {matching.map(d => d.label).join(" · ")}
+    {matching[0] && dateText(matching[0].date)}
   </span>;
 }
 
-function Card({ project: p, open }: { project: Project; open: (id: Id) => void }) {
+function StageMenu({ project: p }: { project: Project }) {
+  const { snapshot, apply, loading } = useApp();
+  const { stages } = snapshot.areas.find(area => area.id === p.area_id)!;
+  const current = stages.find(stage => stage.id === p.stage_id);
+  return <DropdownMenu>
+    <DropdownMenuTrigger className="stage-trigger" disabled={loading}
+      aria-label={`${p.name} aşaması: ${current?.name}`}>
+      <StagePill stages={stages} id={p.stage_id}/><ChevronDown size={13}/>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="start" className="w-max max-w-xs">
+      <DropdownMenuRadioGroup value={String(p.stage_id)} onValueChange={value => {
+        if (Number(value) !== p.stage_id) void apply({
+          type: "move_project", id: p.id, stage_id: Number(value), index: 0,
+        });
+      }}>
+        {stages.map(stage => <DropdownMenuRadioItem key={stage.id} value={String(stage.id)}>
+          <StagePill stages={stages} id={stage.id}/>
+        </DropdownMenuRadioItem>)}
+      </DropdownMenuRadioGroup>
+    </DropdownMenuContent>
+  </DropdownMenu>;
+}
+
+function ProjectRow({ project: p, open }: { project: Project; open: (id: Id) => void }) {
   const { snapshot } = useApp();
-  const stage = snapshot.areas.find(a => a.id === p.area_id)?.stages.find(s => s.id === p.stage_id);
   const next = snapshot.tasks.find(t => t.id === p.next_task);
-  const unverified = p.deadlines.filter(d => !d.verified);
-  const hasMarkers = !!p.waiting || unverified.length > 0;
+  const unverified = p.deadlines.filter(d => !d.verified).map(d => d.label + " tarihi doğrulanmadı");
+  const waiting = p.waiting && "Yanıt bekleniyor: " + p.waiting;
   const markersId = `project-${p.id}-markers`;
-  return <button className="panel project-card" aria-describedby={hasMarkers ? markersId : undefined}
-    aria-label={[p.name, p.institution, statuses[p.health][0]].filter(Boolean).join(", ")} onClick={() => open(p.id)}>
-    <span className="split"><Status health={p.health}/><Country name={p.country}/></span>
-    <span className="program">{p.name}</span>
-    <span className="institution">{p.institution}</span>
-    <span className="split stage-line"><span>{stage?.name}</span><Countdown project={p}/></span>
-    {hasMarkers && <span className="markers" id={markersId}>
-      {p.waiting && <span title={p.waiting}><MessageCircle size={14}/>Yanıt bekleniyor</span>}
-      {unverified.map(d => <span key={d.id}><CalendarClock size={14}/>{d.label} tarihi doğrulanmadı</span>)}
-    </span>}
-    <span className="card-bottom">
-      <Progress project={p}/>
-      <span className="next"><ArrowRight size={16}/>{next?.title ?? "Açık görev yok"}</span>
-    </span>
-  </button>;
+  return <motion.tr layout="position" data-health={p.health} onClick={event => {
+    // Radix menu events also bubble through the React tree from the portal.
+    const target = event.target as Element;
+    if (event.currentTarget.contains(target) && !target.closest(".stage-trigger")) open(p.id);
+  }}>
+    <th scope="row">
+      <button className="program" aria-describedby={waiting || unverified.length ? markersId : undefined}
+        aria-label={[p.name, p.institution, statuses[p.health][0]].filter(Boolean).join(", ")}>
+        <span className="min-w-0">
+          <span className="block truncate" title={p.name}>{p.name}</span>
+          <span className="institution block truncate" title={p.institution}>{p.institution}</span>
+        </span>
+        <span className="markers" id={markersId}>
+          {waiting && <span title={waiting}><MessageCircle size={15}/><span className="sr-only">{waiting}</span></span>}
+          {!!unverified.length && <span title={unverified.join(" · ")}><CalendarClock size={15}/>
+            {unverified.map((text, index) => <span className="sr-only" key={index}>{text}</span>)}
+          </span>}
+        </span>
+      </button>
+    </th>
+    <td><Country name={p.country}/></td>
+    <td><StageMenu project={p}/></td>
+    <td><Status health={p.health}/></td>
+    <td><Countdown project={p}/></td>
+    <td><Progress project={p}/></td>
+    <td className="truncate" title={next?.title}>{next?.title ?? "Açık görev yok"}</td>
+  </motion.tr>;
 }
 
 function Welcome({ start }: { start: (id: Id) => void }) {
@@ -101,7 +149,13 @@ export function Home({ open }: { open: (id: Id) => void }) {
         {snapshot.areas.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
       </select>}
     </header>
-    <div className="cards">{visible.map(p => <Card key={p.id} project={p} open={open}/>)}</div>
+    <table className="projects" aria-label="Projeler">
+      <thead><tr>
+        {["Program", "Ülke", "Aşama", "Durum", "Son tarih", "İlerleme", "Sonraki adım"].map(label =>
+          <th scope="col" key={label}>{label}</th>)}
+      </tr></thead>
+      <tbody>{visible.map(p => <ProjectRow key={p.id} project={p} open={open}/>)}</tbody>
+    </table>
     {!visible.length && <p>{snapshot.projects.length ? "Bu filtrelere uygun proje yok." : "İlk projeni ekle."}</p>}
     {creating !== null && <ProjectForm areaId={creating} close={() => setCreating(null)}
       created={id => { setHealth(null); setArea(null); open(id); }}/>}

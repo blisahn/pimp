@@ -13,7 +13,7 @@ const snapshot = vi.fn<Api["snapshot"]>();
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, addEventListener() {}, removeEventListener() {} }));
   apply.mockReset().mockResolvedValue(null);
   snapshot.mockReset().mockResolvedValue(demo);
   vi.mocked(loadApi).mockResolvedValue({ apply, snapshot });
@@ -270,4 +270,26 @@ test("editing a project sends the selected stage and preserves the other fields"
     type: "save_project", id: 1, stage_id: 3, area_id: 1, name: "Veri Bilimi",
     institution: "Lindenhöhe Üniversitesi", country: "Almanya", waiting: "", notes: demo.projects[0]!.notes,
   });
+});
+
+test("changing stage in the overview keeps the project closed", async () => {
+  const user = await home();
+  snapshot.mockResolvedValue({ ...demo, projects: demo.projects.map(p => p.id === 1 ? { ...p, stage_id: 3 } : p) });
+  await user.click(screen.getByRole("button", { name: "Veri Bilimi aşaması: Hazırlanıyor" }));
+  await user.click(screen.getByRole("menuitemradio", { name: "Gönderildi" }));
+  expect(apply).toHaveBeenCalledWith({ type: "move_project", id: 1, stage_id: 3, index: 0 });
+  expect(await screen.findByRole("button", { name: "Veri Bilimi aşaması: Gönderildi" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Veri Bilimi" })).toBeNull();
+});
+
+test("project buttons describe markers and open with Enter", async () => {
+  const user = await home();
+  const waiting = "Yanıt bekleniyor: Bölümden ek süre onayı";
+  const unverified = "Başvuru tarihi doğrulanmadı";
+  const row = screen.getByRole("button", { name: /^Veri Bilimi,/, description: waiting });
+  expect(within(row).getByTitle(waiting)).toBeTruthy();
+  expect(within(screen.getByRole("button", { description: unverified })).getByTitle(unverified)).toBeTruthy();
+  row.focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("heading", { name: "Veri Bilimi" })).toBeTruthy();
 });

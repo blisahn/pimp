@@ -1,6 +1,7 @@
+import { motion } from "motion/react";
 import { CircleAlert, CircleCheck, CircleDashed, TriangleAlert } from "lucide-react";
 import { Checkbox } from "./ui/checkbox";
-import type { Health, Project, Task } from "@/lib/model";
+import type { Health, Project, Task, Stage } from "@/lib/model";
 import { useApp } from "@/lib/state";
 
 export const statuses = {
@@ -22,11 +23,28 @@ export function dateText(date: string) {
   return dateFormat.format(new Date(date.slice(0, 10) + "T00:00:00Z"));
 }
 
+const countries = [
+  "almanya", "hollanda", "italya", "isveç", "fransa", "ispanya",
+  "finlandiya", "danimarka", "avusturya", "belçika", "norveç", "türkiye",
+];
+
 export function Country({ name }: { name: string }) {
-  if (!name) return null;
+  const key = name.trim().toLowerCase().replaceAll("i\u0307", "i");
+  if (!key) return null;
+  const known = countries.indexOf(key);
   let hash = 0;
-  for (const char of name.trim().toLocaleLowerCase("tr-TR")) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return <span className="country" style={{ backgroundColor: `hsl(${hash % 360} 62% 93%)` }}>{name}</span>;
+  for (const char of key) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  const index = known >= 0 ? known : hash % countries.length;
+  return <span className="country" title={name}>
+    <i style={{ background: `var(--country-${index})` }}/><span className="truncate">{name}</span>
+  </span>;
+}
+
+export function StagePill({ stages, id }: { stages: Stage[]; id: number }) {
+  const index = stages.findIndex(stage => stage.id === id);
+  return <span className="stage" data-tone={index % 6} title={stages[index]?.name}>
+    <span className="truncate">{stages[index]?.name}</span>
+  </span>;
 }
 
 export function Tick({ task }: { task: Task }) {
@@ -37,7 +55,10 @@ export function Tick({ task }: { task: Task }) {
 
 export function Progress({ project: p }: { project: Project }) {
   return <span className="progress">
-    <progress aria-label="Tamamlanan görevler" value={p.tasks_done} max={p.tasks_total || 1}/>
+    <span className="track" role="progressbar" aria-label="Tamamlanan görevler"
+      aria-valuenow={p.tasks_done} aria-valuemax={p.tasks_total || 1}>
+      <motion.span initial={false} animate={{ scaleX: p.tasks_done / (p.tasks_total || 1) }}/>
+    </span>
     <span>{p.tasks_done}/{p.tasks_total}</span>
   </span>;
 }
