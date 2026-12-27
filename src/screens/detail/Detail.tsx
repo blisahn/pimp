@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { X, CalendarDays, ExternalLink, ListChecks, Link2, MessageCircle, Pencil, Plus, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
-import { ColorLabel, CompletionRing, dateText, DeadlineText, Progress, StagePill, Status, Tick, useCelebration } from "@/components/common";
+import { ColorLabel, CompletionRing, TaskDate, TaskStar, DeadlineText, Progress, StagePill, Status, Tick, useCelebration } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -12,6 +12,9 @@ import { projectFieldValues } from "@/lib/fields";
 import { useApp } from "@/lib/state";
 import type { Action, Project } from "@/lib/model";
 import { DeadlineForm, LinkForm, priorities, ProjectForm, TaskForm } from "@/components/forms/Forms";
+
+// A fresh toast gets its own full timeout even after two quick deletions.
+let deletionToast: string | number | undefined;
 
 function Remove({ name, description, action, back }: {
   name: string; description: string; action: Action; back?: () => void;
@@ -31,7 +34,15 @@ function Remove({ name, description, action, back }: {
       <AlertDialogFooter>
         <AlertDialogCancel>Vazgeç</AlertDialogCancel>
         <Button variant="destructive" disabled={loading} onClick={async () => {
-          if (await apply(action) !== undefined) {
+          const token = await apply(action);
+          if (token !== undefined) {
+            if (token !== null) {
+              if (deletionToast !== undefined) toast.dismiss(deletionToast);
+              deletionToast = toast.success(`“${name}” silindi`, {
+                duration: 8000,
+                action: { label: "Geri al", onClick: () => { void apply({ type: "undo_delete", token }); } },
+              });
+            }
             setOpen(false);
             back?.();
           }
@@ -67,9 +78,9 @@ function Tasks({ project: p }: { project: Project }) {
       const t = snapshot.tasks.find(t => t.id === link.task_id)!;
       const count = t.project_ids.length;
       return <Row key={t.id} name={t.title} edit={() => setId(t.id)} action={{ type: "delete_task", id: t.id }}
-        description={count > 1 ? `Bu görev ${count} projeye bağlı. Tüm bu projelerden silinecek.` : "Bu görev kalıcı olarak silinecek."}>
-        <div className="task-title"><Tick task={t}/><strong className={t.done_at ? "line-through" : ""}>{t.title}</strong></div>
-        <small>{priorities[t.priority]} öncelik · {count} proje{t.due && " · " + dateText(t.due)}</small>
+        description={count > 1 ? `Bu görev ${count} projeye bağlı. Tüm bu projelerden silinecek.` : "Bu görev silinecek."}>
+        <div className="task-title"><Tick task={t}/><strong className={t.done_at ? "line-through" : ""}>{t.title}</strong><TaskStar task={t}/></div>
+        <small>{priorities[t.priority]} öncelik · {count} proje{t.due && <> · <TaskDate task={t}/></>}</small>
         {t.notes && <p>{t.notes}</p>}
         {link.note && <p>Bu proje için özel not: {link.note}</p>}
       </Row>;
@@ -89,7 +100,7 @@ function DatesAndLinks({ project: p }: { project: Project }) {
       </header>
       {!p.deadlines.length && <p>Son tarih eklenmedi.</p>}
       {p.deadlines.map(d => <Row key={d.id} name={d.label} edit={() => setDateId(d.id)}
-        action={{ type: "delete_deadline", id: d.id }} description="Bu son tarih kalıcı olarak silinecek.">
+        action={{ type: "delete_deadline", id: d.id }} description="Bu son tarih silinecek.">
         <DeadlineText deadline={d}/>
       </Row>)}
     </section>
@@ -99,7 +110,7 @@ function DatesAndLinks({ project: p }: { project: Project }) {
       </header>
       {!p.links.length && <p>Bağlantı eklenmedi.</p>}
       {p.links.map(l => <Row key={l.id} name={l.title} edit={() => setLinkId(l.id)}
-        action={{ type: "delete_link", id: l.id }} description="Bu bağlantı kalıcı olarak silinecek.">
+        action={{ type: "delete_link", id: l.id }} description="Bu bağlantı silinecek.">
         <button className="external" title={l.url} onClick={() => {
           openUrl(l.url).catch(() => toast.error("Bağlantı açılamadı."));
         }}>{l.title} <ExternalLink size={15}/></button>

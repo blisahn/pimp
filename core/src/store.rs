@@ -5,6 +5,8 @@ use std::{collections::HashSet, path::Path, time::Duration};
 
 pub struct Store {
     pub(crate) db: Connection,
+    deletion: Option<crate::undo::Deletion>,
+    token: Id,
 }
 
 impl Store {
@@ -24,15 +26,36 @@ impl Store {
         if path.is_some() {
             db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
         }
-        Ok(Self { db })
+        Ok(Self {
+            db,
+            deletion: None,
+            token: 0,
+        })
     }
 
+    /// Returns the created id, a one-use deletion token, or None for other writes.
     pub fn apply(&mut self, action: Action, now: DateTime<Utc>) -> Result<Option<Id>> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Action::UndoDelete { token } = action {
+            self.deletion
+                .as_ref()
+                .filter(|_| token == self.token)
+                .ok_or(Error::NotFound)?
+                .restore(&tx)?;
+            tx.commit()?;
+            self.deletion = None;
+            return Ok(None);
+        }
+        let deletion = crate::undo::Deletion::capture(&tx, &action)?;
         let id = apply(&tx, action, now)?;
         tx.commit()?;
+        if deletion.is_some() {
+            self.token += 1;
+            self.deletion = deletion;
+            return Ok(Some(self.token));
+        }
         Ok(id)
     }
 }
@@ -154,10 +177,31 @@ fn valid_url(url: &str) -> bool {
     }
 }
 
+fn check_name(tx: &Transaction, id: Option<Id>, name: &str) -> Result<()> {
+    let key = |s: &str| s.trim().replace('İ', "i").replace('I', "ı").to_lowercase();
+    let target = key(required(name)?);
+    let mut stmt = tx.prepare("SELECT id,name FROM areas")?;
+    let mut rows = stmt.query([])?;
+    let mut duplicate = false;
+    while let Some(row) = rows.next()? {
+        if key(&row.get::<_, String>(1)?) == target {
+            if Some(row.get(0)?) == id {
+                return Ok(());
+            }
+            duplicate = true;
+        }
+    }
+    if duplicate {
+        return Err(Error::DuplicateName);
+    }
+    Ok(())
+}
+
 pub(crate) fn apply(tx: &Transaction, action: Action, now: DateTime<Utc>) -> Result<Option<Id>> {
     use Action::*;
     match action {
         CreateArea { name, stages } => {
+            check_name(tx, None, &name)?;
             if stages.is_empty() {
                 return Err(Error::Invalid("At least one stage is required."));
             }
@@ -177,10 +221,13 @@ pub(crate) fn apply(tx: &Transaction, action: Action, now: DateTime<Utc>) -> Res
             }
             return Ok(Some(area_id));
         }
-        RenameArea { id, name } => changed(tx.execute(
-            "UPDATE areas SET name=? WHERE id=?",
-            params![required(&name)?, id],
-        )?)?,
+        RenameArea { id, name } => {
+            check_name(tx, Some(id), &name)?;
+            changed(tx.execute(
+                "UPDATE areas SET name=? WHERE id=?",
+                params![required(&name)?, id],
+            )?)?
+        }
         DeleteArea { id } => {
             changed(tx.execute("DELETE FROM areas WHERE id=?", [id])?)?;
             remove_orphans(tx)?;
@@ -400,6 +447,11 @@ pub(crate) fn apply(tx: &Transaction, action: Action, now: DateTime<Utc>) -> Res
         SetTaskDone { id, done } => changed(tx.execute(
             "UPDATE tasks SET done_at=CASE WHEN ? THEN coalesce(done_at,?) END WHERE id=?",
             params![done, now.to_rfc3339(), id],
+        )?)?,
+        UndoDelete { .. } => return Err(Error::NotFound),
+        SetTaskStarred { id, starred } => changed(tx.execute(
+            "UPDATE tasks SET starred=? WHERE id=?",
+            params![starred, id],
         )?)?,
         DeleteTask { id } => changed(tx.execute("DELETE FROM tasks WHERE id=?", [id])?)?,
         SaveDeadline {

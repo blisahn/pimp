@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, Files, Pencil } from "lucide-react";
 import { motion } from "motion/react";
-import { ColorLabel, CompletionRing, dateText, labelColor, Tick, useCelebration } from "@/components/common";
+import { ColorLabel, CompletionRing, dateText, TaskDate, labelColor, Tick, useCelebration } from "@/components/common";
 import { priorities, TaskForm } from "@/components/forms/Forms";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,10 +38,10 @@ function DocumentRow({ task, projects, open, layoutKey }: {
             </span>
             <span>{projects.length} proje</span>
             <span>{priorities[task.priority]} öncelik</span>
-            {task.due && <span>{dateText(task.due)}</span>}
+            <TaskDate task={task}/>
           </span>
         </span>
-        <span className="first-date">{first ? <>
+        <span className={`first-date ${first?.project.health ?? ""}`}>{first ? <>
           <small>En yakın son tarih</small>
           {dateText(deadlineDay(first.deadline))} · {first.deadline.days_left ? first.deadline.days_left + " gün kaldı" : "Bugün"}
           <small>{first.project.name} · {first.deadline.label}{!first.deadline.verified && " · Doğrulanmadı"}</small>

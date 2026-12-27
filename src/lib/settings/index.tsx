@@ -1,19 +1,24 @@
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 
 export const views = ["list", "board", "timeline", "calendar"] as const;
+export const groups = ["starred", "overdue", "due_today", "upcoming", "done_today"] as const;
+export type Group = typeof groups[number];
+
 export interface Settings {
+  folded: Group[];
   view: typeof views[number];
   hideDone: boolean;
   theme: "light" | "dark";
 }
 
 const key = "pimp.settings";
-const defaults: Settings = { theme: "light", view: "list", hideDone: false };
+const defaults: Settings = { folded: [], theme: "light", view: "list", hideDone: false };
 
 export function readSettings(): Settings {
   try {
     const stored = JSON.parse(localStorage.getItem(key) ?? "{}");
     return {
+      folded: Array.isArray(stored?.folded) ? groups.filter(group => stored.folded.includes(group)) : [],
       theme: stored?.theme === "dark" ? "dark" : defaults.theme,
       view: views.find(view => view === stored?.view) ?? defaults.view,
       hideDone: stored?.hideDone === true,

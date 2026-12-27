@@ -96,13 +96,6 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let name = required(&input.area)?;
-        if tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM areas WHERE name=?)",
-            [name],
-            |r| r.get(0),
-        )? {
-            return Err(Error::Invalid("Area already exists."));
-        }
         let create =
             |action| apply(&tx, action, now)?.ok_or(Error::Invalid("Expected a creation action."));
         let area_id = create(Action::CreateArea {

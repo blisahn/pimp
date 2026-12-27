@@ -14,7 +14,7 @@ const monthName = new Intl.DateTimeFormat("tr-TR", { month: "long", year: "numer
 const weekdays = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"];
 
 export function Calendar({ projects, open, panelOpen }: { panelOpen: boolean; projects: Project[]; open: (id: Id) => void }) {
-  const { snapshot: { today, tasks, areas } } = useApp();
+  const { snapshot: { local_date: today, tasks, areas } } = useApp();
   const [cursor, setCursor] = useState(today);
   const [month, setMonth] = useState(today.slice(0, 7));
   const [direction, setDirection] = useState(0);

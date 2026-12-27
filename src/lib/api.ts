@@ -3,7 +3,7 @@ import type { Action, Id, Snapshot } from "./model";
 
 export interface Api {
   snapshot(): Promise<Snapshot>;
-  /** Resolves to the created id, if any. Rejects with an ApiError. */
+  /** Resolves to the created id or deletion token, if any. Rejects with an ApiError. */
   apply(action: Action): Promise<Id | null>;
 }
 

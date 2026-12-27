@@ -5,6 +5,7 @@ import type { Action, ApiError, Id, Snapshot } from "./model";
 import { Button } from "@/components/ui/button";
 
 const messages: Record<ApiError["code"], string> = {
+  duplicate_name: "Bu adla bir alan zaten var.",
   not_found: "Kayıt bulunamadı.",
   invalid: "Bilgileri kontrol edip tekrar dene.",
   stage_not_empty: "Önce bu aşamadaki projeleri taşı.",
@@ -22,9 +23,9 @@ interface State {
   snapshot: Snapshot;
   loading: boolean;
   writeRevision: number;
-  background: boolean;
+  finishedId?: Id;
   holdRefresh: () => () => void;
-  // Undefined means the write failed. Null is a successful update or deletion.
+  // Undefined means the write failed. Creates return ids, undoable deletes return tokens and other writes return null.
   apply: (action: Action) => Promise<Id | null | undefined>;
 }
 
@@ -52,7 +53,7 @@ export function Provider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [writeRevision, setWriteRevision] = useState(0);
-  const [background, setBackground] = useState(false);
+  const [finishedId, setFinishedId] = useState<Id>();
   const [writeReadFailed, setWriteReadFailed] = useState(false);
   const ready = snapshot !== undefined;
 
@@ -68,7 +69,6 @@ export function Provider({ children }: { children: ReactNode }) {
       if (active) {
         api.current = client;
         setSnapshot(data);
-        setBackground(false);
         setWriteReadFailed(false);
       }
     }).catch(() => {
@@ -95,7 +95,7 @@ export function Provider({ children }: { children: ReactNode }) {
         if (!current()) return;
         reported = false;
         if (!refreshHolds.current) {
-          setBackground(true);
+          setFinishedId(undefined);
           setSnapshot(data);
         }
       } catch {
@@ -130,7 +130,7 @@ export function Provider({ children }: { children: ReactNode }) {
       // Do not offer to resubmit an already committed write if the read fails.
       try {
         setSnapshot(await client.snapshot());
-        setBackground(false);
+        setFinishedId(action.type === "set_task_done" && action.done ? action.id : undefined);
         setWriteRevision(n => n + 1);
       } catch (e) {
         setWriteReadFailed(true);
@@ -152,5 +152,5 @@ export function Provider({ children }: { children: ReactNode }) {
       <Button onClick={() => { setLoading(true); setAttempt(n => n + 1); }}>Tekrar dene</Button>
     </>}
   </div>;
-  return <Context.Provider value={{ snapshot, loading, writeRevision, background, holdRefresh, apply }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ snapshot, loading, writeRevision, finishedId, holdRefresh, apply }}>{children}</Context.Provider>;
 }

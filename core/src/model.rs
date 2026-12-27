@@ -12,19 +12,26 @@ pub type Id = i64;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Snapshot {
     /// Today's date in the user's zone.
-    pub today: NaiveDate,
+    pub local_date: NaiveDate,
     pub areas: Vec<Area>,
     /// Most urgent first: late, at risk, on track, done; then by days left, missing last.
     pub projects: Vec<Project>,
     pub tasks: Vec<Task>,
-    /// Open tasks worth doing today, most urgent first: due today or earlier, or linked to
-    /// a late or at-risk project.
-    pub focus: Vec<Id>,
+    pub today: Today,
+    pub starred_done_today: usize,
     pub next_deadline: Option<NextDeadline>,
     /// Most recent completion first.
     pub done_today: Vec<Id>,
     /// Local calendar days, ending today.
     pub done_by_day: [usize; 7],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct Today {
+    pub starred: Vec<Id>,
+    pub overdue: Vec<Id>,
+    pub due_today: Vec<Id>,
+    pub upcoming: Vec<Id>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -147,6 +154,8 @@ pub struct Task {
     pub priority: Priority,
     pub due: Option<NaiveDate>,
     pub done_at: Option<DateTime<Utc>>,
+    pub starred: bool,
+    pub overdue: bool,
     pub project_ids: Vec<Id>,
 }
 
@@ -222,6 +231,13 @@ pub enum Action {
         priority: Priority,
         due: Option<NaiveDate>,
         projects: Vec<TaskLink>,
+    },
+    UndoDelete {
+        token: Id,
+    },
+    SetTaskStarred {
+        id: Id,
+        starred: bool,
     },
     SetTaskDone {
         id: Id,

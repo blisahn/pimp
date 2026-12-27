@@ -115,7 +115,8 @@ impl Store {
             }
         }
         {
-            let mut stmt = tx.prepare("SELECT id,title,notes,priority,due,done_at FROM tasks")?;
+            let mut stmt =
+                tx.prepare("SELECT id,title,notes,priority,due,done_at,starred FROM tasks")?;
             let mut rows = stmt.query([])?;
             while let Some(r) = rows.next()? {
                 let id = r.get(0)?;
@@ -134,6 +135,8 @@ impl Store {
                         priority,
                         due: r.get::<_, Option<String>>(4)?.map(parse).transpose()?,
                         done_at: r.get::<_, Option<String>>(5)?.map(parse).transpose()?,
+                        starred: r.get(6)?,
+                        overdue: false,
                         project_ids: vec![],
                     },
                 );
@@ -203,11 +206,12 @@ impl Store {
         }
         tx.commit()?;
         let mut snapshot = Snapshot {
-            today: now.with_timezone(&zone).date_naive(),
+            local_date: now.with_timezone(&zone).date_naive(),
             areas: areas.into_values().collect(),
             projects: projects.into_values().collect(),
             tasks: tasks.into_values().collect(),
-            focus: vec![],
+            today: Today::default(),
+            starred_done_today: 0,
             next_deadline: None,
             done_today: vec![],
             done_by_day: [0; 7],

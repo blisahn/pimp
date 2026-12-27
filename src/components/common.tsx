@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { motion } from "motion/react";
 import { toast } from "sonner";
-import { CalendarClock, Check, MessageCircle, CircleAlert, CircleCheck, CircleDashed, TriangleAlert } from "lucide-react";
+import { Button } from "./ui/button";
+import { Star, CalendarClock, Check, MessageCircle, CircleAlert, CircleCheck, CircleDashed, TriangleAlert } from "lucide-react";
 import { Checkbox } from "./ui/checkbox";
 import type { Deadline, Health, Project, Task, Stage } from "@/lib/model";
 import { useApp } from "@/lib/state";
@@ -69,13 +70,33 @@ export function StagePill({ stages, id }: { stages: Stage[]; id: number }) {
   </span>;
 }
 
+export function TaskDate({ task }: { task: Task }) {
+  return task.due && <span className={task.overdue ? "late" : undefined}>
+    {dateText(task.due)}{task.overdue && " · gecikti"}
+  </span>;
+}
+
+export function TaskStar({ task }: { task: Task }) {
+  const { apply, loading } = useApp();
+  return <Button variant="ghost" size="icon-sm" disabled={loading} aria-pressed={task.starred}
+    aria-label={(task.starred ? "Seçimi kaldır " : "Bugün için seç ") + task.title}
+    onClick={() => apply({ type: "set_task_starred", id: task.id, starred: !task.starred })}>
+    <Star fill={task.starred ? "currentColor" : "none"} className={task.starred ? "text-star" : "text-muted-foreground"}/>
+  </Button>;
+}
+
 export function Tick({ task }: { task: Task }) {
   const { apply, loading } = useApp();
   return <Checkbox aria-label={task.title} checked={!!task.done_at} disabled={loading}
     onCheckedChange={async value => {
       const saved = await apply({ type: "set_task_done", id: task.id, done: value === true });
       const count = task.project_ids.length;
-      if (saved !== undefined && value === true && count > 1) toast.success(`${count} projenin ihtiyacı tek seferde tamam`);
+      if (saved !== undefined && value === true) {
+        toast.success(count > 1 ? `${count} projenin ihtiyacı tek seferde tamam` : `${task.title} tamamlandı`, {
+          duration: 8000,
+          action: { label: "Geri al", onClick: () => { void apply({ type: "set_task_done", id: task.id, done: false }); } },
+        });
+      }
     }}/>;
 }
 
@@ -115,15 +136,15 @@ export function Markers({ project: p, id }: { project: Project; id?: string }) {
 
 /** True for a moment after the user finishes the last open item; never on load, refresh or deletion. */
 export function useCelebration(done: number, total: number) {
-  const { background } = useApp();
+  const { finishedId } = useApp();
   const [celebrating, celebrate] = useState(false);
   const previous = useRef({ done, total });
   useEffect(() => {
     const before = previous.current;
     previous.current = { done, total };
-    if (done < total) celebrate(false);
-    else if (!background && before.done < before.total && done > before.done) celebrate(true);
-  }, [done, total, background]);
+    if (done < total || finishedId === undefined) celebrate(false);
+    else if (before.done < before.total && done > before.done) celebrate(true);
+  }, [done, total, finishedId]);
   useEffect(() => {
     if (!celebrating) return;
     const timer = window.setTimeout(() => celebrate(false), 1200);
@@ -132,13 +153,14 @@ export function useCelebration(done: number, total: number) {
   return celebrating;
 }
 
-const confetti = ["var(--mint)", "var(--today-stripe)", "var(--label-4)", "var(--label-3)"];
+const confetti = ["var(--mint)", "var(--primary)", "var(--label-4)", "var(--label-3)"];
 
 export function CompletionRing({ done, total, label, celebrating }: {
   done: number; total: number; label: string; celebrating: boolean;
 }) {
-  const fraction = done / (total || 1);
-  if (total && done === total) return <span className="completion-ring full" role="img" data-celebrating={celebrating || undefined}
+  if (!total) return null;
+  const fraction = done / total;
+  if (done === total) return <span className="completion-ring full" role="img" data-celebrating={celebrating || undefined}
     aria-label={label + " " + done + "/" + total}>
     <Check strokeWidth={3.5}/>
     {celebrating && <span className="confetti">

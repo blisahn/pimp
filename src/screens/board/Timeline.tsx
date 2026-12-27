@@ -23,7 +23,7 @@ function milestones(deadlines: Deadline[]) {
 }
 
 function Legend({ projects }: { projects: Project[] }) {
-  const { snapshot: { tasks, today } } = useApp();
+  const { snapshot: { tasks, local_date: today } } = useApp();
   const end = shift(today, duration);
   const dots = tasks.some(t => t.due && !t.done_at && t.due >= today && t.due < end &&
     projects.some(p => t.project_ids.includes(p.id)));
@@ -36,7 +36,7 @@ function Legend({ projects }: { projects: Project[] }) {
 }
 
 export function Timeline({ projects, open }: { projects: Project[]; open: (id: Id) => void }) {
-  const { snapshot: { areas, tasks, today } } = useApp();
+  const { snapshot: { areas, tasks, local_date: today } } = useApp();
   const days = Array.from({ length: duration }, (_, i) => shift(today, i));
   return <div className="timeline">
     <div className="time-row"><span>Proje</span><div className="weeks-axis">

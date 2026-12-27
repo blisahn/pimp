@@ -60,7 +60,9 @@ fn health_order_days_and_focus() {
             ("Done", Done, Some(-1))
         ]
     );
-    assert_eq!(snap.focus, [4, 2, 1, 5]);
+    assert_eq!(snap.today.overdue, [4]);
+    assert_eq!(snap.today.due_today, [2]);
+    assert_eq!(snap.today.upcoming, [1, 5, 3]);
     assert_eq!(snap.projects[1].deadlines[0].label, "Past");
     assert!(!snap.projects[1].deadlines[0].verified);
     assert_eq!(snap.projects[1].next_task, Some(1));
@@ -83,7 +85,7 @@ fn task_order() {
         [4, 5, 3, 2, 7, 1, 6]
     );
     assert_eq!((p.tasks_done, p.tasks_total, p.next_task), (1, 7, Some(4)));
-    assert!(snap.focus.is_empty());
+    assert_eq!(snap.today.upcoming, [4]);
 }
 
 #[test]
@@ -99,7 +101,7 @@ fn local_midnight_and_exact_instant() {
     );
     let zone = chrono_tz::Europe::Istanbul;
     let snap = db.snapshot(now(), zone).unwrap();
-    assert_eq!(snap.today.to_string(), "2030-01-02");
+    assert_eq!(snap.local_date.to_string(), "2030-01-02");
     let ds = &snap.projects[0].deadlines;
     assert_eq!(
         ds[0].local.unwrap().to_rfc3339(),
@@ -174,7 +176,10 @@ fn import_is_atomic() {
     assert_eq!(imported.projects[0].tasks[0].note, "Two copies");
     assert_eq!(imported.projects[0].links[0].title, "Program");
     assert_eq!(imported.projects[0].deadlines[0].label, "Application");
-    assert_eq!(db.import(file.path(), now()).unwrap_err().code(), "invalid");
+    assert_eq!(
+        db.import(file.path(), now()).unwrap_err().code(),
+        "duplicate_name"
+    );
     assert_eq!(snapshot(&db), imported);
 }
 

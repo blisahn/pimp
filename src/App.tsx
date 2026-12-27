@@ -8,7 +8,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
 import { ProjectForm } from "@/components/forms/Forms";
 import { Provider, useApp } from "@/lib/state";
-import type { Id } from "@/lib/model";
+import type { Health, Id } from "@/lib/model";
 import { Today, Welcome } from "@/screens/home/Today";
 import { Areas } from "@/screens/home/Areas";
 import { Projects } from "@/screens/board/Projects";
@@ -16,9 +16,10 @@ import { Documents } from "@/screens/documents/Documents";
 import { Detail } from "@/screens/detail/Detail";
 
 function Shell() {
-  const { snapshot: { areas, projects, tasks, focus } } = useApp();
+  const { snapshot: { areas, projects, tasks, today } } = useApp();
   const [page, setPage] = useState<Page>("today");
   const [visited, setVisited] = useState<Page[]>(["today"]);
+  const [health, setHealth] = useState<Health | null>(null);
   const [areaId, filter] = useState<Id>();
   const area = areas.find(a => a.id === areaId);
   const [id, setId] = useState<Id>();
@@ -29,7 +30,7 @@ function Shell() {
   const lastFocus = useRef<HTMLElement | null>(null);
   const panel = useRef<HTMLElement>(null);
   const counts = {
-    today: focus.length, projects: projects.length,
+    today: today.starred.length + today.overdue.length + today.due_today.length, projects: projects.length,
     documents: tasks.filter(t => !t.done_at && t.project_ids.length > 1).length,
   };
 
@@ -96,8 +97,8 @@ function Shell() {
     <main>
       {!areas.length ? <Welcome start={create}/> : visited.map(key =>
         <motion.div className="page" key={key} hidden={page !== key} initial={{ opacity: 0 }} animate={{ opacity: Number(page === key) }}>
-          {key === "today" ? <Today open={open} add={add()}/> : key === "projects" ?
-            <Projects area={area} clear={() => filter(undefined)} add={add(area?.id)} open={open} selected={project?.id}/> :
+          {key === "today" ? <Today showLate={() => { navigate("projects"); setHealth("late"); }} open={open} add={add()}/> : key === "projects" ?
+            <Projects health={health} setHealth={setHealth} area={area} clear={() => filter(undefined)} add={add(area?.id)} open={open} selected={project?.id}/> :
             <Documents open={open}/>}
         </motion.div>)}
     </main>

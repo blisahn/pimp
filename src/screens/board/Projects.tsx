@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Status, statuses } from "@/components/common";
 import type { Area, Health, Id } from "@/lib/model";
@@ -12,12 +12,12 @@ import "./board.css";
 
 const names = { list: "Liste", board: "Pano", timeline: "Çizelge", calendar: "Takvim" };
 
-export function Projects({ area, clear, add, open, selected }: {
+export function Projects({ health, setHealth, area, clear, add, open, selected }: {
+  health: Health | null; setHealth: (health: Health | null) => void;
   area?: Area; clear: () => void; add: ReactNode; open: (id: Id, preview?: boolean) => void; selected?: Id;
 }) {
   const { snapshot } = useApp();
   const { settings: { view, hideDone }, update } = useSettings();
-  const [health, setHealth] = useState<Health | null>(null);
   const areas = area ? [area] : snapshot.areas;
   const projects = snapshot.projects.filter(p => (!area || p.area_id === area.id) && (!hideDone || p.health !== "done"));
   const visible = projects.filter(p => !health || p.health === health);

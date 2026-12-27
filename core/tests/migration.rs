@@ -96,7 +96,7 @@ fn upgrades_v1_and_keeps_a_versioned_backup() {
     assert_eq!(project(1).links[0].url, "https://example.org");
     assert_eq!(snap.tasks[0].project_ids, [1, 2]);
     let updated = Connection::open(&path).unwrap();
-    assert_eq!(version(&updated), 2);
+    assert_eq!(version(&updated), 3);
     counts(&updated);
     let columns = updated
         .prepare("SELECT * FROM projects")
@@ -177,10 +177,44 @@ fn rejects_a_newer_version_before_writing() {
     let path = dir.path().join("sample.db");
     v1_file(&path, "DELETE");
     let db = Connection::open(&path).unwrap();
-    db.pragma_update(None, "user_version", 3).unwrap();
+    db.pragma_update(None, "user_version", 4).unwrap();
     drop(db);
     let before = fs::read(&path).unwrap();
     assert!(matches!(Store::open(&path), Err(Error::NewerVersion)));
     assert_eq!(fs::read(&path).unwrap(), before);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn upgrades_v2_without_losing_rows_or_replacing_a_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.db");
+    v1_file(&path, "WAL");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("../src/fields.sql")).unwrap();
+    db.execute_batch(
+        "ALTER TABLE projects DROP COLUMN institution;
+        ALTER TABLE projects DROP COLUMN country;
+        INSERT INTO fields VALUES(1,1,'Group',0,1);
+        INSERT INTO project_values VALUES(1,1,'Blue');
+        PRAGMA user_version=2;",
+    )
+    .unwrap();
+    let existing = dir.path().join("sample.db.v2.bak");
+    fs::write(&existing, "Old").unwrap();
+    let store = Store::open(&path).unwrap();
+    let snap = snapshot(&store);
+    assert!(!snap.tasks[0].starred);
+    assert_eq!(snap.areas[0].fields[0].name, "Group");
+    assert_eq!(
+        snap.projects.iter().find(|p| p.id == 1).unwrap().values[0].value,
+        "Blue"
+    );
+    assert_eq!(version(&db), 3);
+    counts(&db);
+    assert_eq!(fs::read_to_string(existing).unwrap(), "Old");
+    let backup = Connection::open(dir.path().join("sample.db.v2.bak.1")).unwrap();
+    counts(&backup);
+    assert_eq!(version(&backup), 2);
+    assert!(backup.prepare("SELECT starred FROM tasks").is_err());
 }

@@ -2,7 +2,7 @@ use crate::{Error, Result, model::Id, store::insert_field};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 use std::{collections::BTreeMap, fs::OpenOptions, path::Path};
 
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 pub(crate) const INSTITUTION_FIELD: &str = "Üniversite";
 pub(crate) const COUNTRY_FIELD: &str = "Ülke";
 
@@ -24,21 +24,26 @@ pub(crate) fn initialize(db: &mut Connection, path: Option<&Path>) -> Result<()>
             tx.execute_batch(include_str!("schema.sql"))?;
             tx.execute_batch(include_str!("fields.sql"))?;
         }
-        1 => {
+        old @ (1 | 2) => {
             if let Some(path) = path {
-                backup(path)?;
+                backup(path, old)?;
             }
-            upgrade(&tx)?;
+            if old == 1 {
+                upgrade(&tx)?;
+            }
         }
         VERSION => return Ok(()),
         _ => return Err(Error::NewerVersion),
     }
+    tx.execute_batch(
+        "ALTER TABLE tasks ADD COLUMN starred INTEGER NOT NULL DEFAULT 0 CHECK(starred IN (0,1))",
+    )?;
     tx.pragma_update(None, "user_version", VERSION)?;
     tx.commit()?;
     Ok(())
 }
 
-fn backup(path: &Path) -> Result<()> {
+fn backup(path: &Path, version: i64) -> Result<()> {
     // VACUUM cannot run in a transaction. The main connection's write lock
     // prevents changes while this read-only connection takes the copy.
     let source = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -46,9 +51,9 @@ fn backup(path: &Path) -> Result<()> {
     loop {
         let mut name = path.as_os_str().to_os_string();
         if number == 0 {
-            name.push(".v1.bak");
+            name.push(format!(".v{version}.bak"));
         } else {
-            name.push(format!(".v1.bak.{number}"));
+            name.push(format!(".v{version}.bak.{number}"));
         }
         let target = Path::new(&name);
         let destination = target

@@ -10,13 +10,13 @@ export type Health = "late" | "at_risk" | "on_track" | "done";
 export type Priority = "high" | "normal" | "low";
 
 export interface Snapshot {
-  today: DateString;
+  local_date: DateString;
   areas: Area[];
   /** Most urgent first. */
   projects: Project[];
   tasks: Task[];
-  /** Open tasks worth doing today, most urgent first. */
-  focus: Id[];
+  today: { starred: Id[]; overdue: Id[]; due_today: Id[]; upcoming: Id[] };
+  starred_done_today: number;
   next_deadline: NextDeadline | null;
   done_today: Id[];
   done_by_day: [number, number, number, number, number, number, number];
@@ -97,6 +97,8 @@ export interface Task {
   priority: Priority;
   due: DateString | null;
   done_at: string | null;
+  starred: boolean;
+  overdue: boolean;
   project_ids: Id[];
 }
 
@@ -114,6 +116,8 @@ export type Action =
   | { type: "move_project"; id: Id; stage_id: Id; index: number }
   | { type: "delete_project"; id: Id }
   | ({ type: "save_task"; id: Id | null } & TaskFields)
+  | { type: "undo_delete"; token: Id }
+  | { type: "set_task_starred"; id: Id; starred: boolean }
   | { type: "set_task_done"; id: Id; done: boolean }
   | { type: "delete_task"; id: Id }
   | ({ type: "save_deadline"; id: Id | null; project_id: Id } & DeadlineFields)
@@ -131,6 +135,6 @@ export type TaskFields = Pick<Task, "title" | "notes" | "priority" | "due"> & {
 export type DeadlineFields = Pick<Deadline, "label" | "date" | "time" | "zone" | "verified">;
 
 export interface ApiError {
-  code: "not_found" | "invalid" | "stage_not_empty" | "last_stage" | "storage";
+  code: "duplicate_name" | "not_found" | "invalid" | "stage_not_empty" | "last_stage" | "storage";
   message: string;
 }

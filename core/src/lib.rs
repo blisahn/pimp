@@ -10,3 +10,4 @@ pub mod store;
 pub use error::{Error, Result};
 pub use store::Store;
 mod snapshot;
+mod undo;

@@ -1,3 +1,4 @@
+import { useDiscard } from "./useDiscard";
 import { useId, useState, type ReactNode } from "react";
 import { StagePill } from "@/components/common";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -22,10 +23,11 @@ export function Editor({ title, children, action, close, created, disabled }: Fo
   title: string; children: ReactNode; action: (data: FormData) => Action | null; disabled?: boolean;
 }) {
   const { apply, loading } = useApp();
-  return <Dialog open onOpenChange={open => { if (!open && !loading) close(); }}>
+  const { register, guard, confirmation } = useDiscard();
+  return <Dialog open onOpenChange={open => { if (!open && !loading) guard(close); }}>
     <DialogContent aria-describedby={undefined} showCloseButton={false} className="editor">
       <DialogTitle>{title}</DialogTitle>
-      <form onSubmit={async e => {
+      <form ref={register} onSubmit={async e => {
         e.preventDefault();
         const next = action(new FormData(e.currentTarget));
         if (!next) return;
@@ -37,10 +39,11 @@ export function Editor({ title, children, action, close, created, disabled }: Fo
       }}>
         {children}
         <footer>
-          <Button variant="outline" disabled={loading} type="button" onClick={close}>Vazgeç</Button>
+          <Button variant="outline" disabled={loading} type="button" onClick={() => guard(close)}>Vazgeç</Button>
           <Button disabled={loading || disabled} type="submit">Kaydet</Button>
         </footer>
       </form>
+      {confirmation}
     </DialogContent>
   </Dialog>;
 }
@@ -64,11 +67,11 @@ export function ProjectForm({ project: p, areaId, stageId, ...props }: FormProps
     notes: field(data, "notes"), waiting: String(data.get("waiting") ?? ""),
   })}>
     <label>Proje adı<Input name="name" required defaultValue={p?.name}/></label>
-    <SelectField label="Alan" value={String(area)} disabled={!!p || snapshot.areas.length === 1}
+    <SelectField label="Alan" name="area" value={String(area)} disabled={!!p || snapshot.areas.length === 1}
       onValueChange={value => setArea(Number(value))}
       options={snapshot.areas.map(a => ({ value: String(a.id), label: a.name }))}/>
     {!!fields.length && <div className="pair">
-      {fields.map(({ id, name }) => <label key={id}>{name}<Input value={values[id] ?? ""}
+      {fields.map(({ id, name }) => <label key={id}>{name}<Input name={`field-${id}`} value={values[id] ?? ""}
         onChange={e => setValues({ ...values, [id]: e.target.value })}/></label>)}
     </div>}
     <SelectField label="Aşama" name="stage" key={area}
@@ -102,9 +105,11 @@ export function TaskForm({ projectId, task, close }: FormProps & { projectId: Id
       <SelectField label="Öncelik" name="priority" defaultValue={task?.priority ?? "normal"}
         options={Object.entries(priorities).map(([value, label]) => ({ value, label,
           content: <span className="priority-option" data-priority={value}>{label}</span> }))}/>
-      <DateField label="Bitiş tarihi" name="due" value={due} onChange={setDue} today={snapshot.today}/>
+      <DateField label="Bitiş tarihi" name="due" value={due} onChange={setDue} today={snapshot.local_date}/>
     </div>
     <label>Notlar<Textarea name="notes" defaultValue={task?.notes}/></label>
+    <input type="hidden" name="linked" value={JSON.stringify([...selected].sort((a, b) => a - b))}/>
+    <input type="hidden" name="linkNotes" value={JSON.stringify(notes)}/>
     <fieldset>
       <legend>Bağlı projeler ({selected.length})</legend>
       <Input type="search" aria-label="Proje ara" placeholder="Proje adı veya bilgisi ara"
@@ -157,7 +162,7 @@ export function DeadlineForm({ projectId, deadline: d, close }: FormProps & { pr
   }}>
     <label>Başlık<Input name="label" required defaultValue={d?.label}/></label>
     <div className="pair">
-      <DateField label="Tarih" name="date" value={date} onChange={setDate} today={snapshot.today}
+      <DateField label="Tarih" name="date" value={date} onChange={setDate} today={snapshot.local_date}
         required error={submitted ? dateError : undefined}/>
       <div className="grid gap-1.5">
         <label>Saat<Input name="time" type="text" placeholder="SS:DD" value={time} onChange={e => setTime(e.target.value)}

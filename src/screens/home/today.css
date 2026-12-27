@@ -9,7 +9,8 @@
 .late-notice:hover, .countdown-main:hover strong, .next-list button:hover { text-decoration: underline; }
 .today-tiles {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, .8fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  grid-template-rows: max-content 1fr;
   gap: 14px;
   margin-bottom: 28px;
 }
@@ -43,24 +44,29 @@
 .days-left b { font-size: min(84px, 30cqi); line-height: .95; letter-spacing: -.05em; }
 .next-deadline .track { flex: none; height: 9px; background: #ffffff30; }
 .next-deadline .track > span { background: var(--mint); transition: width .25s; }
-.today { position: relative; }
+.today { position: relative; grid-area: 1 / 2 / 3 / 3; }
 .today header { margin-bottom: 6px; }
 .today .today-task {
   border-top: 1px solid var(--task-divider);
   min-height: 38px;
   padding-block: 5px;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto 32px;
+  align-items: center;
   gap: 2px 8px;
 }
 .today-task > span { font-weight: 510; }
 .today-task > small { gap: 4px; }
-.today-task > small:last-child { grid-column: 2 / -1; color: var(--violet); }
-.finished-count { color: var(--muted-foreground); font-weight: 600; margin: 10px 0 4px; }
+.today-task > [aria-pressed] { grid-area: 1 / 4 / 3 / 5; }
+.today-task > small:last-child { grid-column: 2 / 4; color: var(--violet); }
+.group-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 0; font-weight: 600; }
+/* Same column as the stars below. */
+.group-toggle svg { margin: 0 4px 0 auto; width: 24px; height: 24px; border: 1px solid var(--border); border-radius: 6px; padding: 3px; }
+.group-toggle:hover svg { background: var(--accent); }
 .finished > span { text-decoration: line-through; color: var(--muted-foreground); }
 .week { display: flex; flex-direction: column; }
 .week > b { font-size: 58px; line-height: 1; letter-spacing: -.04em; margin: 6px 0; }
-.week-bars { flex: 1; min-height: 120px; max-height: 200px; margin-top: auto; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.week-bars { flex: 1; min-height: 120px; max-height: 200px; margin-top: 14px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .week-bars span {
   min-height: 0;
   display: flex;
@@ -75,11 +81,7 @@
 .today-timeline { overflow: auto; border-radius: 18px; background: var(--card); }
 .today-timeline .timeline { border-radius: inherit; }
 
-/* The rail occupies 216px of the window before the panel opens. */
-@container (width < 934px) {
-  .today-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .week { grid-column: 1 / -1; }
-}
 @container (width < 635px) {
-  .today-tiles { grid-template-columns: minmax(0, 1fr); }
+  .today-tiles { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+  .today { grid-area: auto; }
 }

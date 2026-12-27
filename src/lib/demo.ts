@@ -63,9 +63,9 @@ const projects: Project[] = [
   },
 ];
 
-const task = { notes: "", due: null, done_at: null, priority: "normal" } as const;
+const task = { starred: false, overdue: false, notes: "", due: null, done_at: null, priority: "normal" } as const;
 export const demo: Snapshot = {
-  today: "2027-01-04",
+  local_date: "2027-01-04",
   areas: [{ id: 1, name: "Yüksek Lisans", stages: defaultApplicationStages.map((stage, index) => ({
     ...stage, id: index + 1,
   })), fields: [{ id: 1, name: "Üniversite", colored: false }, { id: 2, name: "Ülke", colored: true }] }],
@@ -74,7 +74,7 @@ export const demo: Snapshot = {
     { ...task, id: 1, title: "Transkripti talep et", priority: "high", due: "2027-01-04", project_ids: [1, 2, 3, 5] },
     { ...task, id: 2, title: "Özgeçmişi güncelle", done_at: completed, project_ids: [1, 2, 3, 4, 5, 7, 8] },
     { ...task, id: 3, title: "Niyet mektubunu tamamla", project_ids: [1] },
-    { ...task, id: 4, title: "Portfolyoyu yükle", priority: "high", due: "2027-01-03", project_ids: [2] },
+    { ...task, overdue: true, id: 4, title: "Portfolyoyu yükle", priority: "high", due: "2027-01-03", project_ids: [2] },
     { ...task, id: 5, title: "Referans mektubunu hatırlat", due: "2027-01-10", project_ids: [3] },
     { ...task, id: 6, title: "Tasarım dosyasını hazırla", project_ids: [4] },
     { ...task, id: 7, title: "Dil koşullarını incele", project_ids: [6] },
@@ -82,5 +82,6 @@ export const demo: Snapshot = {
   next_deadline: { project_id: 2, deadline_id: 2 },
   done_today: [],
   done_by_day: [0, 0, 0, 0, 0, 0, 0],
-  focus: [4, 1, 3, 5, 6],
+  today: { starred: [], overdue: [4], due_today: [1], upcoming: [3, 5, 6, 7] },
+  starred_done_today: 0,
 };

@@ -15,7 +15,14 @@ fn create(db: &mut Store, a: Action) -> Id {
     db.apply(a, now()).unwrap().unwrap()
 }
 fn edit(db: &mut Store, a: Action) {
-    assert_eq!(db.apply(a, now()).unwrap(), None);
+    if matches!(
+        a,
+        DeleteProject { .. } | DeleteTask { .. } | DeleteLink { .. } | DeleteDeadline { .. }
+    ) {
+        create(db, a);
+    } else {
+        assert_eq!(db.apply(a, now()).unwrap(), None);
+    }
 }
 fn reject(db: &mut Store, a: Action, code: &str) {
     let before = read(db);
@@ -555,4 +562,161 @@ fn completed_tasks_follow_local_midnight_and_ignore_future_timestamps() {
         assert_eq!(snapshot.done_by_day, [1, 0, 0, 0, 0, 1, 2]);
         assert_eq!(snapshot.done_today, [last, first]);
     }
+}
+
+#[test]
+fn restore_deleted_rows_and_preserve_intervening_changes() {
+    let (mut db, a, s) = setup();
+    let field_id = create(
+        &mut db,
+        SaveField {
+            id: None,
+            area_id: a,
+            name: "Label".into(),
+            colored: false,
+        },
+    );
+    let mut first = project(None, a, s, "First");
+    if let SaveProject { values, .. } = &mut first {
+        values.push(FieldValue {
+            field_id,
+            value: "Blue".into(),
+        });
+    }
+    let p = create(&mut db, first);
+    let q = create(&mut db, project(None, a, s, "Second"));
+    let shared = create(&mut db, task(None, "Shared", &[p, q]));
+    let solo = create(&mut db, task(None, "Solo", &[p]));
+    edit(
+        &mut db,
+        SetTaskStarred {
+            id: solo,
+            starred: true,
+        },
+    );
+    edit(
+        &mut db,
+        SetTaskDone {
+            id: solo,
+            done: true,
+        },
+    );
+    let d = create(&mut db, deadline(None, p, "Apply"));
+    let l = create(&mut db, link(None, p, "Site", "https://example.org"));
+    for action in [
+        DeleteTask { id: shared },
+        DeleteDeadline { id: d },
+        DeleteLink { id: l },
+        DeleteProject { id: p },
+    ] {
+        let before = read(&db);
+        let token = create(&mut db, action);
+        edit(&mut db, UndoDelete { token });
+        assert_eq!(read(&db), before);
+        reject(&mut db, UndoDelete { token }, "not_found");
+    }
+    let old = create(&mut db, DeleteLink { id: l });
+    let token = create(&mut db, DeleteProject { id: p });
+    reject(&mut db, UndoDelete { token: old }, "not_found");
+    edit(
+        &mut db,
+        SetTaskStarred {
+            id: shared,
+            starred: true,
+        },
+    );
+    edit(&mut db, UndoDelete { token });
+    let restored = read(&db);
+    assert!(restored.tasks.iter().all(|t| t.starred));
+    assert!(restored.projects.iter().all(|p| p.links.is_empty()));
+    let token = create(&mut db, DeleteProject { id: p });
+    edit(&mut db, DeleteField { id: field_id });
+    let before = read(&db);
+    assert!(db.apply(UndoDelete { token }, now()).is_err());
+    assert_eq!(read(&db), before);
+}
+
+#[test]
+fn stars_survive_edits_completion_reopening_and_closed_projects() {
+    let (mut db, a, s) = setup();
+    let p = create(&mut db, project(None, a, s, "First"));
+    let q = create(&mut db, project(None, a, s, "Second"));
+    let id = create(&mut db, task(None, "Shared", &[p, q]));
+    assert_eq!(read(&db).today.upcoming, [id]);
+    edit(&mut db, SetTaskStarred { id, starred: true });
+    let mut update = task(Some(id), "Changed", &[p, q]);
+    if let SaveTask { due, .. } = &mut update {
+        *due = Some(now().date_naive() - Duration::days(1));
+    }
+    edit(&mut db, update);
+    let snap = read(&db);
+    assert!(snap.tasks[0].overdue);
+    assert_eq!(
+        snap.today,
+        Today {
+            starred: vec![id],
+            ..Today::default()
+        }
+    );
+    edit(&mut db, SetTaskDone { id, done: true });
+    let snap = read(&db);
+    assert!(!snap.tasks[0].overdue);
+    assert_eq!(snap.today, Today::default());
+    assert_eq!(snap.starred_done_today, 1);
+    assert_eq!(
+        db.snapshot(now() + Duration::days(1), chrono_tz::UTC)
+            .unwrap()
+            .starred_done_today,
+        0
+    );
+    edit(&mut db, SetTaskDone { id, done: false });
+    edit(
+        &mut db,
+        SaveStage {
+            id: Some(s),
+            area_id: a,
+            name: "Closed".into(),
+            closed: true,
+        },
+    );
+    assert_eq!(read(&db).today.starred, [id]);
+    assert_eq!(read(&db).starred_done_today, 0);
+    edit(&mut db, SetTaskStarred { id, starred: false });
+    assert_eq!(read(&db).today, Today::default());
+}
+
+#[test]
+fn area_names_use_turkish_case_and_allow_legacy_duplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.db");
+    let mut db = Store::open(&path).unwrap();
+    let id = create(&mut db, area(" İZMİR ", &["Start"]));
+    create(&mut db, area("IĞDIR", &["Start"]));
+    reject(&mut db, area(" izmir", &["Start"]), "duplicate_name");
+    reject(
+        &mut db,
+        RenameArea {
+            id,
+            name: "ığdır ".into(),
+        },
+        "duplicate_name",
+    );
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .execute("INSERT INTO areas(name) VALUES ('izmir')", [])
+        .unwrap();
+    edit(
+        &mut db,
+        RenameArea {
+            id,
+            name: "izmir".into(),
+        },
+    );
+    edit(
+        &mut db,
+        RenameArea {
+            id,
+            name: "New".into(),
+        },
+    );
 }

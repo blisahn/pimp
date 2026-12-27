@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { ordered, planMove } from "./screens/board/moves";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -10,6 +11,7 @@ import type { Snapshot } from "./lib/model";
 
 vi.mock("./lib/api", () => ({ loadApi: vi.fn() }));
 
+const emptyGroups = { starred: [], overdue: [], due_today: [], upcoming: [] };
 const apply = vi.fn<Api["apply"]>();
 const snapshot = vi.fn<Api["snapshot"]>();
 
@@ -81,7 +83,7 @@ test("ticking a focus task sends its id and reloads the snapshot", async () => {
   const user = await home();
   expect(screen.queryByLabelText("Alana göre filtrele")).toBeNull();
   expect(screen.getAllByRole("checkbox")).toHaveLength(5);
-  snapshot.mockResolvedValue({ ...demo, focus: demo.focus.slice(1) });
+  snapshot.mockResolvedValue({ ...demo, today: { ...demo.today, overdue: [] } });
   await user.click(screen.getByRole("checkbox", { name: "Portfolyoyu yükle" }));
   expect(apply).toHaveBeenCalledWith({ type: "set_task_done", id: 4, done: true });
   expect(snapshot).toHaveBeenCalledTimes(2);
@@ -244,7 +246,7 @@ test("searching in a task preserves notes for hidden projects", async () => {
 });
 
 test("empty database creates the area and opens the first project form", async () => {
-  const empty: Snapshot = { ...demo, next_deadline: null, areas: [], projects: [], tasks: [], focus: [] };
+  const empty: Snapshot = { ...demo, next_deadline: null, areas: [], projects: [], tasks: [], today: emptyGroups };
   snapshot.mockResolvedValueOnce(empty).mockResolvedValue({ ...empty, areas: demo.areas.map(area => ({ ...area, fields: [] })) });
   apply.mockResolvedValueOnce(1);
   const user = userEvent.setup();
@@ -678,7 +680,7 @@ test("a refresh started before a write cannot replace the committed snapshot", a
   fireEvent.focus(window);
   expect(snapshot).toHaveBeenCalledTimes(2);
 
-  snapshot.mockResolvedValue({ ...demo, focus: demo.focus.slice(1) });
+  snapshot.mockResolvedValue({ ...demo, today: { ...demo.today, overdue: [] } });
   await act(async () => { finishWrite(null); });
   expect(snapshot).toHaveBeenCalledTimes(3);
   expect(screen.queryByRole("checkbox", { name: "Portfolyoyu yükle" })).toBeNull();
@@ -821,7 +823,7 @@ test("sidebar creates, renames, and confirms deletion of areas until welcome ret
   await user.click(manager().getByRole("button", { name: first.name + " alanını sil" }));
   expect(confirmation().getByText(/8 proje silinecek/)).toBeTruthy();
   await user.type(confirmation().getByRole("textbox"), first.name);
-  snapshot.mockResolvedValue({ ...demo, areas: [], projects: [], tasks: [], focus: [] });
+  snapshot.mockResolvedValue({ ...demo, areas: [], projects: [], tasks: [], today: emptyGroups });
   await user.click(confirmation().getByRole("button", { name: "Alanı sil" }));
   expect(apply).toHaveBeenLastCalledWith({ type: "delete_area", id: first.id });
   expect(screen.getByRole("heading", { name: "Hoş geldin!" })).toBeTruthy();
@@ -829,7 +831,7 @@ test("sidebar creates, renames, and confirms deletion of areas until welcome ret
 });
 
 test("today expands beyond five tasks and shows the linked programs", async () => {
-  snapshot.mockResolvedValue({ ...demo, focus: [...demo.focus, 7] });
+  snapshot.mockResolvedValue({ ...demo, today: { ...emptyGroups, due_today: [4, 1, 3, 5, 6, 7] } });
   const user = await home();
   const today = within(screen.getByRole("heading", { name: "Yapılacaklar", level: 2 }).closest("section")!);
   expect(today.getAllByRole("checkbox")).toHaveLength(5);
@@ -844,6 +846,7 @@ test("today expands beyond five tasks and shows the linked programs", async () =
   expect(today.getByText("Dijital Medya")).toBeTruthy();
   await user.click(today.getByRole("button", { name: "Daha az göster" }));
   expect(today.getAllByRole("checkbox")).toHaveLength(5);
+  expect(document.querySelector("[data-finishing]")).toBeNull();
 });
 
 test("an unrelated edit preserves a multiline waiting note", async () => {
@@ -1038,7 +1041,7 @@ test("Today keeps the late project visible alongside the next deadline and activ
   const next = screen.getByRole("button", { name: /Etkileşim Tasarımı.*Noorderlicht.*Başvuru.*Doğrulanmadı.*3 gün kaldı.*1\/3 görev tamam/ });
   expect(screen.getByRole("heading", { name: "Önümüzdeki 12 hafta" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Mimarlık/ })).toBeNull();
-  expect(screen.getByRole("img", { name: "Bugün tamamlanan görevler 0/5" })).toBeTruthy();
+  expect(screen.getByText("Bugün bitirmek istediklerini yıldızla.")).toBeTruthy();
   await user.click(next);
   expect(screen.getByRole("heading", { name: "Etkileşim Tasarımı" })).toBeTruthy();
   await user.click(screen.getByRole("button", { name: /Gecikmiş proje · Veri Bilimi/ }));
@@ -1046,26 +1049,27 @@ test("Today keeps the late project visible alongside the next deadline and activ
 });
 
 test("Today handles an area with no projects and offers creation", async () => {
-  snapshot.mockResolvedValue({ ...demo, projects: [], tasks: [], next_deadline: null, focus: [] });
+  snapshot.mockResolvedValue({ ...demo, projects: [], tasks: [], next_deadline: null, today: emptyGroups });
   const user = await home();
   expect(screen.getByText(/İlk projeni eklemek/)).toBeTruthy();
-  expect(screen.getByText("Bugün için öncelikli görev yok.")).toBeTruthy();
+  expect(screen.getByText("Açık görev yok.")).toBeTruthy();
   expect(screen.getAllByRole("img", { name: / · 0 görev$/ })).toHaveLength(7);
   await user.click(screen.getByRole("button", { name: "Yeni proje" }));
   expect(screen.getByRole("dialog", { name: "Yeni proje" })).toBeTruthy();
 });
 
 test("Today's final tick updates both tiles and can be undone", async () => {
-  const start: Snapshot = { ...demo, focus: [4], next_deadline: null };
+  const start: Snapshot = { ...demo, today: { ...emptyGroups, starred: [4] }, next_deadline: null };
   snapshot.mockResolvedValue(start);
   const user = await home();
   expect(screen.getByText("Yaklaşan son tarih yok")).toBeTruthy();
   const name = "Portfolyoyu yükle";
-  snapshot.mockResolvedValue({ ...start, focus: [], done_today: [4], done_by_day: [2, 0, 0, 1, 0, 0, 1],
+  snapshot.mockResolvedValue({ ...start, today: emptyGroups, starred_done_today: 1, done_today: [4], done_by_day: [2, 0, 0, 1, 0, 0, 1],
     tasks: demo.tasks.map(t => t.id === 4 ? { ...t, done_at: "2027-01-04T10:00:00Z" } : t) });
   await user.click(screen.getByRole("checkbox", { name }));
   expect(screen.getByRole("heading", { name: "Bugün tamam, eline sağlık" })).toBeTruthy();
-  expect(screen.getByRole("img", { name: "Bugün tamamlanan görevler 1/1" })).toBeTruthy();
+  expect(screen.getByRole("img", { name: "Bugün tamamlanan görevler 1/1" }).dataset.celebrating).toBe("true");
+  expect(document.querySelector(".confetti")?.innerHTML).not.toContain("--today-stripe");
   const week = within(screen.getByRole("heading", { name: "Son 7 günde biten" }).closest("section")!);
   expect(week.getByText("4")).toBeTruthy();
   expect(week.getByRole("img", { name: "4 Oca 2027 · 1 görev" }).textContent).toBe("Pzt");
@@ -1077,10 +1081,10 @@ test("Today's final tick updates both tiles and can be undone", async () => {
 });
 
 test("finished tasks initially show only the three most recent completions", async () => {
-  snapshot.mockResolvedValue({ ...demo, focus: [6], done_today: [5, 4, 3, 1], done_by_day: [0, 0, 0, 0, 0, 0, 4],
+  snapshot.mockResolvedValue({ ...demo, today: { ...emptyGroups, upcoming: [6] }, done_today: [5, 4, 3, 1], done_by_day: [0, 0, 0, 0, 0, 0, 4],
     tasks: demo.tasks.map(t => [5, 4, 3, 1].includes(t.id) ? { ...t, done_at: "2027-01-04T10:00:00Z" } : t) });
   const user = await home();
-  expect(screen.getByText("Bugün biten (4)")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Bugün biten 4" })).toBeTruthy();
   expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(3);
   expect(screen.queryByRole("checkbox", { name: "Transkripti talep et" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Tüm bitenleri göster" }));
@@ -1089,7 +1093,7 @@ test("finished tasks initially show only the three most recent completions", asy
 
 test("the countdown says today when the deadline falls on the current local date", async () => {
   snapshot.mockResolvedValue({ ...demo, projects: demo.projects.map(p => p.id !== 2 ? p : {
-    ...p, days_left: 0, deadlines: [{ ...p.deadlines[0]!, date: demo.today, days_left: 0 }],
+    ...p, days_left: 0, deadlines: [{ ...p.deadlines[0]!, date: demo.local_date, days_left: 0 }],
   }) });
   await home();
   const next = screen.getByRole("button", { name: /Etkileşim Tasarımı.*Doğrulanmadı.*Bugün/ });
@@ -1141,4 +1145,201 @@ test("the timeline names later deadlines and explains its marks", async () => {
   await home();
   expect(screen.getByRole("img", { name: "Referans mektupları · 1 Şub 2027" }).textContent).toBe("Referans mektupları · 1 Şub");
   expect(screen.getByText("Projenin sonraki son tarihleri")).toBeTruthy();
+});
+
+test("discard returns to the editor and reverting text allows immediate dismissal", async () => {
+  const user = await home();
+  await user.click(screen.getByRole("button", { name: "Yeni proje" }));
+  const input = screen.getByLabelText("Proje adı");
+  await user.type(input, "Test");
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("alertdialog", { name: "Yazdıkların silinsin mi?" })).toBeTruthy();
+  await user.click(screen.getByText("Düzenlemeye dön"));
+  await waitFor(() => expect(document.activeElement).toBe(input));
+  expect(input).toHaveProperty("value", "Test");
+  await user.clear(input);
+  await user.click(screen.getByText("Vazgeç"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test.each(["date", "priority", "linked", "note"])("task dismissal checks changed %s", async kind => {
+  const user = await detail();
+  await user.click(screen.getByRole("button", { name: "Transkripti talep et kaydını düzenle" }));
+  if (kind === "date") await user.click(screen.getByRole("button", { name: "Bitiş tarihi alanını temizle" }));
+  if (kind === "priority") {
+    await user.click(screen.getByRole("combobox", { name: "Öncelik" }));
+    await user.click(screen.getByRole("option", { name: "Düşük" }));
+  }
+  if (kind === "linked") await user.click(screen.getByRole("checkbox", { name: /Dijital Medya/ }));
+  if (kind === "note") {
+    await user.type(screen.getByLabelText("Veri Bilimi için not"), "Test");
+    await user.type(screen.getByLabelText("Proje ara"), "Dijital");
+  }
+  await user.click(screen.getByText("Vazgeç"));
+  await user.click(within(screen.getByRole("alertdialog")).getByText("Sil"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(apply).not.toHaveBeenCalled();
+});
+
+test("outside dismissal checks the area name and duplicate names have a specific error", async () => {
+  const user = await home();
+  await user.click(screen.getByRole("button", { name: "Alanları yönet" }));
+  await user.click(screen.getByText("Yeni alan"));
+  await user.type(screen.getByLabelText("Alan adı"), "Yüksek Lisans");
+  apply.mockRejectedValueOnce({ code: "duplicate_name" });
+  await user.click(screen.getByText("Oluştur"));
+  expect(await screen.findByText("Bu adla bir alan zaten var.")).toBeTruthy();
+  await user.click(document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!);
+  await user.click(screen.getByText("Düzenlemeye dön"));
+  expect(screen.getByLabelText("Alan adı")).toHaveProperty("value", "Yüksek Lisans");
+});
+
+test.each(["stage", "field"])("a changed %s checkbox alone needs confirmation", async kind => {
+  const user = kind === "stage" ? await board(true) : await home();
+  for (const name of kind === "stage" ? ["Aşamaları yönet", "Aşama ekle"] :
+    ["Alanları yönet", "Yüksek Lisans bilgileri", "Bilgi alanı ekle"]) {
+    await user.click(screen.getByRole("button", { name }));
+  }
+  await user.click(screen.getByRole("checkbox", { name: kind === "stage" ? "Kapalı aşama" : "Renkli etiket" }));
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("alertdialog", { name: "Yazdıkların silinsin mi?" })).toBeTruthy();
+});
+
+test("deletion offers its token for eight seconds and never animates completion", async () => {
+  const user = await detail();
+  const success = vi.spyOn(toast, "success");
+  await user.click(screen.getByRole("button", { name: "Transkripti talep et kaydını sil" }));
+  apply.mockResolvedValueOnce(42);
+  snapshot.mockResolvedValue({ ...demo, today: { ...demo.today, due_today: [] }, tasks: demo.tasks.slice(1),
+    projects: demo.projects.map(p => ({ ...p, tasks: p.tasks.filter(link => link.task_id !== 1),
+      next_task: p.next_task === 1 ? null : p.next_task })) });
+  await user.click(within(screen.getByRole("alertdialog")).getByText("Sil"));
+  expect(success).toHaveBeenCalledWith(expect.stringContaining("Transkripti talep et"), expect.objectContaining({ duration: 8000 }));
+  expect(document.querySelector("[data-finishing]")).toBeNull();
+  const action = success.mock.calls[0]![1]?.action;
+  if (!action || typeof action !== "object" || !("onClick" in action)) throw new Error("Missing undo");
+  expect(action.label).toBe("Geri al");
+  await act(async () => { action.onClick({} as React.MouseEvent<HTMLButtonElement>); });
+  expect(apply).toHaveBeenLastCalledWith({ type: "undo_delete", token: 42 });
+  expect(document.querySelector("[data-celebrating]")).toBeNull();
+});
+
+test("finishing a shared task offers a single undo action", async () => {
+  const user = await home();
+  const success = vi.spyOn(toast, "success");
+  await user.click(screen.getByRole("checkbox", { name: "Transkripti talep et" }));
+  expect(success).toHaveBeenCalledTimes(1);
+  expect(success).toHaveBeenCalledWith(expect.stringContaining("4 projenin ihtiyacı"), expect.objectContaining({ duration: 8000 }));
+  const action = success.mock.calls[0]![1]?.action;
+  if (!action || typeof action !== "object" || !("onClick" in action)) throw new Error("Missing undo");
+  expect(action.label).toBe("Geri al");
+  await act(async () => { action.onClick({} as React.MouseEvent<HTMLButtonElement>); });
+  expect(apply).toHaveBeenLastCalledWith({ type: "set_task_done", id: 1, done: false });
+});
+
+test("star moves a task without completion, folding preserves counts and survives remount", async () => {
+  localStorage.setItem("pimp.settings", JSON.stringify({ folded: "overdue" }));
+  const user = await home();
+  expect(screen.queryByRole("img", { name: /Bugün tamamlanan/ })).toBeNull();
+  snapshot.mockResolvedValue({ ...demo, today: { ...demo.today, overdue: [], starred: [4] },
+    tasks: demo.tasks.map(t => t.id === 4 ? { ...t, starred: true } : t) });
+  await user.click(screen.getByRole("button", { name: "Bugün için seç Portfolyoyu yükle", pressed: false }));
+  expect(apply).toHaveBeenCalledWith({ type: "set_task_starred", id: 4, starred: true });
+  expect(document.querySelector("[data-finishing]")).toBeNull();
+  expect(screen.getByRole("button", { name: "Seçimi kaldır Portfolyoyu yükle", pressed: true })).toBeTruthy();
+  const name = "Bugün için seçtiklerin 1";
+  await user.click(screen.getByRole("button", { name, expanded: true }));
+  expect(screen.getByRole("button", { name: "Bugün" }).textContent).toContain("2");
+  expect(screen.getByRole("img", { name: "Bugün tamamlanan görevler 0/1" })).toBeTruthy();
+  expect(document.querySelector("[data-finishing], [data-celebrating]")).toBeNull();
+  cleanup();
+  await home();
+  expect(screen.queryByRole("checkbox", { name: "Portfolyoyu yükle" })).toBeNull();
+  await user.click(screen.getByRole("button", { name, expanded: false }));
+  expect(screen.getByRole("checkbox", { name: "Portfolyoyu yükle" })).toBeTruthy();
+});
+
+test("multiple late projects open the late filter across areas", async () => {
+  snapshot.mockResolvedValue({ ...demo, projects: demo.projects.map(p => p.id <= 5 ? { ...p, health: "late" } : p) });
+  const user = await home();
+  await user.click(screen.getByRole("button", { name: "5 gecikmiş proje" }));
+  expect(screen.getByRole("heading", { name: "Tüm projeler" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Gecikmiş 5/, pressed: true })).toBeTruthy();
+});
+
+test("overdue dates carry the late color in all task views and nearest deadline follows health", async () => {
+  snapshot.mockResolvedValue({ ...demo, tasks: demo.tasks.map(t => t.id === 1 ? { ...t, due: "2027-01-01", overdue: true } : t) });
+  const user = await home();
+  const late = () => expect(screen.getByText("1 Oca 2027 · gecikti", { selector: ".late" })).toBeTruthy();
+  late();
+  await user.click(screen.getByRole("button", { name: "Ortak belgeler" }));
+  const row = screen.getByRole("button", { name: /Transkripti talep et.*4 proje/ });
+  expect(row.querySelector(".first-date.at_risk")).toBeTruthy();
+  expect(within(row).getByText(/gecikti/).classList.contains("late")).toBe(true);
+  await user.click(row);
+  await user.click(screen.getByRole("button", { name: /Veri Bilimi/ }));
+  expect(document.querySelector(".detail .late")?.textContent).toBeTruthy();
+  expect(within(document.querySelector<HTMLElement>(".detail")!).getByText(/gecikti/).classList.contains("late")).toBe(true);
+  await user.click(screen.getByRole("button", { name: "Bugün için seç Transkripti talep et" }));
+  expect(apply).toHaveBeenCalledWith({ type: "set_task_starred", id: 1, starred: true });
+});
+
+test("all starred tasks stay visible, upcoming expands after three and completed groups fold", async () => {
+  const starred = [1, 3, 4, 5, 6, 7];
+  snapshot.mockResolvedValue({ ...demo, today: { ...emptyGroups, starred },
+    tasks: demo.tasks.map(t => ({ ...t, starred: starred.includes(t.id) })), done_today: [2] });
+  const user = await home();
+  expect(screen.getAllByRole("checkbox", { checked: false })).toHaveLength(6);
+  await user.click(screen.getByRole("button", { name: "Bugün biten 1", expanded: true }));
+  expect(screen.queryByRole("checkbox", { checked: true })).toBeNull();
+  expect(screen.getByRole("button", { name: "Bugün biten 1", expanded: false })).toBeTruthy();
+  cleanup();
+  snapshot.mockResolvedValue(demo);
+  await home();
+  expect(screen.queryByRole("checkbox", { name: "Dil koşullarını incele" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Tümünü göster (4)" }));
+  expect(screen.getByRole("checkbox", { name: "Dil koşullarını incele" })).toBeTruthy();
+});
+
+test("unstarring the last open star does not celebrate or hide the remaining groups", async () => {
+  const tasks = demo.tasks.map(t => ({ ...t, starred: t.id === 2 || t.id === 4 }));
+  snapshot.mockResolvedValue({ ...demo, today: { ...demo.today, starred: [4], overdue: [] },
+    tasks, starred_done_today: 1, done_today: [2] });
+  const user = await home();
+  snapshot.mockResolvedValue({ ...demo, tasks: tasks.map(t => ({ ...t, starred: t.id === 2 })),
+    starred_done_today: 1, done_today: [2] });
+  await user.click(screen.getByRole("button", { name: "Seçimi kaldır Portfolyoyu yükle" }));
+  expect(screen.getByRole("heading", { name: "Bugün tamam, eline sağlık" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Gecikmiş 1" })).toBeTruthy();
+  expect(document.querySelector("[data-celebrating], [data-finishing]")).toBeNull();
+});
+
+test("empty shared documents have no completion ring", async () => {
+  snapshot.mockResolvedValue({ ...demo, projects: [], tasks: [], today: emptyGroups, next_deadline: null });
+  const user = await home();
+  await user.click(screen.getByRole("button", { name: "Ortak belgeler" }));
+  expect(screen.queryByRole("img", { name: /Tamamlanan belgeler/ })).toBeNull();
+});
+
+test("Today preserves narrow reading order and the wide task panel spans both rows", async () => {
+  await home();
+  const tiles = document.querySelector(".today-tiles")!;
+  expect([...tiles.children].map(tile => tile.className)).toEqual(["next-deadline", "panel today", "panel week"]);
+  const css = readFileSync("src/screens/home/today.css", "utf8");
+  expect(css).toContain("grid-template-rows: max-content 1fr");
+  expect(css).toContain("grid-area: 1 / 2 / 3 / 3");
+  const narrow = css.split("@container (width < 635px)")[1];
+  expect(narrow).toContain("grid-template-columns: minmax(0, 1fr)");
+  expect(narrow).toContain("grid-area: auto");
+});
+
+test("unchanged task values after toggling a project back close immediately", async () => {
+  const user = await detail();
+  await user.click(screen.getByRole("button", { name: "Transkripti talep et kaydını düzenle" }));
+  const linked = screen.getByRole("checkbox", { name: /Veri Bilimi/ });
+  await user.click(linked);
+  await user.click(linked);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

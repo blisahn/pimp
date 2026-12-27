@@ -4,6 +4,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("An area with this name already exists.")]
+    DuplicateName,
     #[error("Record not found.")]
     NotFound,
     #[error("{0}")]
@@ -36,6 +38,7 @@ impl From<rusqlite::Error> for Error {
 impl Error {
     pub fn code(&self) -> &'static str {
         match self {
+            Self::DuplicateName => "duplicate_name",
             Self::NotFound => "not_found",
             Self::Invalid(_) | Self::Json(_) => "invalid",
             Self::StageNotEmpty => "stage_not_empty",
