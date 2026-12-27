@@ -25,65 +25,93 @@ pub enum AgentAction {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct ProjectPatch {
+    /// Project ID to update. Omit or pass null to create a new project.
     pub id: Option<Id>,
-    /// Required for a new project. It also decides the area, which never changes.
+    /// Stage ID. Required for a new project; also decides the area, which never changes.
     pub stage_id: Option<Id>,
+    /// Project name. Required for a new project; cannot be blank. Absent or null stays unchanged.
     pub name: Option<String>,
+    /// Project notes. Absent or null stays unchanged; pass "" to clear.
     pub notes: Option<String>,
+    /// Awaited reply note. Absent or null stays unchanged; pass "" to clear.
     pub waiting: Option<String>,
-    /// Only these fields change; an empty value clears one.
+    /// Only these fields change; pass "" as the value to clear one.
     #[serde(deserialize_with = "list")]
     pub values: Vec<FieldValue>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct TaskPatch {
+    /// Task ID to update. Omit or pass null to create a new task.
     pub id: Option<Id>,
+    /// Task title. Required for a new task; cannot be blank. Absent or null stays unchanged.
     pub title: Option<String>,
+    /// Task notes. Absent or null stays unchanged; pass "" to clear.
     pub notes: Option<String>,
+    /// Task priority (high, normal, or low). Defaults to normal when creating; absent or null stays unchanged.
     pub priority: Option<Priority>,
+    /// Due date (YYYY-MM-DD). Absent or null stays unchanged.
     pub due: Option<NaiveDate>,
+    /// Set true to remove the due date.
     pub clear_due: bool,
+    /// Mark the task done (true) or open (false). Absent or null stays unchanged.
     pub done: Option<bool>,
+    /// Mark the task starred (true) or unstarred (false). Absent or null stays unchanged.
     pub starred: Option<bool>,
-    /// Added to the task's projects, or changes the note of one already linked.
+    /// Added to the task's projects, or changes the note of one already linked. At least one project is required when creating.
     #[serde(deserialize_with = "list")]
     pub projects: Vec<TaskLinkPatch>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct DeadlinePatch {
+    /// Deadline ID to update. Omit or pass null to create a new deadline.
     pub id: Option<Id>,
-    /// Only for a new deadline.
+    /// Project ID. Required only for a new deadline; cannot move an existing one.
     pub project_id: Option<Id>,
+    /// Deadline label. Required for a new deadline; cannot be blank. Absent or null stays unchanged.
     pub label: Option<String>,
+    /// Deadline date (YYYY-MM-DD). Required for a new deadline. Absent or null stays unchanged.
     pub date: Option<NaiveDate>,
+    /// Optional deadline time (HH:MM:SS). Absent or null stays unchanged.
     pub time: Option<NaiveTime>,
+    /// Optional IANA time zone (for example Europe/Rome). Absent or null stays unchanged.
+    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
     pub zone: Option<Tz>,
     /// Removes the time and its zone.
     pub clear_time: bool,
-    /// A changed date is unverified unless this says otherwise.
+    /// A changed date, time, or zone becomes unverified unless this is set to true.
     pub verified: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct LinkPatch {
+    /// Link ID to update. Omit or pass null to create a new link.
     pub id: Option<Id>,
-    /// Only for a new link.
+    /// Project ID. Required only for a new link; cannot move an existing one.
     pub project_id: Option<Id>,
+    /// Link title. Required for a new link; cannot be blank. Absent or null stays unchanged.
     pub title: Option<String>,
+    /// Link URL (http, https, or mailto). Required for a new link. Absent or null stays unchanged.
     pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TaskLinkPatch {
+    /// Project ID to link to this task.
     pub project_id: Id,
+    /// Note specific to this project. Absent or null keeps an existing note (or "" on a new link); pass "" to clear.
     pub note: Option<String>,
 }
 
