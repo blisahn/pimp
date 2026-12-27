@@ -1,0 +1,15 @@
+# Personal data: never commit
+example-docs/
+*.db
+*.db-*
+*.sqlite*
+
+# Local agent state and conversations
+.orchestra/state/
+.claude/settings.local.json
+__pycache__/
+
+# Build output
+node_modules/
+dist/
+target/
