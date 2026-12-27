@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ListChecks } from "lucide-react";
 import { ColorLabel, labelColor, dateText, DeadlineText, Progress, StagePill, Status, statuses } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ type Lines = 1 | 2 | 3;
 function EventButton({ entry, selected, open, lines }: Options & { entry: Entry; lines: Lines }) {
   const { snapshot } = useApp();
   const [shown, show] = useState(false);
+  const opening = useRef(false);
   useRefreshHold(shown);
   const { project: p, deadline: d } = entry;
   const area = snapshot.areas.find(a => a.id === p.area_id)!;
@@ -42,7 +43,8 @@ function EventButton({ entry, selected, open, lines }: Options & { entry: Entry;
       </span>}
     </PopoverTrigger>
     <PopoverContent aria-label={label} className="event-info" onCloseAutoFocus={e => {
-      if (document.getElementById("Takvim-panel")?.closest("[hidden]")) e.preventDefault();
+      if (opening.current) e.preventDefault();
+      opening.current = false;
     }}>
       <strong>{p.name}</strong>
       {(subtitle || colorLabel) && <div className="flex flex-wrap items-center gap-2">
@@ -52,7 +54,7 @@ function EventButton({ entry, selected, open, lines }: Options & { entry: Entry;
       <div className="flex flex-wrap gap-2"><StagePill stages={stages} id={p.stage_id}/><Status health={p.health}/></div>
       <Progress project={p}/>
       <p>Sonraki adım · {snapshot.tasks.find(t => t.id === p.next_task)?.title ?? "Açık görev yok"}</p>
-      <Button onClick={() => { show(false); open(p.id); }}>Projeyi aç</Button>
+      <Button onClick={() => { opening.current = true; show(false); open(p.id); }}>Projeyi aç</Button>
     </PopoverContent>
   </Popover>;
 }

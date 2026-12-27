@@ -51,12 +51,12 @@ function target(id: string) {
 
 interface Props {
   area: Area;
-  hide: boolean;
+  visible: Set<Id>;
   projects: Project[];
   open: (id: Id) => void;
 }
 
-export function Columns({ projects, area, hide, open }: Props) {
+export function Columns({ projects, area, visible, open }: Props) {
   const { apply } = useApp();
   const [pending, setPending] = useState<Project[]>();
   const [active, setActive] = useState<Project>();
@@ -66,7 +66,7 @@ export function Columns({ projects, area, hide, open }: Props) {
   const lanes = useRef<HTMLDivElement>(null);
   const keyboard = useRef<string | undefined>(undefined);
   const lists = area.stages.map(stage => ({
-    stage, cards: ordered(pending ?? projects, stage.id).filter(p => !hide || p.health !== "done"),
+    stage, cards: ordered(pending ?? projects, stage.id).filter(p => visible.has(p.id)),
   }));
 
   function slots(column: number, id: Id) {

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ArrowLeft, CalendarDays, ExternalLink, ListChecks, Link2, MessageCircle, Pencil, Plus, Trash2 } from "lucide-react";
+import { X, CalendarDays, ExternalLink, ListChecks, Link2, MessageCircle, Pencil, Plus, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
 import { ColorLabel, dateText, DeadlineText, Progress, StagePill, Status, Tick } from "@/components/common";
@@ -106,13 +106,13 @@ function DatesAndLinks({ project: p }: { project: Project }) {
   </div>;
 }
 
-export function Detail({ project: p, back, origin }: { project: Project; origin: string; back: () => void }) {
+export function Detail({ project: p, back }: { project: Project; back: () => void }) {
   const { snapshot } = useApp();
   const [editing, setEditing] = useState(false);
   const area = snapshot.areas.find(a => a.id === p.area_id)!;
   const { subtitle, colorLabel, otherValues } = projectFieldValues(area, p);
   return <div className="detail">
-    <Button variant="ghost" onClick={back} autoFocus><ArrowLeft/>{origin} dön</Button>
+    <Button variant="ghost" onClick={back} className="close-project"><X/>Paneli kapat</Button>
     <section className="panel summary">
       <header><div><h1>{p.name}</h1>
         {(subtitle || colorLabel) && <div className="identity">{subtitle}<ColorLabel name={colorLabel}/></div>}
@@ -128,7 +128,7 @@ export function Detail({ project: p, back, origin }: { project: Project; origin:
       </p>}
       {p.notes && <p>{p.notes}</p>}
     </section>
-    <div className="columns"><Tasks project={p}/><DatesAndLinks project={p}/></div>
+    <Tasks project={p}/><DatesAndLinks project={p}/>
     <Remove name={p.name} back={back} action={{ type: "delete_project", id: p.id }}
       description="Yalnızca bu projeye bağlı görevler de silinecek. Diğer projelerde kullanılan görevler korunacak."/>
     {editing && <ProjectForm project={p} areaId={p.area_id} close={() => setEditing(false)}/>}

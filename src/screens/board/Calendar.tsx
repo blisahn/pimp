@@ -13,7 +13,7 @@ import { DayItems } from "./DayItems";
 const monthName = new Intl.DateTimeFormat("tr-TR", { month: "long", year: "numeric", timeZone: "UTC" });
 const weekdays = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"];
 
-export function Calendar({ projects, open }: { projects: Project[]; open: (id: Id) => void }) {
+export function Calendar({ projects, open, panelOpen }: { panelOpen: boolean; projects: Project[]; open: (id: Id) => void }) {
   const { snapshot: { today, tasks, areas } } = useApp();
   const [cursor, setCursor] = useState(today);
   const [month, setMonth] = useState(today.slice(0, 7));
@@ -105,7 +105,7 @@ export function Calendar({ projects, open }: { projects: Project[]; open: (id: I
         </motion.div>
       </div>
     </section>
-    <aside className="panel upcoming" aria-label="Yaklaşan tarihler">
+    {!panelOpen && <aside className="panel upcoming" aria-label="Yaklaşan tarihler">
       <h2>Yaklaşan tarihler</h2>
       {!upcoming.length && <p>Yaklaşan son tarih yok.</p>}
       {upcoming.map(({ project: p, deadline: d }) => <button key={d.id} aria-pressed={selected === d.id}
@@ -117,6 +117,6 @@ export function Calendar({ projects, open }: { projects: Project[]; open: (id: I
         <strong>{p.name}</strong><span>{d.label}</span>
         <span>{dateText(deadlineDay(d))} {eventTime(d).slice(0, 5)} · {d.days_left ? d.days_left + " gün kaldı" : "Bugün"}</span>
       </button>)}
-    </aside>
+    </aside>}
   </div>;
 }

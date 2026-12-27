@@ -1,69 +1,114 @@
 import { SettingsProvider, useSettings } from "@/lib/settings";
 import { SettingsDialog } from "@/components/SettingsDialog";
+import { Search, pages, pageIds, type Page } from "@/components/Search";
 import { motion, MotionConfig } from "motion/react";
-import { useRef, useState } from "react";
-import { Columns3, Files, Layers, LayoutDashboard } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Plus, SearchIcon } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
+import { Button } from "@/components/ui/button";
+import { ProjectForm } from "@/components/forms/Forms";
 import { Provider, useApp } from "@/lib/state";
 import type { Id } from "@/lib/model";
-import { Home } from "@/screens/home/Home";
-import { Board } from "@/screens/board/Board";
+import { Today, Welcome } from "@/screens/home/Today";
+import { Areas } from "@/screens/home/Areas";
+import { Projects } from "@/screens/board/Projects";
 import { Documents } from "@/screens/documents/Documents";
 import { Detail } from "@/screens/detail/Detail";
 
-const pages = [
-  ["Genel durum", LayoutDashboard], ["Pano", Columns3],
-  ["Ortak belgeler", Files],
-] as const;
-
-const entrance = { opacity: 0 };
-const visible = { opacity: 1 };
-
 function Shell() {
-  const { snapshot } = useApp();
-  const [page, setPage] = useState<string>("Genel durum");
-  const [id, setId] = useState<Id | null>(null);
-  const project = snapshot.projects.find(p => p.id === id);
-  const [visited, setVisited] = useState(["Genel durum"]);
-  const origin = useRef<{ scroll: number; element: Element | null } | null>(null);
-  function open(projectId: Id) {
-    const event = document.activeElement?.closest(".event-info");
-    const element = event ? document.querySelector(".month-grid [aria-expanded=true]") : document.activeElement;
-    origin.current = { scroll: window.scrollY, element };
-    setId(projectId);
+  const { snapshot: { areas, projects, tasks, focus } } = useApp();
+  const [page, setPage] = useState<Page>("today");
+  const [visited, setVisited] = useState<Page[]>(["today"]);
+  const [areaId, filter] = useState<Id>();
+  const area = areas.find(a => a.id === areaId);
+  const [id, setId] = useState<Id>();
+  const project = projects.find(p => p.id === id);
+  const [creating, create] = useState<Id>();
+  const [search, showSearch] = useState(false);
+  const origin = useRef<HTMLElement | null>(null);
+  const lastFocus = useRef<HTMLElement | null>(null);
+  const panel = useRef<HTMLElement>(null);
+  const counts = {
+    today: focus.length, projects: projects.length,
+    documents: tasks.filter(t => !t.done_at && t.project_ids.length > 1).length,
+  };
+
+  function navigate(next: Page, selected?: Id) {
+    if (!visited.includes(next)) setVisited([...visited, next]);
+    setPage(next);
+    filter(selected);
+    showSearch(false);
+    setId(undefined);
   }
-  function back() {
-    setId(null);
-    const previous = origin.current;
-    if (previous) requestAnimationFrame(() => {
-      if (previous.element instanceof HTMLElement) previous.element.focus({ preventScroll: true });
-      if (window.scrollY !== previous.scroll) window.scrollTo(0, previous.scroll);
-    });
+  function open(next: Id, preview = false) {
+    showSearch(false);
+    origin.current = document.querySelector<HTMLElement>(".month-grid [aria-expanded=true]") ?? lastFocus.current;
+    setId(next);
+    if (!preview) {
+      // Let the originating dialog or popover release its focus scope first.
+      setTimeout(() => panel.current?.querySelector<HTMLElement>(".close-project")?.focus(), 0);
+    }
   }
-  return <div className="shell">
+  function close() {
+    setId(undefined);
+    const target = origin.current;
+    if (target?.isConnected && !target.closest("[hidden]")) target.focus({ preventScroll: true });
+    else document.querySelector<HTMLElement>(".rail [aria-current]")?.focus();
+  }
+  useEffect(() => {
+    if (areaId !== undefined && !area) filter(undefined);
+    if (id !== undefined && !project) close();
+  }, [areaId, area, id, project]);
+  useEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if (e.defaultPrevented || document.querySelector('[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-dragging=true]')) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        showSearch(true);
+      } else if (e.key === "Escape" && panel.current) close();
+    }
+    window.addEventListener("keydown", shortcut, true);
+    return () => window.removeEventListener("keydown", shortcut, true);
+  }, []);
+
+  const add = (selected?: Id) => <Button size="lg" onClick={() => create(selected ?? areas[0]?.id)}><Plus/>Yeni proje</Button>;
+  return <div className="shell" onFocusCapture={e => {
+    if (e.currentTarget.contains(e.target) && !panel.current?.contains(e.target)) lastFocus.current = e.target;
+  }}>
     <aside className="rail">
-      <div className="brand"><span><Layers size={21}/></span>Projelerim</div>
+      <div className="brand"><span/>Projelerim</div>
+      <button aria-label="Ara" aria-keyshortcuts="Control+k" onClick={() => showSearch(true)}><SearchIcon size={16}/>Ara<kbd>Ctrl K</kbd></button>
       <nav aria-label="Ana menü">
-        {pages.map(([name, Icon]) => <button key={name}
-          aria-current={page === name ? "page" : undefined}
-          onClick={() => { if (!visited.includes(name)) setVisited([...visited, name]); setPage(name); setId(null); }}>
-          {page === name && <motion.span layoutId="active-page" className="active-page"/>}
-          <Icon size={18}/>{name}
+        {pageIds.map(key => <button key={key} aria-label={pages[key]} aria-describedby={"count-" + key}
+          aria-current={page === key && !area ? "page" : undefined} onClick={() => navigate(key)}>
+          {pages[key]}<small id={"count-" + key}>{counts[key]}</small>
+        </button>)}
+      </nav>
+      <header>Alanlar<Areas key={Number(!areas.length)} deleted={removed => { if (areaId === removed) filter(undefined); }}/></header>
+      <nav aria-label="Alanlar" className="areas">
+        {areas.map(a => <button key={a.id} title={a.name} aria-label={a.name} aria-describedby={"area-" + a.id}
+          aria-current={area === a ? "page" : undefined} onClick={() => navigate("projects", a.id)}>
+          <span className="truncate">{a.name}</span><small id={"area-" + a.id}>{projects.filter(p => p.area_id === a.id).length}</small>
         </button>)}
       </nav>
       <SettingsDialog/>
     </aside>
     <main>
-      {visited.map(name => {
-        const active = !project && page === name;
-        return <motion.div key={name} hidden={!active} initial={entrance} animate={active ? visible : entrance}>
-          {name === "Genel durum" ? <Home open={open}/> : name === "Pano" ? <Board open={open}/> : <Documents open={open}/>}
-        </motion.div>;
-      })}
-      {project && <motion.div key={project.id} initial={entrance} animate={visible}>
-        <Detail project={project} back={back} origin={page === "Pano" ? "Panoya" : page === "Ortak belgeler" ? "Ortak belgelere" : "Genel duruma"}/>
-      </motion.div>}
+      {!areas.length ? <Welcome start={create}/> : visited.map(key =>
+        <motion.div className="page" key={key} hidden={page !== key} initial={{ opacity: 0 }} animate={{ opacity: Number(page === key) }}>
+          {key === "today" ? <>
+            <header className="page-header"><h1>Bugün</h1>{add()}</header><Today/>
+          </> : key === "projects" ?
+            <Projects area={area} clear={() => filter(undefined)} add={add(area?.id)} open={open} selected={project?.id}/> :
+            <Documents open={open}/>}
+        </motion.div>)}
     </main>
+    {project && <motion.aside ref={panel} className="project-panel" aria-label="Proje ayrıntıları"
+      key={project.id} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }}>
+      <Detail project={project} back={close}/>
+    </motion.aside>}
+    {creating !== undefined && <ProjectForm areaId={creating} close={() => create(undefined)} created={open}/>}
+    {search && <Search open={open} navigate={navigate} close={() => showSearch(false)}/>}
   </div>;
 }
 

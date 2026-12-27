@@ -81,7 +81,7 @@ export function Areas({ deleted }: { deleted: (id: Id) => void }) {
     else close();
   }}>
     <DialogTrigger asChild>
-      <Button variant="ghost" size="lg"><Settings2/>Alanları yönet</Button>
+      <Button variant="ghost" size="icon" aria-label="Alanları yönet" title="Alanları yönet"><Settings2/></Button>
     </DialogTrigger>
     <DialogContent className="editor" aria-describedby={undefined} showCloseButton={false}>
       <DialogTitle>Alanları yönet</DialogTitle>

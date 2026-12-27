@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Action, Deadline, Id, Link, Priority, Project, Task } from "@/lib/model";
 import { projectFieldValues } from "@/lib/fields";
 import { useApp } from "@/lib/state";
+import { matcher } from "@/lib/text";
 import { SelectField } from "./SelectField";
 import { DateField } from "./DateField";
 import zoneData from "./iana-zones.txt?raw";
@@ -89,9 +90,7 @@ export function TaskForm({ projectId, task, close }: FormProps & { projectId: Id
   const [notes, setNotes] = useState<Record<Id, string>>(() => Object.fromEntries(
     snapshot.projects.map(p => [p.id, p.tasks.find(link => link.task_id === task?.id)?.note ?? ""])
   ));
-  const visible = snapshot.projects.filter(p => [p.name, ...p.values.map(v => v.value)].some(
-    s => s.toLocaleLowerCase("tr-TR").includes(query.trim().toLocaleLowerCase("tr-TR"))
-  ));
+  const visible = snapshot.projects.filter(p => [p.name, ...p.values.map(v => v.value)].some(matcher(query)));
   return <Editor close={close} title={task ? "Görevi düzenle" : "Yeni görev"} disabled={!selected.length}
     action={data => ({
       type: "save_task", id: task?.id ?? null, title: field(data, "title"), notes: field(data, "notes"),

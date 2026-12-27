@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import type { Id, Project, Task } from "@/lib/model";
 import { projectFieldValues } from "@/lib/fields";
 import { useApp } from "@/lib/state";
+import { matcher } from "@/lib/text";
 import { deadlineDay } from "@/lib/deadlines";
 import { deadlines } from "../board/events";
 import "./documents.css";
@@ -57,13 +58,12 @@ export function Documents({ open }: { open: Open }) {
   const [query, search] = useState("");
   const [completed, show] = useState(false);
   const shared = snapshot.tasks.filter(t => t.project_ids.length > 1);
-  const term = query.trim().toLocaleLowerCase("tr-TR");
   const rows = shared.map(task => ({
     task, projects: snapshot.projects.filter(p => task.project_ids.includes(p.id)),
   })).filter(({ task, projects }) => [
     task.title, task.notes, ...projects.flatMap(p => [p.name, ...p.values.map(v => v.value),
       p.tasks.find(link => link.task_id === task.id)?.note ?? ""]),
-  ].some(text => text.toLocaleLowerCase("tr-TR").includes(term)))
+  ].some(matcher(query)))
     .sort((a, b) => b.projects.length - a.projects.length);
   const done = rows.filter(row => row.task.done_at);
   function group(finished: boolean) {

@@ -3,14 +3,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 type Option = { value: string; label: string; content?: ReactNode };
 
-export function SelectField({ label, options, hideLabel, ...props }: ComponentProps<typeof Select> & {
+export function SelectField({ label, options, ...props }: ComponentProps<typeof Select> & {
   label: string;
   options: Option[];
-  hideLabel?: boolean;
 }) {
   const id = useId();
-  return <div className={hideLabel ? "select-field area-filter" : "select-field"}>
-    <label htmlFor={id} className={hideLabel ? "sr-only" : undefined}>{label}</label>
+  return <div className="select-field">
+    <label htmlFor={id}>{label}</label>
     <Select {...props}>
       <SelectTrigger id={id} className="w-full min-w-0 px-2.5">
         <SelectValue/>
