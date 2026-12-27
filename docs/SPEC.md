@@ -38,17 +38,22 @@ A stage can be marked closed (Submitted, Decided). Project health, first match w
 
 ## Version 1
 
-1. **Overview (home).** Today's tasks, then every project as a compact row: name, subtitle
-   field, colored field, stage, health, deadline, progress and next step. Most urgent first.
-2. **Board.** Two views of the same projects, as tabs:
-   - **Calendar** (default): a month grid like Google Calendar. Deadlines are events that show
-     the program, stage, health and progress, colored by the area's colored field. Dated tasks appear more
-     quietly. A side panel lists upcoming deadlines. Events are not draggable, because
-     deadlines are set by the institution.
-   - **Columns:** projects by stage; drag to move.
-3. **Shared documents.** Each task linked to several projects, its state, and who needs it.
-4. **Project detail.** Edit tasks, deadlines, links, notes and the waiting note.
-5. **Settings.** At the bottom of the side panel: language and light or dark theme (ADR 0014).
+1. **Today (home).** A large countdown to the next deadline with that project's progress; today's
+   tasks with a progress ring; the tasks finished in the last seven days; a 12-week timeline.
+2. **Projects.** One page, filtered by area, health and hidden finished projects, with four views (ADR 0015):
+   - **List** (default): compact rows grouped by stage, most urgent first: name, subtitle field,
+     colored field, health, deadline, progress and next step.
+   - **Board:** projects by stage; drag to move.
+   - **Timeline:** the next 12 weeks. A bar runs to each project's next deadline and fills with
+     progress; dots are dated tasks. Late and undated projects stay visible.
+   - **Calendar:** a month grid. Deadlines are events that show the project, stage, health and
+     progress, colored by the area's colored field. Dated tasks appear more quietly. Events are
+     not draggable, because deadlines are set by the institution.
+3. **Shared documents.** Each task linked to several projects, its state, who needs it and what each
+   asks for, with a summary of how many needs are met.
+4. **Project panel.** Opens beside any page. Edit tasks, deadlines, links, notes and the waiting note.
+5. **Search.** Ctrl+K finds a project or page from anywhere.
+6. **Settings.** At the bottom of the side panel: language and light or dark theme (ADR 0014).
 
 Users can create, edit and delete areas, projects, tasks and deadlines. Stages can be
 added, renamed, reordered and removed, and so can an area's fields. Data persists locally and works offline.
