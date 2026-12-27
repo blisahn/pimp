@@ -39,8 +39,8 @@ A stage can be marked closed (Submitted, Decided). Project health, first match w
 ## Version 1
 
 1. **Today (home).** A large countdown to the next deadline with that project's progress and the
-   deadlines after it; today's
-   tasks with a progress ring, then the next task of other active projects; the tasks finished in the last seven days; a 12-week timeline.
+   deadlines after it; open tasks grouped as starred, overdue, due today and upcoming, with a ring that
+   counts only starred tasks (ADR 0018); the tasks finished in the last seven days; a 12-week timeline.
 2. **Projects.** One page, filtered by area, health and hidden finished projects, with four views (ADR 0015):
    - **List** (default): compact rows grouped by stage, most urgent first: name, subtitle field,
      colored field, health, deadline, progress and next step.
