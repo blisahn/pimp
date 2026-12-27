@@ -17,7 +17,7 @@ mkdir -p "$state"
 tree="$(dirname "$root")/$(basename "$root")-agents/codex"
 [ -d "$tree" ] || git -C "$root" worktree add --detach "$tree" main
 codex_cmd="codex -s workspace-write -a never"
-[ ! -s "$state/codex.live" ] || codex_cmd="codex resume $(cat "$state/codex.live") -s workspace-write -a never"
+[ ! -s "$state/codex.live" ] || codex_cmd="codex resume $(cat "$state/codex.live") --no-daemon -s workspace-write -a never"
 claude=$(tmux new-session -d -P -F '#{pane_id}' -s "$name" -c "$root" -x 200 -y 50 "${CLAUDE_CMD:-claude -c}")
 # Keep a pane that exits visible, so its error can be read.
 tmux set -w -t "$claude" remain-on-exit on

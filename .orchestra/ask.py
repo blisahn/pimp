@@ -11,6 +11,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -54,10 +55,11 @@ def prepare(agent, ref, keep):
     return tree
 
 
-def command(agent, prompt, thread, write):
+def command(agent, prompt, thread, write, model, effort):
     if agent == "codex":
         sandbox = "workspace-write" if write else "read-only"
-        options = ["--json", "-c", f'sandbox_mode="{sandbox}"', "-c", 'approval_policy="never"']
+        options = ["--json", "-c", f'sandbox_mode="{sandbox}"', "-c", 'approval_policy="never"',
+                   "-m", model, "-c", f'model_reasoning_effort="{effort}"']
         if thread:
             return ["codex", "exec", "resume", *options, thread, prompt]
         return ["codex", "exec", *options, prompt]
@@ -110,21 +112,51 @@ def read_agy(event, result):
     return ""
 
 
-def live_session():
-    """Return the id of the Codex session open in the tmux pane, or None."""
-    saved = STATE / "codex.live"
+def codex_pane():
+    """Return the id of this project's Codex pane, or None."""
     if not shutil.which("tmux"):
         return None
-    panes = subprocess.run(["tmux", "list-panes", "-a", "-F",
-                            "#{pane_dead} #{pane_current_command} #{@agent} #{@root}"],
+    panes = subprocess.run(["tmux", "list-panes", "-a", "-F", "#{pane_id} #{@agent} #{@root}"],
                            capture_output=True, text=True).stdout.splitlines()
-    if saved.exists() and f"0 codex CODEX {ROOT}" in panes:
-        return saved.read_text().strip()
-    return None
+    return next((line.split()[0] for line in panes if line.endswith(f" CODEX {ROOT}")), None)
 
 
-def ask_live(thread, message, minutes):
-    """Queue a message into the open session and wait for the end of its turn."""
+def open_live(pane, tree, model, effort, new):
+    """Show a session with this model and effort in the pane and return its id.
+
+    The pane runs without Codex's shared background server, which would keep the
+    session's old model and lock the session.
+    """
+    saved = STATE / "codex.live"
+    options = ["-m", model, "-c", f'model_reasoning_effort="{effort}"']
+    if new or not saved.exists():
+        made = subprocess.run(["codex", "exec", "--json", *options, "-s", "read-only",
+                               "Reply only: hazır"], cwd=tree, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=120)
+        found = re.search(r'"thread_id":"([^"]+)"', made.stdout)
+        if made.returncode or not found:
+            sys.exit(f"Could not start a Codex session: {made.stderr[-500:]}")
+        saved.write_text(found[1])
+    thread = saved.read_text().strip()
+    shell = shlex.join(["codex", "resume", thread, "--no-daemon", *options,
+                        "-s", "workspace-write", "-a", "never"])
+    subprocess.run(["tmux", "respawn-pane", "-k", "-t", pane, "-c", str(tree), shell], check=True)
+    for _ in range(40):
+        time.sleep(0.5)
+        screen = subprocess.run(["tmux", "capture-pane", "-p", "-t", pane],
+                                capture_output=True, text=True).stdout
+        if "open in another app" in screen:
+            sys.exit("Another program holds this Codex session. Use --new.")
+        if "Ask Codex to do anything" in screen:
+            return thread
+    sys.exit("Codex did not become ready in its pane.")
+
+
+def ask_live(pane, thread, message, minutes, model, effort):
+    """Queue a message into the open session and wait for the end of its turn.
+
+    Stops the turn if Codex runs it with another model or effort than requested.
+    """
     path = next(CODEX_SESSIONS.rglob(f"*{thread}.jsonl"), None)
     if path is None:
         return None, f"No log found for Codex session {thread}."
@@ -135,7 +167,7 @@ def ask_live(thread, message, minutes):
                                 capture_output=True, text=True)
         if queued.returncode:
             return None, queued.stderr.strip()
-        started, turn, pending = time.monotonic(), None, ""
+        started, turn, pending, used = time.monotonic(), None, "", None
         while time.monotonic() - started < minutes * 60:
             pending += log.readline()
             if not pending.endswith("\n"):
@@ -144,12 +176,18 @@ def ask_live(thread, message, minutes):
                                   "open in its pane. It stays queued there, so do not resend it.")
                 time.sleep(0.5)
                 continue
-            payload = json.loads(pending).get("payload") or {}
+            entry = json.loads(pending)
+            payload = entry.get("payload") or {}
             pending = ""
+            if entry.get("type") == "turn_context":
+                used = (payload.get("model"), payload.get("effort"))
             item = payload.get("item") or {}
             if item.get("type") == "UserMessage":
                 if "".join(c.get("text", "") for c in item.get("content", [])).strip() == text.strip():
                     turn = payload.get("turn_id")
+                    if used != (model, effort):
+                        subprocess.run(["tmux", "send-keys", "-t", pane, "Escape"])
+                        return None, f"Codex used {used} instead of {(model, effort)}; stopped it."
             elif turn and payload.get("turn_id") == turn:
                 if payload.get("type") == "task_complete":
                     return payload.get("last_agent_message"), None
@@ -178,6 +216,10 @@ def main():
     parser.add_argument("message")
     parser.add_argument("--continue", dest="resume", action="store_true",
                         help="continue this agent's previous background conversation")
+    parser.add_argument("--model", help="Codex model; required for codex")
+    parser.add_argument("--effort", help="Codex reasoning effort; required for codex")
+    parser.add_argument("--new", action="store_true",
+                        help="start a new Codex session in the pane instead of continuing")
     parser.add_argument("--background", action="store_true",
                         help="run Codex apart from its pane, with no earlier context")
     parser.add_argument("--write", action="store_true", help="let a background Codex run edit its worktree; its pane always can")
@@ -187,6 +229,9 @@ def main():
     args = parser.parse_args()
     if args.write and args.agent != "codex":
         parser.error("--write is only supported for codex")
+
+    if args.agent == "codex" and not (args.model and args.effort):
+        parser.error("choose --model and --effort for codex")
 
     STATE.mkdir(exist_ok=True)
     lock = (STATE / f"{args.agent}.lock").open("w")
@@ -203,12 +248,15 @@ def main():
         thread = thread_file.read_text().strip()
     tree = prepare(args.agent, args.ref, args.keep)
 
-    record("claude", args.agent, args.message)
-    live = None
+    pane = None
     if args.agent == "codex" and not (args.background or args.resume):
-        live = live_session()
-    if live:
-        reply, problem = ask_live(live, args.message, args.minutes)
+        pane = codex_pane()
+    if pane:
+        live = open_live(pane, tree, args.model, args.effort, args.new)
+    choice = f"[{args.model} · {args.effort}]\n" if args.agent == "codex" else ""
+    record("claude", args.agent, choice + args.message)
+    if pane:
+        reply, problem = ask_live(pane, live, args.message, args.minutes, args.model, args.effort)
         if not problem and not (reply or "").strip():
             problem = "Codex returned an empty reply."
         record(args.agent, "claude", f"FAILED: {problem}" if problem else reply)
@@ -222,7 +270,8 @@ def main():
     with (STATE / f"{args.agent}.log").open("a", encoding="utf-8") as log:
         log.write(f"\n── {datetime.now():%H:%M:%S} " + "─" * 30 + "\n")
         log.flush()
-        process = subprocess.Popen(command(args.agent, args.message, thread, args.write),
+        process = subprocess.Popen(command(args.agent, args.message, thread, args.write,
+                                           args.model, args.effort),
                                    cwd=tree, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=(STATE / f"{args.agent}.err").open("w"),
                                    text=True, encoding="utf-8", errors="replace",
