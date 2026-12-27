@@ -334,7 +334,8 @@ test("calendar uses local days, keeps date-only events and returns to the select
     .getByRole("button", { name: /Veri Bilimi.*01:00/ });
   expect(event.getAttribute("data-selected")).toBe("true");
   expect(event.querySelector("time")?.textContent).toBe("01:00");
-  expect(event.querySelector("time")?.previousElementSibling?.classList.contains("truncate")).toBe(true);
+  // With room to spare, the time leaves the first line to the program name.
+  expect(event.firstElementChild?.textContent).toBe("Veri Bilimi");
   await user.click(event);
   expect(screen.getByText(/23:00 · Europe/)).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Projeyi aç" }));

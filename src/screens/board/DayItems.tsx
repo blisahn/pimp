@@ -12,7 +12,10 @@ interface Options {
   open: (id: Id) => void;
 }
 
-function EventButton({ entry, selected, open, rich }: Options & { entry: Entry; rich: boolean }) {
+/** Lines an event may use: 1 name and time, 2 adds stage and progress, 3 gives each its own room. */
+type Lines = 1 | 2 | 3;
+
+function EventButton({ entry, selected, open, lines }: Options & { entry: Entry; lines: Lines }) {
   const { snapshot } = useApp();
   const [shown, show] = useState(false);
   const { project: p, deadline: d } = entry;
@@ -26,8 +29,12 @@ function EventButton({ entry, selected, open, rich }: Options & { entry: Entry; 
       backgroundColor: `color-mix(in srgb, ${countryColor(p.country)} 15%, white)` }}
       data-event={d.id} data-verified={d.verified} data-done={p.health === "done"} data-selected={selected === d.id}
       aria-label={label} title={label}>
-      <span><Icon size={13}/><span className="truncate">{p.name}</span>{time && <time>{time}</time>}</span>
-      {rich && <span><span className="truncate">{stage?.name}</span>{p.tasks_done}/{p.tasks_total}</span>}
+      <span><Icon size={13}/><span className="truncate">{p.name}</span>{time && lines < 3 && <time>{time}</time>}</span>
+      {lines === 3 && <span className="detail-line"><span className="truncate">{stage?.name}</span></span>}
+      {lines > 1 && <span className="detail-line">
+        {lines === 3 && time ? <time>{time}</time> : <span className="truncate">{lines === 2 ? stage?.name : d.label}</span>}
+        {p.tasks_done}/{p.tasks_total}
+      </span>}
     </PopoverTrigger>
     <PopoverContent aria-label={label} className="event-info" onCloseAutoFocus={e => {
       if (document.getElementById("Takvim-panel")?.closest("[hidden]")) e.preventDefault();
@@ -49,26 +56,26 @@ export function DayItems({ items, height, day, selected, open }: Options & {
   const [expanded, expand] = useState(false);
   const capacity = Math.max(0, Math.floor(height / 24));
   const count = items.length <= capacity ? items.length : Math.max(0, Math.floor((height - 22) / 24));
-  const rich = items.length * 42 <= height;
+  const lines: Lines = items.length * 60 <= height ? 3 : items.length * 42 <= height ? 2 : 1;
   const visible = items.slice(0, count);
   const chosen = items.find(item => "deadline" in item && item.deadline.id === selected);
   if (chosen && count && !visible.includes(chosen)) visible[count - 1] = chosen;
-  function render(item: DayItem, full: boolean) {
+  function render(item: DayItem, lines: Lines) {
     return "deadline" in item ?
-      <EventButton key={item.deadline.id} entry={item} selected={selected} rich={full}
+      <EventButton key={item.deadline.id} entry={item} selected={selected} lines={lines}
         open={id => { expand(false); open(id); }}/> :
       <span key={"task" + item.id} className="calendar-task" title={item.title}>
-        <ListChecks size={13}/><span className={full ? "" : "truncate"}>{item.title}</span>
+        <ListChecks size={13}/><span className={lines > 1 ? "" : "truncate"}>{item.title}</span>
       </span>;
   }
   return <>
-    {visible.map(item => render(item, rich))}
+    {visible.map(item => render(item, lines))}
     {count < items.length && <Popover open={expanded} onOpenChange={expand}>
       <PopoverTrigger className="more-events" data-selected={!!chosen && !count}
         aria-label={dateText(day) + " · +" + (items.length - count) + " daha"}>+{items.length - count} daha</PopoverTrigger>
       <PopoverContent className="full-day" aria-label={dateText(day)}>
         <strong>{dateText(day)}</strong>
-        {items.map(item => render(item, true))}
+        {items.map(item => render(item, 3))}
       </PopoverContent>
     </Popover>}
   </>;
