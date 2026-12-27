@@ -3,7 +3,8 @@
 
 The agent runs in its own worktree outside this repository, so ignored personal
 files are not there. Codex answers in the session open in its tmux pane when there is
-one (state/codex.live holds its id); otherwise it runs in the background. The
+one (state/codex.live holds its id); otherwise it runs in the background. Antigravity
+always runs in the background; the same pane then shows its live output. The
 conversation goes to state/conversation.jsonl, which the bottom pane displays.
 """
 import argparse
@@ -66,6 +67,8 @@ def command(agent, prompt, thread, write, model, effort):
     # Plan mode denies every command when headless. The sandbox allows them, so agy can
     # write inside its worktree; main() reports any change it leaves there.
     options = ["--output-format", "stream-json", "--sandbox"]
+    if model:
+        options += ["--model", model]
     if thread:
         options += ["--conversation", thread]
     return ["agy", *options, "-p", prompt]
@@ -108,17 +111,31 @@ def read_agy(event, result):
         if step.get("step_type") == "agent_response":
             return step.get("text_delta", "")
         if step.get("state") == "ACTIVE" and step.get("step_type") != "user_input":
-            return f"[{step.get('step_type')}]\n"
+            info = (step.get("tool_info") or {}).get("parameters") or {}
+            detail = info.get("CommandLine") or info.get("Path") or ""
+            return f"\n● {step.get('tool_name') or step.get('step_type')}  {detail}\n"
     return ""
 
 
-def codex_pane():
-    """Return the id of this project's Codex pane, or None."""
+def agent_pane():
+    """Return the id of this project's agent pane, or None."""
     if not shutil.which("tmux"):
         return None
     panes = subprocess.run(["tmux", "list-panes", "-a", "-F", "#{pane_id} #{@agent} #{@root}"],
                            capture_output=True, text=True).stdout.splitlines()
-    return next((line.split()[0] for line in panes if line.endswith(f" CODEX {ROOT}")), None)
+    return next((line.split()[0] for line in panes if line.endswith((f" CODEX {ROOT}", f" AGY {ROOT}"))), None)
+
+
+def label(pane, name, color):
+    for option, value in (("@agent", name), ("@color", color)):
+        subprocess.run(["tmux", "set", "-p", "-t", pane, option, value], check=True)
+
+
+def show_log(pane, log):
+    """Follow a background agent's log in the pane. The idle Codex session stays saved."""
+    subprocess.run(["tmux", "respawn-pane", "-k", "-t", pane, "-c", str(ROOT),
+                    shlex.join(["tail", "-n", "0", "-F", str(log)])], check=True)
+    label(pane, "AGY", "#a78bfa")
 
 
 def open_live(pane, tree, model, effort, new):
@@ -141,6 +158,7 @@ def open_live(pane, tree, model, effort, new):
     shell = shlex.join(["codex", "resume", thread, "--no-daemon", *options,
                         "-s", "workspace-write", "-a", "never"])
     subprocess.run(["tmux", "respawn-pane", "-k", "-t", pane, "-c", str(tree), shell], check=True)
+    label(pane, "CODEX", "#10a37f")
     for _ in range(40):
         time.sleep(0.5)
         screen = subprocess.run(["tmux", "capture-pane", "-p", "-t", pane],
@@ -216,7 +234,7 @@ def main():
     parser.add_argument("message")
     parser.add_argument("--continue", dest="resume", action="store_true",
                         help="continue this agent's previous background conversation")
-    parser.add_argument("--model", help="Codex model; required for codex")
+    parser.add_argument("--model", help="model; required for codex")
     parser.add_argument("--effort", help="Codex reasoning effort; required for codex")
     parser.add_argument("--new", action="store_true",
                         help="start a new Codex session in the pane instead of continuing")
@@ -234,6 +252,13 @@ def main():
         parser.error("choose --model and --effort for codex")
 
     STATE.mkdir(exist_ok=True)
+    # Codex may be working in the pane that would show Antigravity.
+    with (STATE / "codex.lock").open("a") as other:
+        try:
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            codex_busy = False
+        except BlockingIOError:
+            codex_busy = True
     lock = (STATE / f"{args.agent}.lock").open("w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -250,10 +275,14 @@ def main():
 
     pane = None
     if args.agent == "codex" and not (args.background or args.resume):
-        pane = codex_pane()
+        pane = agent_pane()
     if pane:
         live = open_live(pane, tree, args.model, args.effort, args.new)
-    choice = f"[{args.model} · {args.effort}]\n" if args.agent == "codex" else ""
+    elif args.agent == "agy" and not codex_busy and (viewer := agent_pane()):
+        (STATE / "agy.log").touch()
+        show_log(viewer, STATE / "agy.log")
+        time.sleep(0.5)  # tail starts at the end, so it must be running first
+    choice = f"[{' · '.join(filter(None, (args.model, args.effort)))}]\n" if args.model else ""
     record("claude", args.agent, choice + args.message)
     if pane:
         reply, problem = ask_live(pane, live, args.message, args.minutes, args.model, args.effort)
