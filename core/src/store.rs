@@ -1,0 +1,376 @@
+use crate::{Error, Result, model::*};
+use chrono::{DateTime, Utc};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use std::{collections::HashSet, path::Path, time::Duration};
+
+pub struct Store {
+    pub(crate) db: Connection,
+}
+
+impl Store {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::init(Connection::open(path)?, true)
+    }
+
+    pub fn in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?, false)
+    }
+
+    fn init(mut db: Connection, file: bool) -> Result<Self> {
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.pragma_update(None, "foreign_keys", true)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
+            0 => {
+                tx.execute_batch(include_str!("schema.sql"))?;
+                tx.pragma_update(None, "user_version", 1)?;
+            }
+            1 => (),
+            _ => return Err(Error::NewerVersion),
+        }
+        tx.commit()?;
+        if file {
+            db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
+        }
+        Ok(Self { db })
+    }
+
+    pub fn apply(&mut self, action: Action, now: DateTime<Utc>) -> Result<Option<Id>> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let id = apply(&tx, action, now)?;
+        tx.commit()?;
+        Ok(id)
+    }
+}
+
+pub(crate) fn required(value: &str) -> Result<&str> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err(Error::Invalid("A name or title is required."));
+    }
+    Ok(value)
+}
+
+fn changed(count: usize) -> Result<()> {
+    if count == 0 {
+        Err(Error::NotFound)
+    } else {
+        Ok(())
+    }
+}
+
+fn check_area(tx: &Transaction, id: Id) -> Result<()> {
+    Ok(tx.query_row("SELECT 1 FROM areas WHERE id=?", [id], |_| Ok(()))?)
+}
+
+fn stage_area(tx: &Transaction, id: Id) -> Result<Id> {
+    Ok(tx.query_row("SELECT area_id FROM stages WHERE id=?", [id], |r| r.get(0))?)
+}
+
+fn same_area(actual: Id, expected: Id) -> Result<()> {
+    if actual != expected {
+        return Err(Error::Invalid("Area mismatch."));
+    }
+    Ok(())
+}
+
+fn location(tx: &Transaction, id: Id) -> Result<(Id, i64)> {
+    Ok(tx.query_row(
+        "SELECT stage_id,position FROM projects WHERE id=?",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?)
+}
+
+fn close_gap(tx: &Transaction, stage: Id, pos: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE projects SET position=position-1 WHERE stage_id=? AND position>?",
+        params![stage, pos],
+    )?;
+    Ok(())
+}
+
+fn move_project(tx: &Transaction, id: Id, stage: Id, index: Option<usize>) -> Result<()> {
+    let (old, pos) = location(tx, id)?;
+    same_area(stage_area(tx, old)?, stage_area(tx, stage)?)?;
+    if old == stage && index.is_none() {
+        return Ok(());
+    }
+    let end: i64 = tx.query_row(
+        "SELECT count(*) FROM projects WHERE stage_id=? AND id<>?",
+        [stage, id],
+        |r| r.get(0),
+    )?;
+    let index = index.map_or(end, |i| i64::try_from(i).unwrap_or(i64::MAX));
+    if index > end {
+        return Err(Error::Invalid("Position outside stage."));
+    }
+    close_gap(tx, old, pos)?;
+    tx.execute(
+        "UPDATE projects SET position=position+1 WHERE stage_id=? AND position>=? AND id<>?",
+        params![stage, index, id],
+    )?;
+    tx.execute(
+        "UPDATE projects SET stage_id=?,position=? WHERE id=?",
+        params![stage, index, id],
+    )?;
+    Ok(())
+}
+
+fn remove_orphans(tx: &Transaction) -> Result<()> {
+    tx.execute(
+        "DELETE FROM tasks WHERE NOT EXISTS (SELECT 1 FROM task_links WHERE task_id=tasks.id)",
+        [],
+    )?;
+    Ok(())
+}
+
+fn valid_url(url: &str) -> bool {
+    if url
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
+        return false;
+    }
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return false;
+    };
+    match scheme.to_ascii_lowercase().as_str() {
+        "http" | "https" => rest
+            .strip_prefix("//")
+            .is_some_and(|s| !s.is_empty() && !s.starts_with(['/', '?', '#', ':'])),
+        "mailto" => !rest.is_empty() && !rest.starts_with('/'),
+        _ => false,
+    }
+}
+
+pub(crate) fn apply(tx: &Transaction, action: Action, now: DateTime<Utc>) -> Result<Option<Id>> {
+    use Action::*;
+    match action {
+        CreateArea { name, stages } => {
+            if stages.is_empty() {
+                return Err(Error::Invalid("At least one stage is required."));
+            }
+            tx.execute("INSERT INTO areas(name) VALUES (?)", [required(&name)?])?;
+            let area_id = tx.last_insert_rowid();
+            for NewStage { name, closed } in stages {
+                apply(
+                    tx,
+                    SaveStage {
+                        id: None,
+                        area_id,
+                        name,
+                        closed,
+                    },
+                    now,
+                )?;
+            }
+            return Ok(Some(area_id));
+        }
+        RenameArea { id, name } => changed(tx.execute(
+            "UPDATE areas SET name=? WHERE id=?",
+            params![required(&name)?, id],
+        )?)?,
+        DeleteArea { id } => {
+            changed(tx.execute("DELETE FROM areas WHERE id=?", [id])?)?;
+            remove_orphans(tx)?;
+        }
+        SaveStage {
+            id,
+            area_id,
+            name,
+            closed,
+        } => {
+            check_area(tx, area_id)?;
+            let name = required(&name)?;
+            if let Some(id) = id {
+                same_area(stage_area(tx, id)?, area_id)?;
+                tx.execute(
+                    "UPDATE stages SET name=?,closed=? WHERE id=?",
+                    params![name, closed, id],
+                )?;
+            } else {
+                tx.execute("INSERT INTO stages(area_id,name,closed,position) SELECT ?1,?2,?3,count(*) FROM stages WHERE area_id=?1",params![area_id,name,closed])?;
+                return Ok(Some(tx.last_insert_rowid()));
+            }
+        }
+        ReorderStages { area_id, stage_ids } => {
+            check_area(tx, area_id)?;
+            let mut seen = HashSet::new();
+            for (pos, id) in stage_ids.into_iter().enumerate() {
+                same_area(stage_area(tx, id)?, area_id)?;
+                if !seen.insert(id) {
+                    return Err(Error::Invalid("Duplicate stage."));
+                }
+                tx.execute(
+                    "UPDATE stages SET position=? WHERE id=?",
+                    params![pos as i64, id],
+                )?;
+            }
+            let count: i64 = tx.query_row(
+                "SELECT count(*) FROM stages WHERE area_id=?",
+                [area_id],
+                |r| r.get(0),
+            )?;
+            if count != seen.len() as i64 {
+                return Err(Error::Invalid("Missing stages."));
+            }
+        }
+        DeleteStage { id } => {
+            let area = stage_area(tx, id)?;
+            if tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE stage_id=?)",
+                [id],
+                |r| r.get(0),
+            )? {
+                return Err(Error::StageNotEmpty);
+            }
+            let count: i64 =
+                tx.query_row("SELECT count(*) FROM stages WHERE area_id=?", [area], |r| {
+                    r.get(0)
+                })?;
+            if count == 1 {
+                return Err(Error::LastStage);
+            }
+            tx.execute("UPDATE stages SET position=position-1 WHERE area_id=? AND position>(SELECT position FROM stages WHERE id=?)",[area,id])?;
+            tx.execute("DELETE FROM stages WHERE id=?", [id])?;
+        }
+        SaveProject {
+            id,
+            area_id,
+            stage_id,
+            name,
+            institution,
+            country,
+            notes,
+            waiting,
+        } => {
+            check_area(tx, area_id)?;
+            same_area(stage_area(tx, stage_id)?, area_id)?;
+            let name = required(&name)?;
+            if let Some(id) = id {
+                move_project(tx, id, stage_id, None)?;
+                tx.execute("UPDATE projects SET name=?,institution=?,country=?,notes=?,waiting=? WHERE id=?",params![name,institution,country,notes,waiting,id])?;
+            } else {
+                tx.execute(
+                    "INSERT INTO projects(stage_id,name,institution,country,notes,waiting,position)
+                    SELECT ?1,?2,?3,?4,?5,?6,count(*) FROM projects WHERE stage_id=?1",
+                    params![stage_id, name, institution, country, notes, waiting],
+                )?;
+                return Ok(Some(tx.last_insert_rowid()));
+            }
+        }
+        MoveProject {
+            id,
+            stage_id,
+            index,
+        } => move_project(tx, id, stage_id, Some(index))?,
+        DeleteProject { id } => {
+            let (stage, pos) = location(tx, id)?;
+            tx.execute("DELETE FROM projects WHERE id=?", [id])?;
+            close_gap(tx, stage, pos)?;
+            remove_orphans(tx)?;
+        }
+        SaveTask {
+            id,
+            title,
+            notes,
+            priority,
+            due,
+            projects,
+        } => {
+            if projects.is_empty() {
+                return Err(Error::Invalid("A task needs a project."));
+            }
+            let title = required(&title)?;
+            let priority = match priority {
+                Priority::High => "high",
+                Priority::Normal => "normal",
+                Priority::Low => "low",
+            };
+            let due = due.map(|d| d.to_string());
+            let task = if let Some(id) = id {
+                changed(tx.execute(
+                    "UPDATE tasks SET title=?,notes=?,priority=?,due=? WHERE id=?",
+                    params![title, notes, priority, due, id],
+                )?)?;
+                tx.execute("DELETE FROM task_links WHERE task_id=?", [id])?;
+                id
+            } else {
+                tx.execute(
+                    "INSERT INTO tasks(title,notes,priority,due) VALUES (?,?,?,?)",
+                    params![title, notes, priority, due],
+                )?;
+                tx.last_insert_rowid()
+            };
+            let mut seen = HashSet::new();
+            for TaskLink { project_id, note } in projects {
+                if !seen.insert(project_id) {
+                    return Err(Error::Invalid("Duplicate project."));
+                }
+                location(tx, project_id)?;
+                tx.execute(
+                    "INSERT INTO task_links(task_id,project_id,note) VALUES (?,?,?)",
+                    params![task, project_id, note],
+                )?;
+            }
+            return Ok(id.is_none().then_some(task));
+        }
+        SetTaskDone { id, done } => changed(tx.execute(
+            "UPDATE tasks SET done_at=CASE WHEN ? THEN coalesce(done_at,?) END WHERE id=?",
+            params![done, now.to_rfc3339(), id],
+        )?)?,
+        DeleteTask { id } => changed(tx.execute("DELETE FROM tasks WHERE id=?", [id])?)?,
+        SaveDeadline {
+            id,
+            project_id,
+            label,
+            date,
+            time,
+            zone,
+            verified,
+        } => {
+            location(tx, project_id)?;
+            let label = required(&label)?;
+            let date = date.to_string();
+            let time = time.map(|t| t.to_string());
+            let zone = zone.map(|z| z.name());
+            if let Some(id) = id {
+                changed(tx.execute("UPDATE deadlines SET project_id=?,label=?,date=?,time=?,zone=?,verified=? WHERE id=?",params![project_id,label,date,time,zone,verified,id])?)?;
+            } else {
+                tx.execute("INSERT INTO deadlines(project_id,label,date,time,zone,verified) VALUES (?,?,?,?,?,?)",params![project_id,label,date,time,zone,verified])?;
+                return Ok(Some(tx.last_insert_rowid()));
+            }
+        }
+        DeleteDeadline { id } => changed(tx.execute("DELETE FROM deadlines WHERE id=?", [id])?)?,
+        SaveLink {
+            id,
+            project_id,
+            title,
+            url,
+        } => {
+            location(tx, project_id)?;
+            let title = required(&title)?;
+            let url = url.trim();
+            if !valid_url(url) {
+                return Err(Error::Invalid("Invalid link URL."));
+            }
+            if let Some(id) = id {
+                changed(tx.execute(
+                    "UPDATE links SET project_id=?,title=?,url=? WHERE id=?",
+                    params![project_id, title, url, id],
+                )?)?;
+            } else {
+                tx.execute(
+                    "INSERT INTO links(project_id,title,url) VALUES (?,?,?)",
+                    params![project_id, title, url],
+                )?;
+                return Ok(Some(tx.last_insert_rowid()));
+            }
+        }
+        DeleteLink { id } => changed(tx.execute("DELETE FROM links WHERE id=?", [id])?)?,
+    }
+    Ok(None)
+}

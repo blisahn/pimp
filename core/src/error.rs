@@ -1,0 +1,53 @@
+use serde::{Serialize, Serializer, ser::SerializeStruct};
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("Record not found.")]
+    NotFound,
+    #[error("{0}")]
+    Invalid(&'static str),
+    #[error("Move the projects out of this stage first.")]
+    StageNotEmpty,
+    #[error("An area needs at least one stage.")]
+    LastStage,
+    #[error("Database operation failed.")]
+    Storage(#[source] rusqlite::Error),
+    #[error("Database requires a newer app version.")]
+    NewerVersion,
+    #[error("Could not read the import file.")]
+    File(#[from] std::io::Error),
+    #[error("Invalid import file.")]
+    Json(#[from] serde_json::Error),
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        match error {
+            rusqlite::Error::QueryReturnedNoRows => Self::NotFound,
+            _ => Self::Storage(error),
+        }
+    }
+}
+
+impl Error {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotFound => "not_found",
+            Self::Invalid(_) | Self::Json(_) => "invalid",
+            Self::StageNotEmpty => "stage_not_empty",
+            Self::LastStage => "last_stage",
+            Self::Storage(_) | Self::File(_) | Self::NewerVersion => "storage",
+        }
+    }
+}
+
+impl Serialize for Error {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let mut state = serializer.serialize_struct("Error", 2)?;
+        state.serialize_field("code", self.code())?;
+        state.serialize_field("message", &self.to_string())?;
+        state.end()
+    }
+}

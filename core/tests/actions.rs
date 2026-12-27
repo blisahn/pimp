@@ -1,0 +1,354 @@
+use chrono::{DateTime, Duration, Utc};
+use pimp_core::{
+    Store,
+    model::{Action::*, *},
+};
+use serde_json::json;
+
+fn now() -> DateTime<Utc> {
+    "2030-02-03T10:00:00Z".parse().unwrap()
+}
+fn read(db: &Store) -> Snapshot {
+    db.snapshot(now(), chrono_tz::UTC).unwrap()
+}
+fn create(db: &mut Store, a: Action) -> Id {
+    db.apply(a, now()).unwrap().unwrap()
+}
+fn edit(db: &mut Store, a: Action) {
+    assert_eq!(db.apply(a, now()).unwrap(), None);
+}
+fn reject(db: &mut Store, a: Action, code: &str) {
+    let before = read(db);
+    let e = db.apply(a, now()).unwrap_err();
+    assert_eq!(e.code(), code);
+    assert_eq!(
+        serde_json::to_value(&e).unwrap(),
+        json!({"code":code,"message":e.to_string()})
+    );
+    assert_eq!(read(db), before);
+}
+fn area(name: &str, stages: &[&str]) -> Action {
+    CreateArea {
+        name: name.into(),
+        stages: stages
+            .iter()
+            .map(|s| NewStage {
+                name: s.to_string(),
+                closed: false,
+            })
+            .collect(),
+    }
+}
+fn setup() -> (Store, Id, Id) {
+    let mut db = Store::in_memory().unwrap();
+    let id = create(&mut db, area(" Delta ", &[" Start "]));
+    let stage = read(&db).areas[0].stages[0].id;
+    (db, id, stage)
+}
+fn project(id: Option<Id>, area_id: Id, stage_id: Id, name: &str) -> Action {
+    SaveProject {
+        id,
+        area_id,
+        stage_id,
+        name: name.into(),
+        institution: "Fiction College".into(),
+        country: "XY".into(),
+        notes: "sample".into(),
+        waiting: "reply".into(),
+    }
+}
+fn task(id: Option<Id>, title: &str, ids: &[Id]) -> Action {
+    SaveTask {
+        id,
+        title: title.into(),
+        notes: "notes".into(),
+        priority: Priority::Normal,
+        due: None,
+        projects: ids
+            .iter()
+            .map(|&project_id| TaskLink {
+                project_id,
+                note: format!("For {project_id}"),
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn areas_and_stages() {
+    let (mut db, a, s) = setup();
+    assert_eq!(read(&db).areas[0].name, "Delta");
+    reject(&mut db, area(" ", &["x"]), "invalid");
+    reject(&mut db, area("Partial", &["Valid", " "]), "invalid");
+    reject(&mut db, area("Empty", &[]), "invalid");
+    reject(
+        &mut db,
+        RenameArea {
+            id: a,
+            name: " ".into(),
+        },
+        "invalid",
+    );
+    edit(
+        &mut db,
+        RenameArea {
+            id: a,
+            name: " River ".into(),
+        },
+    );
+    assert_eq!(read(&db).areas[0].name, "River");
+    reject(&mut db, DeleteStage { id: s }, "last_stage");
+    let stage = |id, area_id, name: &str| SaveStage {
+        id,
+        area_id,
+        name: name.into(),
+        closed: true,
+    };
+    let t = create(&mut db, stage(None, a, "End"));
+    edit(&mut db, stage(Some(t), a, " Finished "));
+    reject(&mut db, stage(None, a, " "), "invalid");
+    let b = create(&mut db, area("Other", &["Ready"]));
+    let other = read(&db).areas[1].stages[0].id;
+    reject(&mut db, stage(Some(t), b, "Wrong"), "invalid");
+    let order = |stage_ids| ReorderStages {
+        area_id: a,
+        stage_ids,
+    };
+    for bad in [vec![t], vec![t, t], vec![t, other]] {
+        reject(&mut db, order(bad), "invalid");
+    }
+    reject(&mut db, order(vec![t, 999]), "not_found");
+    edit(&mut db, order(vec![t, s]));
+    let snap = read(&db);
+    let stages = &snap.areas[0].stages;
+    assert_eq!(stages[0].name, "Finished");
+    assert!(stages[0].closed);
+    assert_eq!(stages[1].name, "Start");
+    edit(&mut db, DeleteStage { id: t });
+    assert_eq!(read(&db).areas[0].stages.len(), 1);
+}
+
+fn board(db: &Store, stage: Id) -> Vec<Id> {
+    let mut rows: Vec<_> = read(db)
+        .projects
+        .into_iter()
+        .filter(|p| p.stage_id == stage)
+        .map(|p| (p.position, p.id))
+        .collect();
+    rows.sort();
+    rows.into_iter()
+        .enumerate()
+        .map(|(i, (pos, id))| {
+            assert_eq!(pos, i as i64);
+            id
+        })
+        .collect()
+}
+
+#[test]
+fn board_moves() {
+    let (mut db, a, s) = setup();
+    let t = create(
+        &mut db,
+        SaveStage {
+            id: None,
+            area_id: a,
+            name: "Next".into(),
+            closed: false,
+        },
+    );
+    let b = create(&mut db, area("Other", &["Other"]));
+    let foreign = read(&db).areas[1].stages[0].id;
+    let x = create(&mut db, project(None, a, s, "X"));
+    let y = create(&mut db, project(None, a, s, "Y"));
+    let z = create(&mut db, project(None, a, s, "Z"));
+    let w = create(&mut db, project(None, a, t, "W"));
+    reject(&mut db, DeleteStage { id: s }, "stage_not_empty");
+    reject(&mut db, project(None, a, foreign, "Bad"), "invalid");
+    reject(&mut db, project(Some(x), b, foreign, "Bad"), "invalid");
+    reject(&mut db, project(None, a, s, " "), "invalid");
+    let mov = |stage_id, index| MoveProject {
+        id: x,
+        stage_id,
+        index,
+    };
+    reject(&mut db, mov(foreign, 0), "invalid");
+    reject(&mut db, mov(s, 3), "invalid");
+    reject(&mut db, mov(t, 2), "invalid");
+    edit(&mut db, mov(s, 2));
+    assert_eq!(board(&db, s), [y, z, x]);
+    edit(&mut db, mov(s, 1));
+    assert_eq!(board(&db, s), [y, x, z]);
+    edit(&mut db, mov(t, 0));
+    assert_eq!(board(&db, s), [y, z]);
+    assert_eq!(board(&db, t), [x, w]);
+    edit(&mut db, project(Some(x), a, t, " New "));
+    assert_eq!(board(&db, t), [x, w]);
+    assert_eq!(read(&db).projects[0].name, "New");
+    edit(&mut db, project(Some(x), a, s, "New"));
+    assert_eq!(board(&db, t), [w]);
+    assert_eq!(board(&db, s), [y, z, x]);
+    edit(&mut db, DeleteProject { id: z });
+    assert_eq!(board(&db, s), [y, x]);
+}
+
+#[test]
+fn shared_tasks_and_cascades() {
+    let (mut db, a, s) = setup();
+    let x = create(&mut db, project(None, a, s, "X"));
+    let y = create(&mut db, project(None, a, s, "Y"));
+    let b = create(&mut db, area("Other", &["First"]));
+    let t = read(&db).areas[1].stages[0].id;
+    let z = create(&mut db, project(None, b, t, "Z"));
+    let id = create(&mut db, task(None, " Document ", &[x, y]));
+    reject(&mut db, task(None, " ", &[x]), "invalid");
+    reject(&mut db, task(Some(id), "New", &[]), "invalid");
+    reject(&mut db, task(Some(id), "New", &[z, z]), "invalid");
+    reject(&mut db, task(Some(id), "New", &[z, 999]), "not_found");
+    edit(&mut db, SetTaskDone { id, done: true });
+    db.apply(SetTaskDone { id, done: true }, now() + Duration::hours(1))
+        .unwrap();
+    edit(&mut db, task(Some(id), " Updated ", &[x, y, z]));
+    let snap = read(&db);
+    assert_eq!(snap.tasks[0].done_at, Some(now()));
+    assert_eq!(snap.tasks[0].title, "Updated");
+    for p in snap.projects {
+        assert_eq!((p.tasks_done, p.tasks_total, p.next_task), (1, 1, None));
+        assert_eq!(p.tasks[0].note, format!("For {}", p.id));
+    }
+    edit(&mut db, SetTaskDone { id, done: false });
+    assert!(read(&db).tasks[0].done_at.is_none());
+    create(&mut db, task(None, "Only X", &[x]));
+    create(&mut db, task(None, "Only Y", &[y]));
+    edit(&mut db, DeleteProject { id: x });
+    assert_eq!(read(&db).tasks.len(), 2);
+    edit(&mut db, DeleteArea { id: a });
+    let snap = read(&db);
+    assert_eq!(snap.tasks.len(), 1);
+    assert_eq!(snap.tasks[0].project_ids, [z]);
+    edit(&mut db, DeleteTask { id });
+    assert!(read(&db).projects[0].tasks.is_empty());
+}
+
+fn link(id: Option<Id>, project_id: Id, title: &str, url: &str) -> Action {
+    SaveLink {
+        id,
+        project_id,
+        title: title.into(),
+        url: url.into(),
+    }
+}
+fn deadline(id: Option<Id>, project_id: Id, label: &str) -> Action {
+    SaveDeadline {
+        id,
+        project_id,
+        label: label.into(),
+        date: now().date_naive(),
+        time: None,
+        zone: None,
+        verified: id.is_some(),
+    }
+}
+
+#[test]
+fn links_deadlines_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("demo.sqlite");
+    let mut db = Store::open(&path).unwrap();
+    let a = create(&mut db, area("Demo", &["First"]));
+    let s = read(&db).areas[0].stages[0].id;
+    let p = create(&mut db, project(None, a, s, "Example"));
+    let d = create(&mut db, deadline(None, p, "Test"));
+    let l = create(&mut db, link(None, p, "Site", "https://example.org"));
+    for url in [
+        "javascript:void(0)",
+        "file:///tmp/example",
+        "ftp://example.org",
+        "https://",
+        "bad url",
+    ] {
+        reject(&mut db, link(Some(l), p, "Site", url), "invalid");
+    }
+    reject(&mut db, link(None, p, " ", "http://example.org"), "invalid");
+    reject(&mut db, deadline(None, p, " "), "invalid");
+    edit(&mut db, link(Some(l), p, "Site", "http://example.org"));
+    edit(
+        &mut db,
+        link(Some(l), p, " Contact ", "mailto:info@example.org"),
+    );
+    edit(&mut db, deadline(Some(d), p, " Final "));
+    let before = read(&db);
+    assert_eq!(before.projects[0].links[0].title, "Contact");
+    assert_eq!(before.projects[0].deadlines[0].label, "Final");
+    assert!(before.projects[0].deadlines[0].verified);
+    drop(db);
+    let mut db = Store::open(&path).unwrap();
+    assert_eq!(read(&db), before);
+    edit(&mut db, DeleteLink { id: l });
+    edit(&mut db, DeleteDeadline { id: d });
+    assert!(read(&db).projects[0].links.is_empty());
+    assert!(read(&db).projects[0].deadlines.is_empty());
+    drop(db);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        conn.query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "wal"
+    );
+    conn.pragma_update(None, "user_version", 99).unwrap();
+    assert!(matches!(
+        Store::open(path),
+        Err(pimp_core::Error::NewerVersion)
+    ));
+}
+
+#[test]
+fn unknown_ids() {
+    let (mut db, a, s) = setup();
+    let p = create(&mut db, project(None, a, s, "Demo"));
+    let id = 999;
+    for action in [
+        RenameArea {
+            id,
+            name: "Unknown".into(),
+        },
+        DeleteArea { id },
+        DeleteStage { id },
+        SaveStage {
+            id: Some(id),
+            area_id: a,
+            name: "Unknown".into(),
+            closed: false,
+        },
+        ReorderStages {
+            area_id: id,
+            stage_ids: vec![],
+        },
+        project(Some(id), a, s, "Unknown"),
+        project(None, a, id, "Unknown"),
+        project(None, id, s, "Unknown"),
+        MoveProject {
+            id,
+            stage_id: s,
+            index: 0,
+        },
+        MoveProject {
+            id: p,
+            stage_id: id,
+            index: 0,
+        },
+        DeleteProject { id },
+        task(Some(id), "Unknown", &[p]),
+        task(None, "Unknown", &[id]),
+        SetTaskDone { id, done: true },
+        DeleteTask { id },
+        deadline(Some(id), p, "Due"),
+        deadline(None, id, "Due"),
+        DeleteDeadline { id },
+        link(Some(id), p, "Site", "https://example.org"),
+        link(None, id, "Site", "https://example.org"),
+        DeleteLink { id },
+    ] {
+        reject(&mut db, action, "not_found");
+    }
+}

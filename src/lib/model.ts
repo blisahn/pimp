@@ -1,0 +1,114 @@
+// Mirrors core/src/model.rs. Derived values are computed in Rust; never recompute them here.
+
+export type Id = number;
+/** YYYY-MM-DD */
+export type DateString = string;
+/** HH:MM:SS */
+export type TimeString = string;
+
+export type Health = "late" | "at_risk" | "on_track" | "done";
+export type Priority = "high" | "normal" | "low";
+
+export interface Snapshot {
+  today: DateString;
+  areas: Area[];
+  /** Most urgent first. */
+  projects: Project[];
+  tasks: Task[];
+  /** Open tasks worth doing today, most urgent first. */
+  focus: Id[];
+}
+
+export interface Area {
+  id: Id;
+  name: string;
+  stages: Stage[];
+}
+
+export interface Stage {
+  id: Id;
+  name: string;
+  closed: boolean;
+}
+
+export interface Project {
+  id: Id;
+  area_id: Id;
+  stage_id: Id;
+  position: number;
+  name: string;
+  institution: string;
+  country: string;
+  notes: string;
+  waiting: string;
+  deadlines: Deadline[];
+  links: Link[];
+  tasks: { task_id: Id; note: string }[];
+  health: Health;
+  tasks_done: number;
+  tasks_total: number;
+  next_task: Id | null;
+  days_left: number | null;
+}
+
+export interface Deadline {
+  id: Id;
+  label: string;
+  date: DateString;
+  time: TimeString | null;
+  /** IANA name, e.g. Asia/Taipei */
+  zone: string | null;
+  verified: boolean;
+  /** RFC 3339 in the user's zone; only when both time and zone are known. */
+  local: string | null;
+  days_left: number;
+  passed: boolean;
+}
+
+export interface Link {
+  id: Id;
+  title: string;
+  url: string;
+}
+
+export interface Task {
+  id: Id;
+  title: string;
+  notes: string;
+  priority: Priority;
+  due: DateString | null;
+  done_at: string | null;
+  project_ids: Id[];
+}
+
+export type Action =
+  | { type: "create_area"; name: string; stages: { name: string; closed: boolean }[] }
+  | { type: "rename_area"; id: Id; name: string }
+  | { type: "delete_area"; id: Id }
+  | { type: "save_stage"; id: Id | null; area_id: Id; name: string; closed: boolean }
+  | { type: "reorder_stages"; area_id: Id; stage_ids: Id[] }
+  | { type: "delete_stage"; id: Id }
+  | ({ type: "save_project"; id: Id | null } & ProjectFields)
+  | { type: "move_project"; id: Id; stage_id: Id; index: number }
+  | { type: "delete_project"; id: Id }
+  | ({ type: "save_task"; id: Id | null } & TaskFields)
+  | { type: "set_task_done"; id: Id; done: boolean }
+  | { type: "delete_task"; id: Id }
+  | ({ type: "save_deadline"; id: Id | null; project_id: Id } & DeadlineFields)
+  | { type: "delete_deadline"; id: Id }
+  | { type: "save_link"; id: Id | null; project_id: Id; title: string; url: string }
+  | { type: "delete_link"; id: Id };
+
+export type ProjectFields = Pick<
+  Project,
+  "area_id" | "stage_id" | "name" | "institution" | "country" | "notes" | "waiting"
+>;
+export type TaskFields = Pick<Task, "title" | "notes" | "priority" | "due"> & {
+  projects: { project_id: Id; note: string }[];
+};
+export type DeadlineFields = Pick<Deadline, "label" | "date" | "time" | "zone" | "verified">;
+
+export interface ApiError {
+  code: "not_found" | "invalid" | "stage_not_empty" | "last_stage" | "storage";
+  message: string;
+}

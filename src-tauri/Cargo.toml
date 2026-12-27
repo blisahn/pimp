@@ -1,0 +1,15 @@
+[package]
+name = "pimp"
+version = "0.1.0"
+edition = "2024"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+chrono = "0.4"
+chrono-tz = "0.10"
+iana-time-zone = "0.1"
+pimp-core = { path = "../core" }
+tauri = "2"
+tauri-plugin-opener = "2"
