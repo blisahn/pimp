@@ -1519,9 +1519,9 @@ test("closed projects omit next steps and late warnings, and nearby markers merg
   expect(screen.getByRole("img", { name: /^Ek ·/ })).toBeTruthy();
 });
 
-test("board lanes can shrink to fit four at desktop width and scroll below their minimum", () => {
+test("board lanes share the full width and scroll below their minimum", () => {
   const css = readFileSync("src/screens/board/board.css", "utf8");
   expect(css).toMatch(/\.lanes \{[^}]*overflow: auto; gap: 12px/);
-  expect(css).toMatch(/\.lane \{ flex: 0 1 290px; min-width: 250px/);
+  expect(css).toMatch(/\.lane \{ flex: 1 1 0; min-width: 250px/);
   expect(4 * 250 + 3 * 12).toBeLessThan(1400 - 216 - 40);
 });

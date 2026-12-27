@@ -37,8 +37,10 @@
 .upcoming button { display: grid; width: 100%; text-align: left; padding: 7px 10px; margin-bottom: 8px; border-left: 4px solid; background: var(--upcoming); border-radius: 7px; }
 .upcoming button:hover, .upcoming [aria-pressed=true] { background: var(--upcoming-selected); }
 .upcoming button span { color: var(--upcoming-text); font-size: 13px; }
-.lanes { display: flex; align-items: stretch; overflow: auto; gap: 12px; padding-bottom: 16px; min-height: 55vh; }
-.lane { flex: 0 1 290px; min-width: 250px; padding: 9px; border-radius: 14px; background: var(--lane); }
+/* The columns fill the page in both directions; several areas share the height. */
+.page:not([hidden]):has(> .lanes) { display: flex; flex-direction: column; }
+.lanes { flex: 1 0 auto; display: flex; align-items: stretch; overflow: auto; gap: 12px; padding-bottom: 16px; min-height: 55vh; }
+.lane { flex: 1 1 0; min-width: 250px; padding: 9px; border-radius: 14px; background: var(--lane); }
 .lane header { color: var(--lane-text); font-weight: 650; }
 .drop-slot { height: 10px; display: grid; align-items: center; }
 .drop-slot[data-over=true]::after { content: ""; height: 4px; background: var(--primary); border-radius: 4px; }
