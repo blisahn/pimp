@@ -5,7 +5,6 @@ When an item starts, move it into `docs/SPEC.md`; when a new idea is postponed, 
 
 ## Next, after version 1
 
-- [ ] Automatic daily backups of the database, with a way to restore one
 - [ ] MCP server so local agents can read, add and update, but not delete, with history
       and undo (ADR 0007)
 - [ ] "Copy for AI" button: a project summary to paste into ChatGPT or Claude.ai

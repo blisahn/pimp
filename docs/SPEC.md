@@ -54,7 +54,8 @@ A stage can be marked closed (Submitted, Decided). Project health, first match w
    asks for, with a summary of how many needs are met.
 4. **Project panel.** Opens beside any page. Edit tasks, deadlines, links, notes and the waiting note.
 5. **Search.** Ctrl+K finds a project or page from anywhere.
-6. **Settings.** At the bottom of the side panel: language and light or dark theme (ADR 0014).
+6. **Settings.** At the bottom of the side panel: language, light or dark theme (ADR 0014),
+   and backups: the last one, and restoring an earlier day (ADR 0016).
 
 Users can create, edit and delete areas, projects, tasks and deadlines. Stages can be
 added, renamed, reordered and removed, and so can an area's fields. Data persists locally and works offline.
