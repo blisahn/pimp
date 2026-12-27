@@ -40,7 +40,7 @@ A stage can be marked closed (Submitted, Decided). Project health, first match w
 
 1. **Today (home).** A large countdown to the next deadline with that project's progress and the
    deadlines after it; today's
-   tasks with a progress ring; the tasks finished in the last seven days; a 12-week timeline.
+   tasks with a progress ring, then the next task of other active projects; the tasks finished in the last seven days; a 12-week timeline.
 2. **Projects.** One page, filtered by area, health and hidden finished projects, with four views (ADR 0015):
    - **List** (default): compact rows grouped by stage, most urgent first: name, subtitle field,
      colored field, health, deadline, progress and next step.
@@ -53,12 +53,15 @@ A stage can be marked closed (Submitted, Decided). Project health, first match w
 3. **Shared documents.** Each task linked to several projects, its state, who needs it and what each
    asks for, with a summary of how many needs are met.
 4. **Project panel.** Opens beside any page. Edit tasks, deadlines, links, notes and the waiting note.
-5. **Search.** Ctrl+K finds a project or page from anywhere.
+   Add a task by typing its name, and change the stage in place.
+5. **Search.** Ctrl+K finds a project, task or page from anywhere.
 6. **Settings.** At the bottom of the side panel: language, light or dark theme (ADR 0014),
    and backups: the last one, and restoring an earlier day (ADR 0016).
 
 Users can create, edit and delete areas, projects, tasks and deadlines. Stages can be
 added, renamed, reordered and removed, and so can an area's fields. Data persists locally and works offline.
+Forms never drop typed text without asking. The last deletion can be undone (ADR 0017).
+A new area starts from application stages or general ones, and area names are unique.
 The user's existing notes are imported locally; they never enter the repository.
 
 ## Look and feel
