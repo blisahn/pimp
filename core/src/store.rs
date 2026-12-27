@@ -9,27 +9,19 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::init(Connection::open(path)?, true)
+        let path = path.as_ref();
+        Self::init(Connection::open(path)?, Some(path))
     }
 
     pub fn in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory()?, false)
+        Self::init(Connection::open_in_memory()?, None)
     }
 
-    fn init(mut db: Connection, file: bool) -> Result<Self> {
+    fn init(mut db: Connection, path: Option<&Path>) -> Result<Self> {
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", true)?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
-            0 => {
-                tx.execute_batch(include_str!("schema.sql"))?;
-                tx.pragma_update(None, "user_version", 1)?;
-            }
-            1 => (),
-            _ => return Err(Error::NewerVersion),
-        }
-        tx.commit()?;
-        if file {
+        crate::migration::initialize(&mut db, path)?;
+        if path.is_some() {
             db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
         }
         Ok(Self { db })
@@ -67,6 +59,22 @@ fn check_area(tx: &Transaction, id: Id) -> Result<()> {
 
 fn stage_area(tx: &Transaction, id: Id) -> Result<Id> {
     Ok(tx.query_row("SELECT area_id FROM stages WHERE id=?", [id], |r| r.get(0))?)
+}
+
+fn field_area(tx: &Transaction, id: Id) -> Result<Option<Id>> {
+    use rusqlite::OptionalExtension;
+    Ok(tx
+        .query_row("SELECT area_id FROM fields WHERE id=?", [id], |r| r.get(0))
+        .optional()?)
+}
+
+pub(crate) fn insert_field(tx: &Transaction, area: Id, name: &str, colored: bool) -> Result<Id> {
+    tx.execute(
+        "INSERT INTO fields(area_id,name,position,colored)
+         SELECT ?1,?2,count(*),?3 FROM fields WHERE area_id=?1",
+        params![area, name, colored],
+    )?;
+    Ok(tx.last_insert_rowid())
 }
 
 fn same_area(actual: Id, expected: Id) -> Result<()> {
@@ -237,30 +245,101 @@ pub(crate) fn apply(tx: &Transaction, action: Action, now: DateTime<Utc>) -> Res
             tx.execute("UPDATE stages SET position=position-1 WHERE area_id=? AND position>(SELECT position FROM stages WHERE id=?)",[area,id])?;
             tx.execute("DELETE FROM stages WHERE id=?", [id])?;
         }
+        SaveField {
+            id,
+            area_id,
+            name,
+            colored,
+        } => {
+            check_area(tx, area_id)?;
+            let name = required(&name)?;
+            if colored {
+                tx.execute(
+                    "UPDATE fields SET colored=0 WHERE area_id=? AND colored",
+                    [area_id],
+                )?;
+            }
+            if let Some(id) = id {
+                same_area(field_area(tx, id)?.ok_or(Error::NotFound)?, area_id)?;
+                tx.execute(
+                    "UPDATE fields SET name=?,colored=? WHERE id=?",
+                    params![name, colored, id],
+                )?;
+            } else {
+                return Ok(Some(insert_field(tx, area_id, name, colored)?));
+            }
+        }
+        ReorderFields { area_id, field_ids } => {
+            check_area(tx, area_id)?;
+            let count: i64 = tx.query_row(
+                "SELECT count(*) FROM fields WHERE area_id=?",
+                [area_id],
+                |r| r.get(0),
+            )?;
+            if count != field_ids.len() as i64 {
+                return Err(Error::Invalid("Expected every field in the area."));
+            }
+            let mut seen = HashSet::new();
+            for (pos, id) in field_ids.into_iter().enumerate() {
+                if !seen.insert(id) || field_area(tx, id)? != Some(area_id) {
+                    return Err(Error::Invalid("Expected every field in the area."));
+                }
+                tx.execute(
+                    "UPDATE fields SET position=? WHERE id=?",
+                    params![pos as i64, id],
+                )?;
+            }
+        }
+        DeleteField { id } => {
+            let area = field_area(tx, id)?.ok_or(Error::NotFound)?;
+            tx.execute("UPDATE fields SET position=position-1 WHERE area_id=? AND position>(SELECT position FROM fields WHERE id=?)", [area,id])?;
+            tx.execute("DELETE FROM fields WHERE id=?", [id])?;
+        }
         SaveProject {
             id,
             area_id,
             stage_id,
             name,
-            institution,
-            country,
+            values,
             notes,
             waiting,
         } => {
             check_area(tx, area_id)?;
             same_area(stage_area(tx, stage_id)?, area_id)?;
             let name = required(&name)?;
-            if let Some(id) = id {
+            let project = if let Some(id) = id {
                 move_project(tx, id, stage_id, None)?;
-                tx.execute("UPDATE projects SET name=?,institution=?,country=?,notes=?,waiting=? WHERE id=?",params![name,institution,country,notes,waiting,id])?;
+                tx.execute(
+                    "UPDATE projects SET name=?,notes=?,waiting=? WHERE id=?",
+                    params![name, notes, waiting, id],
+                )?;
+                tx.execute("DELETE FROM project_values WHERE project_id=?", [id])?;
+                id
             } else {
                 tx.execute(
-                    "INSERT INTO projects(stage_id,name,institution,country,notes,waiting,position)
-                    SELECT ?1,?2,?3,?4,?5,?6,count(*) FROM projects WHERE stage_id=?1",
-                    params![stage_id, name, institution, country, notes, waiting],
+                    "INSERT INTO projects(stage_id,name,notes,waiting,position)
+                    SELECT ?1,?2,?3,?4,count(*) FROM projects WHERE stage_id=?1",
+                    params![stage_id, name, notes, waiting],
                 )?;
-                return Ok(Some(tx.last_insert_rowid()));
+                tx.last_insert_rowid()
+            };
+            let mut seen = HashSet::new();
+            for FieldValue { field_id, value } in values {
+                if !seen.insert(field_id) {
+                    return Err(Error::Invalid("Duplicate field."));
+                }
+                if field_area(tx, field_id)? != Some(area_id) {
+                    return Err(Error::Invalid("Field does not belong to the area."));
+                }
+                let value = value.trim();
+                if !value.is_empty() {
+                    tx.execute(
+                        "INSERT INTO project_values(project_id,field_id,value) VALUES (?,?,?)",
+                        params![project, field_id, value],
+                    )?;
+                }
             }
+            return Ok(id.is_none().then_some(project));
         }
         MoveProject {
             id,

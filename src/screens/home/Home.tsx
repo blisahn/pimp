@@ -6,12 +6,13 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { useState, type Ref } from "react";
 import { ChevronDown, Clock3, GraduationCap, Plus, Sun, Users } from "lucide-react";
-import { Countdown, Markers, Country, dateText, Progress, StagePill, Status, statuses, Tick } from "@/components/common";
+import { Countdown, Markers, ColorLabel, dateText, Progress, StagePill, Status, statuses, Tick } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { ProjectForm } from "@/components/forms/Forms";
 import type { Health, Id, Project, Task } from "@/lib/model";
 import { defaultApplicationStages } from "@/lib/areas";
+import { coloredField, projectFieldValues } from "@/lib/fields";
 import { useApp, useRefreshHold } from "@/lib/state";
 import { Areas } from "./Areas";
 
@@ -87,8 +88,11 @@ function StageMenu({ project: p }: { project: Project }) {
   </DropdownMenu>;
 }
 
-function ProjectRow({ project: p, open, layoutKey }: { project: Project; open: (id: Id) => void; layoutKey: string }) {
+function ProjectRow({ project: p, open, layoutKey, showLabel }: {
+  project: Project; open: (id: Id) => void; layoutKey: string; showLabel: boolean;
+}) {
   const { snapshot } = useApp();
+  const { subtitle, colorLabel } = projectFieldValues(snapshot.areas.find(a => a.id === p.area_id)!, p);
   const next = snapshot.tasks.find(t => t.id === p.next_task);
   const markersId = `project-${p.id}-markers`;
   return <motion.tr layout="position" layoutDependency={layoutKey} data-health={p.health} onClick={event => {
@@ -97,16 +101,16 @@ function ProjectRow({ project: p, open, layoutKey }: { project: Project; open: (
     if (event.currentTarget.contains(target) && !target.closest(".stage-trigger")) open(p.id);
   }}>
     <th scope="row">
-      <button className="program" aria-describedby={p.waiting || p.deadlines.some(d => !d.verified) ? markersId : undefined}
-        aria-label={[p.name, p.institution, statuses[p.health][0]].filter(Boolean).join(", ")}>
+      <button className="project-name" aria-describedby={p.waiting || p.deadlines.some(d => !d.verified) ? markersId : undefined}
+        aria-label={[p.name, subtitle, statuses[p.health][0]].filter(Boolean).join(", ")}>
         <span className="min-w-0">
           <span className="block truncate" title={p.name}>{p.name}</span>
-          <span className="institution block truncate" title={p.institution}>{p.institution}</span>
+          {subtitle && <span className="project-subtitle block truncate" title={subtitle}>{subtitle}</span>}
         </span>
         <Markers project={p} id={markersId}/>
       </button>
     </th>
-    <td><Country name={p.country}/></td>
+    {showLabel && <td><ColorLabel name={colorLabel}/></td>}
     <td><StageMenu project={p}/></td>
     <td><Status health={p.health}/></td>
     <td><Countdown project={p}/></td>
@@ -136,6 +140,9 @@ export function Home({ open }: { open: (id: Id) => void }) {
   if (!snapshot.areas.length) return <Welcome start={setCreating}/>;
   const projects = snapshot.projects.filter(p => !area || p.area_id === area);
   const visible = projects.filter(p => !health || p.health === health);
+  const areas = snapshot.areas.filter(a => area === null || a.id === area);
+  const label = areas.length === 1 ? coloredField(areas[0]!)?.name
+    : areas.some(coloredField) ? "Etiket" : undefined;
   return <>
     <header className="page-header"><h1>Genel durum</h1>
       <div className="flex items-center gap-2">
@@ -161,10 +168,15 @@ export function Home({ open }: { open: (id: Id) => void }) {
     </header>
     <table className="projects" aria-label="Projeler">
       <thead><tr>
-        {["Program", "Ülke", "Aşama", "Durum", "Son tarih", "İlerleme", "Sonraki adım"].map(label =>
-          <th scope="col" key={label}>{label}</th>)}
+        <th scope="col">Proje</th>
+        {label && <th scope="col" className="col-label">{label}</th>}
+        <th scope="col" className="col-stage">Aşama</th>
+        <th scope="col" className="col-health">Durum</th>
+        <th scope="col" className="col-deadline">Son tarih</th>
+        <th scope="col" className="col-progress">İlerleme</th>
+        <th scope="col">Sonraki adım</th>
       </tr></thead>
-      <tbody>{visible.map(p => <ProjectRow key={p.id} project={p} open={open}
+      <tbody>{visible.map(p => <ProjectRow key={p.id} project={p} open={open} showLabel={!!label}
         layoutKey={`${writeRevision}:${area}:${health}`}/>)}</tbody>
     </table>
     {!visible.length && <p>{snapshot.projects.length ? "Bu filtrelere uygun proje yok." : "İlk projeni ekle."}</p>}

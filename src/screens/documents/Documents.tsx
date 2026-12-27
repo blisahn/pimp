@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { ChevronDown, Files, Pencil } from "lucide-react";
 import { motion } from "motion/react";
-import { Country, dateText, Tick } from "@/components/common";
+import { ColorLabel, dateText, Tick } from "@/components/common";
 import { priorities, TaskForm } from "@/components/forms/Forms";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Id, Project, Task } from "@/lib/model";
+import { projectFieldValues } from "@/lib/fields";
 import { useApp } from "@/lib/state";
 import { deadlineDay } from "@/lib/deadlines";
 import { deadlines } from "../board/events";
@@ -16,6 +17,7 @@ type Open = (id: Id) => void;
 function DocumentRow({ task, projects, open, layoutKey }: {
   task: Task; projects: Project[]; open: Open; layoutKey: string;
 }) {
+  const { snapshot } = useApp();
   const [expanded, expand] = useState(false);
   const [editing, edit] = useState(false);
   const first = deadlines(projects).find(e => !e.deadline.passed);
@@ -37,11 +39,14 @@ function DocumentRow({ task, projects, open, layoutKey }: {
     </header>
     {expanded && <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }}>
       {task.notes && <p className="py-3 whitespace-pre-wrap">{task.notes}</p>}
-      {projects.map(p => <div className="requirement" key={p.id}>
-        <Country name={p.country}/>
-        <button onClick={() => open(p.id)}>{p.name}<small>{p.institution}</small></button>
-        <span>{p.tasks.find(link => link.task_id === task.id)?.note || "Özel not yok"}</span>
-      </div>)}
+      {projects.map(p => {
+        const { subtitle, colorLabel } = projectFieldValues(snapshot.areas.find(a => a.id === p.area_id)!, p);
+        return <div className="requirement" key={p.id}>
+          <ColorLabel name={colorLabel}/>
+          <button onClick={() => open(p.id)}>{p.name}{subtitle && <small>{subtitle}</small>}</button>
+          <span>{p.tasks.find(link => link.task_id === task.id)?.note || "Özel not yok"}</span>
+        </div>;
+      })}
     </motion.div>}
     {editing && <TaskForm projectId={task.project_ids[0]!} task={task} close={() => edit(false)}/>}
   </motion.article>;
@@ -56,7 +61,7 @@ export function Documents({ open }: { open: Open }) {
   const rows = shared.map(task => ({
     task, projects: snapshot.projects.filter(p => task.project_ids.includes(p.id)),
   })).filter(({ task, projects }) => [
-    task.title, task.notes, ...projects.flatMap(p => [p.name, p.country, p.institution,
+    task.title, task.notes, ...projects.flatMap(p => [p.name, ...p.values.map(v => v.value),
       p.tasks.find(link => link.task_id === task.id)?.note ?? ""]),
   ].some(text => text.toLocaleLowerCase("tr-TR").includes(term)))
     .sort((a, b) => b.projects.length - a.projects.length);

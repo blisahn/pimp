@@ -47,19 +47,23 @@ async function detail(name = "Veri Bilimi") {
 test("health and area filters preserve the core order", async () => {
   const first = demo.areas[0]!;
   snapshot.mockResolvedValue({
-    ...demo, areas: [first, { id: 2, name: "İkinci alan", stages: [{ id: 5, name: "İlk", closed: false }] }],
-    projects: demo.projects.map(p => p.id === 3 ? { ...p, area_id: 2, stage_id: 5 } : p),
+    ...demo, areas: [first, { id: 2, name: "İkinci alan", fields: [], stages: [{ id: 5, name: "İlk", closed: false }] }],
+    projects: demo.projects.map(p => p.id === 3 ? { ...p, area_id: 2, stage_id: 5, values: [] } : p),
   });
   const user = await home();
   const projects = within(screen.getByRole("table", { name: "Projeler" }));
   await user.click(screen.getByRole("button", { name: /^Riskli 3/ }));
   expect(projects.queryByText("Veri Bilimi")).toBeNull();
+  expect(projects.getByRole("columnheader", { name: "Etiket" })).toBeTruthy();
   expect(screen.getAllByRole("button", { name: /, Riskli$/ }).map(el => el.getAttribute("aria-label")?.split(",")[0]))
     .toEqual(["Etkileşim Tasarımı", "Yapay Zekâ", "Kentsel Tasarım"]);
   await user.click(screen.getByRole("combobox", { name: "Alana göre filtrele" }));
   await user.click(screen.getByRole("option", { name: "İkinci alan" }));
   expect(projects.queryByText("Etkileşim Tasarımı")).toBeNull();
   expect(projects.getByText("Yapay Zekâ")).toBeTruthy();
+  expect(projects.getAllByRole("columnheader").map(el => el.textContent))
+    .toEqual(["Proje", "Aşama", "Durum", "Son tarih", "İlerleme", "Sonraki adım"]);
+  expect(projects.getAllByRole("cell")).toHaveLength(5);
 });
 
 test("ticking a focus task sends its id and reloads the snapshot", async () => {
@@ -230,7 +234,7 @@ test("searching in a task preserves notes for hidden projects", async () => {
 
 test("empty database creates the area and opens the first project form", async () => {
   const empty: Snapshot = { today: demo.today, areas: [], projects: [], tasks: [], focus: [] };
-  snapshot.mockResolvedValueOnce(empty).mockResolvedValue({ ...empty, areas: demo.areas });
+  snapshot.mockResolvedValueOnce(empty).mockResolvedValue({ ...empty, areas: demo.areas.map(area => ({ ...area, fields: [] })) });
   apply.mockResolvedValueOnce(1);
   const user = userEvent.setup();
   render(<App/>);
@@ -239,10 +243,12 @@ test("empty database creates the area and opens the first project form", async (
     stages: demo.areas[0]!.stages.map(({ name, closed }) => ({ name, closed })),
   });
   const dialog = within(await screen.findByRole("dialog", { name: "Yeni proje" }));
-  await user.type(dialog.getByLabelText("Program adı"), "Bilim");
+  expect(dialog.queryByLabelText("Üniversite")).toBeNull();
+  expect(dialog.queryByLabelText("Ülke")).toBeNull();
+  await user.type(dialog.getByLabelText("Proje adı"), "Bilim");
   await user.click(dialog.getByRole("button", { name: "Kaydet" }));
   expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({
-    type: "save_project", name: "Bilim", area_id: 1, stage_id: 1, id: null,
+    type: "save_project", name: "Bilim", area_id: 1, stage_id: 1, id: null, values: [],
   }));
 });
 
@@ -286,7 +292,7 @@ test("editing a project sends the selected stage and preserves the other fields"
   await user.click(dialog.getByRole("button", { name: "Kaydet" }));
   expect(apply).toHaveBeenCalledWith({
     type: "save_project", id: 1, stage_id: 3, area_id: 1, name: "Veri Bilimi",
-    institution: "Lindenhöhe Üniversitesi", country: "Almanya", waiting: "", notes: demo.projects[0]!.notes,
+    values: demo.projects[0]!.values, waiting: "", notes: demo.projects[0]!.notes,
   });
 });
 
@@ -451,12 +457,12 @@ test("stage controls reorder by id and save the closed flag", async () => {
 
 test("creating a project in another area resets the stage before saving", async () => {
   snapshot.mockResolvedValue({ ...demo, areas: [...demo.areas, {
-    id: 2, name: "İkinci alan", stages: [{ id: 5, name: "İlk", closed: false }],
+    id: 2, name: "İkinci alan", fields: [], stages: [{ id: 5, name: "İlk", closed: false }],
   }] });
   const user = await home();
   await user.click(screen.getByRole("button", { name: "Yeni proje" }));
   expect(screen.getByRole("combobox", { name: "Aşama" }).textContent).toBe("Araştırılıyor");
-  await user.type(screen.getByLabelText("Program adı"), "Yeni program");
+  await user.type(screen.getByLabelText("Proje adı"), "Yeni program");
   await user.click(screen.getByRole("combobox", { name: "Alan" }));
   const option = screen.getByRole("option", { name: "İkinci alan" });
   expect(option.closest("[data-slot=dialog-content]")).toBeNull();
@@ -464,6 +470,98 @@ test("creating a project in another area resets the stage before saving", async 
   expect(screen.getByRole("combobox", { name: "Aşama" }).textContent).toBe("İlk");
   await user.click(screen.getByRole("button", { name: "Kaydet" }));
   expect(apply).toHaveBeenCalledWith(expect.objectContaining({ type: "save_project", area_id: 2, stage_id: 5 }));
+});
+
+test("project fields switch by area and keep separate drafts even with the same label", async () => {
+  snapshot.mockResolvedValue({ ...demo, areas: [...demo.areas, {
+    id: 2, name: "İkinci alan", fields: [{ id: 3, name: "Üniversite", colored: false }],
+    stages: [{ id: 5, name: "İlk", closed: false }],
+  }] });
+  const user = await home();
+  const table = within(screen.getByRole("table", { name: "Projeler" }));
+  await user.click(screen.getByRole("combobox", { name: "Alana göre filtrele" }));
+  await user.click(screen.getByRole("option", { name: "Yüksek Lisans" }));
+  expect(table.getByRole("columnheader", { name: "Ülke" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Yeni proje" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Yeni proje" }));
+  await user.type(dialog.getByLabelText("Proje adı"), "Örnek");
+  await user.type(dialog.getByLabelText("Üniversite"), "Kurgusal Akademi");
+  await user.type(dialog.getByLabelText("Ülke"), "  XY  ");
+  async function choose(area: string) {
+    await user.click(dialog.getByRole("combobox", { name: "Alan" }));
+    await user.click(screen.getByRole("option", { name: area }));
+  }
+  await choose("İkinci alan");
+  expect(dialog.queryByLabelText("Ülke")).toBeNull();
+  expect(dialog.getByLabelText("Üniversite")).toHaveProperty("value", "");
+  await user.type(dialog.getByLabelText("Üniversite"), "Hayali Kolej");
+  await choose("Yüksek Lisans");
+  expect(dialog.getByLabelText("Üniversite")).toHaveProperty("value", "Kurgusal Akademi");
+  await user.click(dialog.getByRole("button", { name: "Kaydet" }));
+  expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ type: "save_project", area_id: 1,
+    values: [{ field_id: 1, value: "Kurgusal Akademi" }, { field_id: 2, value: "XY" }],
+  }));
+});
+
+test("area management adds, renames, reorders and confirms deletion of fields", async () => {
+  const user = await home();
+  await user.click(screen.getByRole("button", { name: "Alanları yönet" }));
+  await user.click(screen.getByRole("button", { name: "Yüksek Lisans bilgileri" }));
+  const first = demo.areas[0]!;
+  const [subtitle, label] = first.fields;
+  const extra = { id: 3, name: "Kampüs", colored: false };
+  const updated = (fields: Snapshot["areas"][number]["fields"]) => ({ ...demo, areas: [{ ...first, fields }] });
+
+  await user.click(screen.getByRole("button", { name: "Bilgi alanı ekle" }));
+  await user.type(screen.getByLabelText("Bilgi alanı adı"), "Kampüs");
+  snapshot.mockResolvedValue(updated([...first.fields, extra]));
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(apply).toHaveBeenLastCalledWith({ type: "save_field", id: null, area_id: 1, name: "Kampüs", colored: false });
+
+  await user.click(screen.getByRole("button", { name: "Kampüs düzenle" }));
+  await user.clear(screen.getByLabelText("Bilgi alanı adı"));
+  await user.type(screen.getByLabelText("Bilgi alanı adı"), "Yerleşke");
+  await user.click(screen.getByRole("checkbox", { name: "Renkli etiket" }));
+  const renamed = { ...extra, name: "Yerleşke", colored: true };
+  const uncolored = { ...label!, colored: false };
+  snapshot.mockResolvedValue(updated([subtitle!, uncolored, renamed]));
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(apply).toHaveBeenLastCalledWith({ type: "save_field", id: 3, area_id: 1, name: "Yerleşke", colored: true });
+
+  snapshot.mockResolvedValue(updated([subtitle!, renamed, uncolored]));
+  await user.click(screen.getByRole("button", { name: "Yerleşke yukarı taşı" }));
+  expect(apply).toHaveBeenLastCalledWith({ type: "reorder_fields", area_id: 1, field_ids: [1, 3, 2] });
+
+  await user.click(screen.getByRole("button", { name: "Ülke sil" }));
+  const confirmation = within(screen.getByRole("alertdialog"));
+  expect(confirmation.getByText(/8 proje bu alandaki değerini kaybedecek/)).toBeTruthy();
+  await user.click(confirmation.getByRole("button", { name: "Vazgeç" }));
+  expect(apply).toHaveBeenCalledTimes(3);
+  await user.click(screen.getByRole("button", { name: "Ülke sil" }));
+  snapshot.mockResolvedValue({ ...updated([subtitle!, renamed]), projects: demo.projects.map(p => ({
+    ...p, values: p.values.filter(v => v.field_id !== 2),
+  })) });
+  await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Sil" }));
+  expect(apply).toHaveBeenLastCalledWith({ type: "delete_field", id: 2 });
+  expect(screen.queryByRole("button", { name: "Ülke sil" })).toBeNull();
+});
+
+test("additional field values appear in detail and are searchable in shared documents", async () => {
+  snapshot.mockResolvedValue({
+    ...demo,
+    areas: demo.areas.map(a => ({ ...a, fields: [...a.fields, { id: 3, name: "Kampüs", colored: false }] })),
+    projects: demo.projects.map(p => p.id === 1
+      ? { ...p, values: [...p.values, { field_id: 3, value: "Hayali Vadisi" }] } : p),
+  });
+  const user = await home();
+  await user.click(screen.getByRole("button", { name: "Ortak belgeler" }));
+  await user.type(screen.getByRole("searchbox", { name: "Ortak belgelerde ara" }), "Hayali Vadisi");
+  await user.click(screen.getByRole("button", { name: /Transkripti talep et.*4 proje/ }));
+  await user.click(screen.getByRole("button", { name: /Veri Bilimi/ }));
+  expect(screen.getByRole("heading", { name: "Veri Bilimi" })).toBeTruthy();
+  const field = screen.getByText("Kampüs");
+  expect(field.tagName).toBe("DT");
+  expect(field.nextElementSibling?.textContent).toBe("Hayali Vadisi");
 });
 
 test("the task priority picker displays the stored priority and submits a change", async () => {
@@ -481,7 +579,7 @@ test("the task priority picker displays the stored priority and submits a change
 
 test("the board area filter switches the calendar and constrained column views", async () => {
   snapshot.mockResolvedValue({
-    ...demo, areas: [...demo.areas, { id: 2, name: "İkinci alan", stages: [{ id: 5, name: "İlk", closed: false }] }],
+    ...demo, areas: [...demo.areas, { id: 2, name: "İkinci alan", fields: [], stages: [{ id: 5, name: "İlk", closed: false }] }],
     projects: demo.projects.map(p => p.id === 2 ? { ...p, area_id: 2, stage_id: 5 } : p),
   });
   const user = await board();
@@ -509,7 +607,7 @@ test("visible refreshes keep an edited form, its focus, and its controls intact"
   fireEvent.click(within(screen.getByRole("table", { name: "Projeler" })).getByText("Veri Bilimi"));
   fireEvent.click(screen.getByRole("button", { name: "Projeyi düzenle" }));
   const dialog = screen.getByRole("dialog");
-  const field = within(dialog).getByLabelText("Program adı");
+  const field = within(dialog).getByLabelText("Proje adı");
   act(() => { field.focus(); });
   fireEvent.change(field, { target: { value: "Veri Bilimi taslak" } });
 

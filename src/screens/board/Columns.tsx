@@ -5,10 +5,11 @@ import {
   useSensor, useSensors, type CollisionDetection, type KeyboardCoordinateGetter, type Modifier,
 } from "@dnd-kit/core";
 import { GripVertical, Plus } from "lucide-react";
-import { Countdown, countryColor, Markers, Progress, StagePill, Status } from "@/components/common";
+import { Countdown, labelColor, Markers, Progress, StagePill, Status } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { ProjectForm } from "@/components/forms/Forms";
 import type { Area, Id, Project } from "@/lib/model";
+import { projectFieldValues } from "@/lib/fields";
 import { useApp, useRefreshHold } from "@/lib/state";
 import { ordered, planMove } from "./moves";
 import { Stages } from "./Stages";
@@ -19,21 +20,22 @@ const snapOverlay: Modifier = ({ transform }) => ({
   y: Math.round(transform.y),
 });
 
-function CardBody({ project: p }: { project: Project }) {
+function CardBody({ project: p, subtitle }: { project: Project; subtitle?: string }) {
   return <>
     <span className="flex items-center justify-between gap-1"><strong>{p.name}</strong><Markers project={p}/></span>
-    <span className="institution">{p.institution}</span>
+    {subtitle && <span className="project-subtitle">{subtitle}</span>}
     <span className="card-state"><Status health={p.health}/><Countdown project={p}/></span>
     <Progress project={p}/>
   </>;
 }
 
-function Card({ project: p, open }: { project: Project; open: (id: Id) => void }) {
+function Card({ project: p, area, open }: { project: Project; area: Area; open: (id: Id) => void }) {
   const { loading } = useApp();
+  const { colorLabel, subtitle } = projectFieldValues(area, p);
   const { setNodeRef, attributes, listeners, isDragging } = useDraggable({ id: p.id, disabled: loading });
-  return <button ref={setNodeRef} className="board-card" style={{ borderColor: countryColor(p.country) }}
+  return <button ref={setNodeRef} className="board-card" style={{ borderColor: labelColor(colorLabel) }}
     {...attributes} {...listeners} aria-roledescription="taşınabilir proje" data-dragging={isDragging} onClick={() => { if (!isDragging) open(p.id); }}>
-    <GripVertical size={14}/><CardBody project={p}/>
+    <GripVertical size={14}/><CardBody project={p} subtitle={subtitle}/>
   </button>;
 }
 
@@ -58,6 +60,7 @@ export function Columns({ projects, area, hide, open }: Props) {
   const { apply } = useApp();
   const [pending, setPending] = useState<Project[]>();
   const [active, setActive] = useState<Project>();
+  const activeFields = active && projectFieldValues(area, active);
   useRefreshHold(active !== undefined);
   const [creating, create] = useState<Id>();
   const lanes = useRef<HTMLDivElement>(null);
@@ -155,13 +158,13 @@ export function Columns({ projects, area, hide, open }: Props) {
               onClick={() => create(stage.id)}><Plus/></Button>
           </header>
           {cards.map(p => <div key={p.id}>
-            <Slot id={stage.id + ":" + p.id}/><Card project={p} open={open}/>
+            <Slot id={stage.id + ":" + p.id}/><Card project={p} area={area} open={open}/>
           </div>)}
           <Slot id={stage.id + ":"}/>
         </section>)}
       </div>
-      {createPortal(<DragOverlay modifiers={[snapOverlay]} dropAnimation={null}>{active && <div className="board-card lifted" style={{ borderColor: countryColor(active.country) }}>
-        <CardBody project={active}/>
+      {createPortal(<DragOverlay modifiers={[snapOverlay]} dropAnimation={null}>{active && <div className="board-card lifted" style={{ borderColor: labelColor(activeFields?.colorLabel) }}>
+        <CardBody project={active} subtitle={activeFields?.subtitle}/>
       </div>}</DragOverlay>, document.body)}
     </DndContext>
     {creating !== undefined && <ProjectForm stageId={creating} areaId={area.id} close={() => create(undefined)} created={open}/>}

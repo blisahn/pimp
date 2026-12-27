@@ -2,7 +2,8 @@
 //! Project keys are local to the file and never persisted.
 use crate::{
     Error, Result, Store,
-    model::{Action, Id, NewStage, Priority, TaskLink},
+    migration::{COUNTRY_FIELD, INSTITUTION_FIELD},
+    model::{Action, FieldValue, Id, NewStage, Priority, TaskLink},
     store::{apply, required},
 };
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
@@ -128,18 +129,36 @@ impl Store {
                 }
             }
         }
+        let map_field = |name: &str, colored, value: fn(&ImportProject) -> &str| {
+            if input.projects.iter().any(|p| !value(p).trim().is_empty()) {
+                create(Action::SaveField {
+                    id: None,
+                    area_id,
+                    name: name.into(),
+                    colored,
+                })
+                .map(Some)
+            } else {
+                Ok(None)
+            }
+        };
+        let institution = map_field(INSTITUTION_FIELD, false, |p| &p.institution)?;
+        let country = map_field(COUNTRY_FIELD, true, |p| &p.country)?;
         let mut keys = HashMap::new();
         for p in input.projects {
             let stage_id = *stages
                 .get(p.stage.trim())
                 .ok_or(Error::Invalid("Unknown stage name."))?;
+            let values = [(institution, p.institution), (country, p.country)]
+                .into_iter()
+                .filter_map(|(id, value)| id.map(|field_id| FieldValue { field_id, value }))
+                .collect();
             let project_id = create(Action::SaveProject {
                 id: None,
                 area_id,
                 stage_id,
                 name: p.name,
-                institution: p.institution,
-                country: p.country,
+                values,
                 notes: p.notes,
                 waiting: p.waiting,
             })?;

@@ -51,8 +51,7 @@ fn project(id: Option<Id>, area_id: Id, stage_id: Id, name: &str) -> Action {
         area_id,
         stage_id,
         name: name.into(),
-        institution: "Fiction College".into(),
-        country: "XY".into(),
+        values: vec![],
         notes: "sample".into(),
         waiting: "reply".into(),
     }
@@ -351,4 +350,130 @@ fn unknown_ids() {
     ] {
         reject(&mut db, action, "not_found");
     }
+}
+
+#[test]
+fn area_fields_and_project_values() {
+    let (mut db, a, s) = setup();
+    assert!(read(&db).areas[0].fields.is_empty());
+    let other = create(&mut db, area("Other", &["Start"]));
+    let save_field = |id, area_id, name: &str, colored| SaveField {
+        id,
+        area_id,
+        name: name.into(),
+        colored,
+    };
+    let foreign = create(&mut db, save_field(None, other, "Other label", true));
+    let first = create(&mut db, save_field(None, a, " Group ", true));
+    let second = create(&mut db, save_field(None, a, "Label", true));
+    let blank = create(&mut db, save_field(None, a, "Optional", false));
+    let fields = read(&db).areas[0].fields.clone();
+    assert_eq!(
+        fields
+            .iter()
+            .map(|f| (f.id, f.name.as_str(), f.colored))
+            .collect::<Vec<_>>(),
+        [
+            (first, "Group", false),
+            (second, "Label", true),
+            (blank, "Optional", false)
+        ]
+    );
+    assert!(read(&db).areas[1].fields[0].colored);
+    reject(
+        &mut db,
+        save_field(Some(second), a, " \t ", true),
+        "invalid",
+    );
+    reject(
+        &mut db,
+        save_field(Some(foreign), a, "Wrong", true),
+        "invalid",
+    );
+    edit(&mut db, save_field(Some(second), a, " Renamed ", false));
+    assert!(read(&db).areas[0].fields.iter().all(|f| !f.colored));
+    assert_eq!(read(&db).areas[0].fields[1].name, "Renamed");
+
+    let value = |field_id, text: &str| FieldValue {
+        field_id,
+        value: text.into(),
+    };
+    let save = |id, name: &str, values| SaveProject {
+        id,
+        area_id: a,
+        stage_id: s,
+        name: name.into(),
+        values,
+        notes: "".into(),
+        waiting: "".into(),
+    };
+    let p = create(
+        &mut db,
+        save(
+            None,
+            "Example",
+            vec![
+                value(second, " Blue "),
+                value(blank, " \t "),
+                value(first, "Group A"),
+            ],
+        ),
+    );
+    assert_eq!(
+        read(&db).projects[0].values,
+        [value(first, "Group A"), value(second, "Blue")]
+    );
+    reject(
+        &mut db,
+        save(
+            Some(p),
+            "Changed",
+            vec![value(first, "Changed"), value(foreign, "")],
+        ),
+        "invalid",
+    );
+    reject(
+        &mut db,
+        save(
+            Some(p),
+            "Changed",
+            vec![value(first, ""), value(first, "Duplicate")],
+        ),
+        "invalid",
+    );
+    reject(
+        &mut db,
+        save(None, "Extra", vec![value(foreign, "Wrong")]),
+        "invalid",
+    );
+
+    let order = |field_ids| ReorderFields {
+        area_id: a,
+        field_ids,
+    };
+    reject(&mut db, order(vec![first, second]), "invalid");
+    reject(&mut db, order(vec![first, second, first]), "invalid");
+    reject(&mut db, order(vec![first, foreign, blank]), "invalid");
+    edit(&mut db, order(vec![blank, second, first]));
+    assert_eq!(
+        read(&db).projects[0].values,
+        [value(second, "Blue"), value(first, "Group A")]
+    );
+    edit(
+        &mut db,
+        save(Some(p), "Example", vec![value(first, "Group B")]),
+    );
+    assert_eq!(read(&db).projects[0].values, [value(first, "Group B")]);
+    edit(&mut db, DeleteField { id: first });
+    assert!(read(&db).projects[0].values.is_empty());
+    edit(&mut db, DeleteField { id: blank });
+    let new = create(&mut db, save_field(None, a, "New", true));
+    assert_eq!(
+        read(&db).areas[0]
+            .fields
+            .iter()
+            .map(|f| f.id)
+            .collect::<Vec<_>>(),
+        [second, new]
+    );
 }

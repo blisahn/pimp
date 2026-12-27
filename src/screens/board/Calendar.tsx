@@ -2,9 +2,10 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { motion } from "motion/react";
 import { Button } from "@/components/ui/button";
-import { countryColor, dateText } from "@/components/common";
+import { labelColor, dateText } from "@/components/common";
 import { useApp } from "@/lib/state";
 import type { Id, Project } from "@/lib/model";
+import { projectFieldValues } from "@/lib/fields";
 import { deadlineDay } from "@/lib/deadlines";
 import { deadlines, eventTime, monthDays, shift, type DayItem } from "./events";
 import { DayItems } from "./DayItems";
@@ -13,7 +14,7 @@ const monthName = new Intl.DateTimeFormat("tr-TR", { month: "long", year: "numer
 const weekdays = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"];
 
 export function Calendar({ projects, open }: { projects: Project[]; open: (id: Id) => void }) {
-  const { snapshot: { today, tasks } } = useApp();
+  const { snapshot: { today, tasks, areas } } = useApp();
   const [cursor, setCursor] = useState(today);
   const [month, setMonth] = useState(today.slice(0, 7));
   const [direction, setDirection] = useState(0);
@@ -112,7 +113,7 @@ export function Calendar({ projects, open }: { projects: Project[]; open: (id: I
           if (selected === d.id && month === deadlineDay(d).slice(0, 7)) {
             grid.current?.querySelector<HTMLButtonElement>('[data-selected=true]')?.focus();
           } else go(deadlineDay(d), d.id);
-        }} style={{ borderLeftColor: countryColor(p.country) }}>
+        }} style={{ borderLeftColor: labelColor(projectFieldValues(areas.find(a => a.id === p.area_id)!, p).colorLabel) }}>
         <strong>{p.name}</strong><span>{d.label}</span>
         <span>{dateText(deadlineDay(d))} {eventTime(d).slice(0, 5)} · {d.days_left ? d.days_left + " gün kaldı" : "Bugün"}</span>
       </button>)}

@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { Action, Deadline, Id, Link, Priority, Project, Task } from "@/lib/model";
+import { projectFieldValues } from "@/lib/fields";
 import { useApp } from "@/lib/state";
 import { SelectField } from "./SelectField";
 import { DateField } from "./DateField";
@@ -48,20 +49,27 @@ const field = (data: FormData, key: string) => String(data.get(key) ?? "").trim(
 export function ProjectForm({ project: p, areaId, stageId, ...props }: FormProps & { project?: Project; areaId: Id; stageId?: Id }) {
   const { snapshot } = useApp();
   const [area, setArea] = useState(areaId);
-  const stages = snapshot.areas.find(a => a.id === area)!.stages;
+  const selected = snapshot.areas.find(a => a.id === area)!;
+  const { stages, fields } = selected;
+  const [values, setValues] = useState<Record<Id, string>>(() => Object.fromEntries(
+    p?.values.map(({ field_id, value }) => [field_id, value]) ?? []
+  ));
   return <Editor {...props} title={p ? "Projeyi düzenle" : "Yeni proje"} action={data => ({
     type: "save_project", id: p?.id ?? null, area_id: area, stage_id: Number(field(data, "stage")),
-    name: field(data, "name"), institution: field(data, "institution"), country: field(data, "country"),
+    name: field(data, "name"), values: fields.flatMap(({ id }) => {
+      const value = values[id]?.trim();
+      return value ? [{ field_id: id, value }] : [];
+    }),
     notes: field(data, "notes"), waiting: String(data.get("waiting") ?? ""),
   })}>
-    <label>Program adı<Input name="name" required defaultValue={p?.name}/></label>
-    <div className="pair">
-      <label>Üniversite<Input name="institution" defaultValue={p?.institution}/></label>
-      <label>Ülke<Input name="country" defaultValue={p?.country}/></label>
-    </div>
-    {!p && snapshot.areas.length > 1 && <SelectField label="Alan" value={String(area)}
+    <label>Proje adı<Input name="name" required defaultValue={p?.name}/></label>
+    <SelectField label="Alan" value={String(area)} disabled={!!p || snapshot.areas.length === 1}
       onValueChange={value => setArea(Number(value))}
-      options={snapshot.areas.map(a => ({ value: String(a.id), label: a.name }))}/>}
+      options={snapshot.areas.map(a => ({ value: String(a.id), label: a.name }))}/>
+    {!!fields.length && <div className="pair">
+      {fields.map(({ id, name }) => <label key={id}>{name}<Input value={values[id] ?? ""}
+        onChange={e => setValues({ ...values, [id]: e.target.value })}/></label>)}
+    </div>}
     <SelectField label="Aşama" name="stage" key={area}
       defaultValue={String(p?.stage_id ?? (area === areaId ? stageId : undefined) ?? stages[0]!.id)}
       options={stages.map(s => ({ value: String(s.id), label: s.name,
@@ -81,7 +89,7 @@ export function TaskForm({ projectId, task, close }: FormProps & { projectId: Id
   const [notes, setNotes] = useState<Record<Id, string>>(() => Object.fromEntries(
     snapshot.projects.map(p => [p.id, p.tasks.find(link => link.task_id === task?.id)?.note ?? ""])
   ));
-  const visible = snapshot.projects.filter(p => [p.name, p.institution, p.country].some(
+  const visible = snapshot.projects.filter(p => [p.name, ...p.values.map(v => v.value)].some(
     s => s.toLocaleLowerCase("tr-TR").includes(query.trim().toLocaleLowerCase("tr-TR"))
   ));
   return <Editor close={close} title={task ? "Görevi düzenle" : "Yeni görev"} disabled={!selected.length}
@@ -100,17 +108,20 @@ export function TaskForm({ projectId, task, close }: FormProps & { projectId: Id
     <label>Notlar<Textarea name="notes" defaultValue={task?.notes}/></label>
     <fieldset>
       <legend>Bağlı projeler ({selected.length})</legend>
-      <Input type="search" aria-label="Proje ara" placeholder="Program, üniversite veya ülke ara"
+      <Input type="search" aria-label="Proje ara" placeholder="Proje adı veya bilgisi ara"
         value={query} onChange={e => setQuery(e.target.value)}/>
       <div className="checklist">
-        {visible.map(p => <div key={p.id}>
-          <label className="check"><Checkbox checked={selected.includes(p.id)}
-            onCheckedChange={checked => setSelected(ids => checked === true ? [...ids, p.id] : ids.filter(id => id !== p.id))}/>
-            {p.name}{p.institution && " · " + p.institution}
-          </label>
-          {selected.includes(p.id) && <Input aria-label={p.name + " için not"} placeholder="Bu projeye özel not"
-            value={notes[p.id] ?? ""} onChange={e => setNotes({ ...notes, [p.id]: e.target.value })}/>}
-        </div>)}
+        {visible.map(p => {
+          const { subtitle } = projectFieldValues(snapshot.areas.find(a => a.id === p.area_id)!, p);
+          return <div key={p.id}>
+            <label className="check"><Checkbox checked={selected.includes(p.id)}
+              onCheckedChange={checked => setSelected(ids => checked === true ? [...ids, p.id] : ids.filter(id => id !== p.id))}/>
+              {[p.name, subtitle].filter(Boolean).join(" · ")}
+            </label>
+            {selected.includes(p.id) && <Input aria-label={p.name + " için not"} placeholder="Bu projeye özel not"
+              value={notes[p.id] ?? ""} onChange={e => setNotes({ ...notes, [p.id]: e.target.value })}/>}
+          </div>;
+        })}
         {!visible.length && <p>Proje bulunamadı.</p>}
       </div>
       {!selected.length && <p>En az bir proje seç.</p>}

@@ -2,12 +2,13 @@ import { useState, type ReactNode } from "react";
 import { ArrowLeft, CalendarDays, ExternalLink, ListChecks, Link2, MessageCircle, Pencil, Plus, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
-import { Country, dateText, DeadlineText, Progress, StagePill, Status, Tick } from "@/components/common";
+import { ColorLabel, dateText, DeadlineText, Progress, StagePill, Status, Tick } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { projectFieldValues } from "@/lib/fields";
 import { useApp } from "@/lib/state";
 import type { Action, Project } from "@/lib/model";
 import { DeadlineForm, LinkForm, priorities, ProjectForm, TaskForm } from "@/components/forms/Forms";
@@ -109,13 +110,19 @@ export function Detail({ project: p, back, origin }: { project: Project; origin:
   const { snapshot } = useApp();
   const [editing, setEditing] = useState(false);
   const area = snapshot.areas.find(a => a.id === p.area_id)!;
+  const { subtitle, colorLabel, otherValues } = projectFieldValues(area, p);
   return <div className="detail">
     <Button variant="ghost" onClick={back} autoFocus><ArrowLeft/>{origin} dön</Button>
     <section className="panel summary">
       <header><div><h1>{p.name}</h1>
-        <div className="identity">{p.institution}<Country name={p.country}/></div>
+        {(subtitle || colorLabel) && <div className="identity">{subtitle}<ColorLabel name={colorLabel}/></div>}
       </div><Button variant="outline" onClick={() => setEditing(true)}><Pencil/>Projeyi düzenle</Button></header>
       <div className="identity"><Status health={p.health}/>{area.name} <StagePill stages={area.stages} id={p.stage_id}/></div>
+      {!!otherValues.length && <dl className="grid gap-1">
+        {otherValues.map(({ field, value }) => <div className="flex flex-wrap gap-x-2" key={field.id}>
+          <dt className="font-semibold">{field.name}</dt><dd>{value}</dd>
+        </div>)}
+      </dl>}
       {p.waiting && <p className="waiting"><MessageCircle size={16}/>Yanıt bekleniyor
         <span className="whitespace-pre-wrap">{p.waiting}</span>
       </p>}

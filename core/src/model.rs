@@ -28,6 +28,8 @@ pub struct Area {
     pub name: String,
     /// In display order.
     pub stages: Vec<Stage>,
+    /// In display order.
+    pub fields: Vec<Field>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -36,6 +38,19 @@ pub struct Stage {
     pub name: String,
     /// Projects here need no more work before their deadlines.
     pub closed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Field {
+    pub id: Id,
+    pub name: String,
+    pub colored: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldValue {
+    pub field_id: Id,
+    pub value: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -55,8 +70,8 @@ pub struct Project {
     /// Order inside its stage on the board.
     pub position: i64,
     pub name: String,
-    pub institution: String,
-    pub country: String,
+    /// Non-empty values in field order.
+    pub values: Vec<FieldValue>,
     pub notes: String,
     /// What reply is awaited; empty when none.
     pub waiting: String,
@@ -154,14 +169,27 @@ pub enum Action {
     DeleteStage {
         id: Id,
     },
+    SaveField {
+        id: Option<Id>,
+        area_id: Id,
+        name: String,
+        colored: bool,
+    },
+    /// `field_ids` must hold exactly the area's fields.
+    ReorderFields {
+        area_id: Id,
+        field_ids: Vec<Id>,
+    },
+    DeleteField {
+        id: Id,
+    },
     /// New projects go to the end of the stage. The stage must belong to the area.
     SaveProject {
         id: Option<Id>,
         area_id: Id,
         stage_id: Id,
         name: String,
-        institution: String,
-        country: String,
+        values: Vec<FieldValue>,
         notes: String,
         waiting: String,
     },

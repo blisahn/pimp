@@ -26,6 +26,7 @@ impl Store {
                         id,
                         name: r.get(1)?,
                         stages: vec![],
+                        fields: vec![],
                     },
                 );
             }
@@ -48,8 +49,27 @@ impl Store {
             }
         }
         {
-            let mut stmt=tx.prepare("SELECT p.id,s.area_id,p.stage_id,p.position,p.name,p.institution,p.country,p.notes,p.waiting
-                FROM projects p JOIN stages s ON s.id=p.stage_id")?;
+            let mut stmt =
+                tx.prepare("SELECT area_id,id,name,colored FROM fields ORDER BY area_id,position")?;
+            let mut rows = stmt.query([])?;
+            while let Some(r) = rows.next()? {
+                let area = r.get::<_, Id>(0)?;
+                areas
+                    .get_mut(&area)
+                    .ok_or(Error::NotFound)?
+                    .fields
+                    .push(Field {
+                        id: r.get(1)?,
+                        name: r.get(2)?,
+                        colored: r.get(3)?,
+                    });
+            }
+        }
+        {
+            let mut stmt = tx.prepare(
+                "SELECT p.id,s.area_id,p.stage_id,p.position,p.name,p.notes,p.waiting
+                FROM projects p JOIN stages s ON s.id=p.stage_id",
+            )?;
             let mut rows = stmt.query([])?;
             while let Some(r) = rows.next()? {
                 let id = r.get(0)?;
@@ -61,10 +81,9 @@ impl Store {
                         stage_id: r.get(2)?,
                         position: r.get(3)?,
                         name: r.get(4)?,
-                        institution: r.get(5)?,
-                        country: r.get(6)?,
-                        notes: r.get(7)?,
-                        waiting: r.get(8)?,
+                        values: vec![],
+                        notes: r.get(5)?,
+                        waiting: r.get(6)?,
                         deadlines: vec![],
                         links: vec![],
                         tasks: vec![],
@@ -75,6 +94,24 @@ impl Store {
                         days_left: None,
                     },
                 );
+            }
+        }
+        {
+            let mut stmt = tx.prepare(
+                "SELECT v.project_id,v.field_id,v.value FROM project_values v
+                 JOIN fields f ON f.id=v.field_id ORDER BY v.project_id,f.position",
+            )?;
+            let mut rows = stmt.query([])?;
+            while let Some(r) = rows.next()? {
+                let project_id: Id = r.get(0)?;
+                projects
+                    .get_mut(&project_id)
+                    .ok_or(Error::NotFound)?
+                    .values
+                    .push(FieldValue {
+                        field_id: r.get(1)?,
+                        value: r.get(2)?,
+                    });
             }
         }
         {

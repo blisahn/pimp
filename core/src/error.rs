@@ -16,6 +16,8 @@ pub enum Error {
     Storage(#[source] rusqlite::Error),
     #[error("Database requires a newer app version.")]
     NewerVersion,
+    #[error("Could not prepare the database backup.")]
+    Backup(#[source] std::io::Error),
     #[error("Could not read the import file.")]
     File(#[from] std::io::Error),
     #[error("Invalid import file.")]
@@ -38,7 +40,7 @@ impl Error {
             Self::Invalid(_) | Self::Json(_) => "invalid",
             Self::StageNotEmpty => "stage_not_empty",
             Self::LastStage => "last_stage",
-            Self::Storage(_) | Self::File(_) | Self::NewerVersion => "storage",
+            Self::Storage(_) | Self::File(_) | Self::Backup(_) | Self::NewerVersion => "storage",
         }
     }
 }

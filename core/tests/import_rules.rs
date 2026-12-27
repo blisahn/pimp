@@ -197,3 +197,61 @@ fn cli_import() {
     assert!(!run());
     assert_eq!(snapshot(&Store::open(path).unwrap()).projects.len(), 1);
 }
+
+#[test]
+fn import_maps_only_used_legacy_fields() {
+    let db = load(
+        json!([
+            {"key":"a","name":"Both","stage":"Open","institution":" Fiction College ","country":" XY "},
+            {"key":"b","name":"Partial","stage":"Open","institution":"\t","country":" ZZ "},
+            {"key":"c","name":"Blank","stage":"Open","country":"\n"}
+        ]),
+        json!([]),
+    );
+    let snap = snapshot(&db);
+    let fields = &snap.areas[0].fields;
+    assert_eq!(
+        fields
+            .iter()
+            .map(|f| (f.name.as_str(), f.colored))
+            .collect::<Vec<_>>(),
+        [("Üniversite", false), ("Ülke", true)]
+    );
+    let values = |i: usize| {
+        snap.projects[i]
+            .values
+            .iter()
+            .map(|v| (v.field_id, v.value.as_str()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        values(0),
+        [(fields[0].id, "Fiction College"), (fields[1].id, "XY")]
+    );
+    assert_eq!(values(1), [(fields[1].id, "ZZ")]);
+    assert!(values(2).is_empty());
+
+    for (project, expected) in [
+        (json!({"country":"XY"}), vec![("Ülke", true)]),
+        (
+            json!({"institution":"Fiction College"}),
+            vec![("Üniversite", false)],
+        ),
+        (json!({"institution":"\n","country":" "}), vec![]),
+    ] {
+        let mut entry = json!({"key":"a","name":"Example","stage":"Open"});
+        entry
+            .as_object_mut()
+            .unwrap()
+            .extend(project.as_object().unwrap().clone());
+        let snap = snapshot(&load(json!([entry]), json!([])));
+        assert_eq!(
+            snap.areas[0]
+                .fields
+                .iter()
+                .map(|f| (f.name.as_str(), f.colored))
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}

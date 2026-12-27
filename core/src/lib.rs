@@ -2,6 +2,7 @@
 
 pub mod error;
 pub mod import;
+mod migration;
 pub mod model;
 mod rules;
 pub mod store;

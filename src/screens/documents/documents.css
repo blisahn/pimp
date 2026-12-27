@@ -9,7 +9,7 @@
 .first-date small { font-weight: 450; }
 .requirement { grid-template-columns: 16% 30% 1fr; padding: 12px 0; border-top: 1px solid var(--border); }
 .requirement:first-child { margin-top: 12px; }
-.requirement button { text-align: left; font-weight: 600; color: #4242af; }
+.requirement button { grid-column: 2; text-align: left; font-weight: 600; color: #4242af; }
 .requirement > span:last-child { white-space: pre-wrap; }
 .requirement button:hover, .document-toggle:hover strong { text-decoration: underline; }
 .completed-toggle { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-weight: 650; }

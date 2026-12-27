@@ -10,6 +10,7 @@ import {
 import { defaultApplicationStages } from "@/lib/areas";
 import type { Action, Area, Id } from "@/lib/model";
 import { useApp } from "@/lib/state";
+import { Fields } from "./Fields";
 
 function AreaNameForm({ area, close }: { area?: Area; close: () => void }) {
   const { apply, loading } = useApp();
@@ -68,10 +69,16 @@ export function Areas({ deleted }: { deleted: (id: Id) => void }) {
   const { snapshot, loading } = useApp();
   const [open, setOpen] = useState(false);
   const [editing, edit] = useState<Id | null>();
+  const [fieldsOf, setFieldsOf] = useState<Id>();
+  function close() {
+    setOpen(false);
+    edit(undefined);
+    setFieldsOf(undefined);
+  }
   return <Dialog open={open} onOpenChange={next => {
     if (loading) return;
-    setOpen(next);
-    if (!next) edit(undefined);
+    if (next) setOpen(true);
+    else close();
   }}>
     <DialogTrigger asChild>
       <Button variant="ghost" size="lg"><Settings2/>Alanları yönet</Button>
@@ -83,18 +90,22 @@ export function Areas({ deleted }: { deleted: (id: Id) => void }) {
           <strong className="mr-auto break-all">{area.name}</strong>
           <Button variant="ghost" aria-label={area.name + " alanının adını değiştir"} disabled={loading}
             onClick={() => edit(area.id)}>Adını değiştir</Button>
+          <Button variant="ghost" aria-label={area.name + " bilgileri"} aria-expanded={fieldsOf === area.id}
+            disabled={loading} onClick={() => setFieldsOf(fieldsOf === area.id ? undefined : area.id)}>Bilgiler</Button>
           <DeleteArea area={area} deleted={id => {
             if (editing === id) edit(undefined);
+            if (fieldsOf === id) setFieldsOf(undefined);
             deleted(id);
           }}/>
           {editing === area.id && <div className="w-full">
             <AreaNameForm area={area} close={() => edit(undefined)}/>
           </div>}
+          {fieldsOf === area.id && <div className="w-full"><Fields area={area}/></div>}
         </li>)}
       </ul>
       {editing === null ? <AreaNameForm close={() => edit(undefined)}/> :
         <Button variant="outline" className="justify-self-start" disabled={loading} onClick={() => edit(null)}>Yeni alan</Button>}
-      <Button variant="ghost" className="justify-self-end" disabled={loading} onClick={() => { setOpen(false); edit(undefined); }}>Kapat</Button>
+      <Button variant="ghost" className="justify-self-end" disabled={loading} onClick={close}>Kapat</Button>
     </DialogContent>
   </Dialog>;
 }

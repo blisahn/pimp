@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { ListChecks } from "lucide-react";
-import { Country, countryColor, dateText, DeadlineText, Progress, StagePill, Status, statuses } from "@/components/common";
+import { ColorLabel, labelColor, dateText, DeadlineText, Progress, StagePill, Status, statuses } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { projectFieldValues } from "@/lib/fields";
 import { useApp, useRefreshHold } from "@/lib/state";
 import type { Id } from "@/lib/model";
 import { eventTime, type DayItem, type Entry } from "./events";
@@ -20,14 +21,17 @@ function EventButton({ entry, selected, open, lines }: Options & { entry: Entry;
   const [shown, show] = useState(false);
   useRefreshHold(shown);
   const { project: p, deadline: d } = entry;
-  const stages = snapshot.areas.find(a => a.id === p.area_id)!.stages;
+  const area = snapshot.areas.find(a => a.id === p.area_id)!;
+  const { stages } = area;
+  const { colorLabel, subtitle } = projectFieldValues(area, p);
+  const color = labelColor(colorLabel);
   const stage = stages.find(s => s.id === p.stage_id);
   const [health, Icon] = statuses[p.health];
   const time = eventTime(d).slice(0, 5);
   const label = [p.name, d.label, time, health, !d.verified && "Doğrulanmadı"].filter(Boolean).join(", ");
   return <Popover open={shown} onOpenChange={show}>
-    <PopoverTrigger className="calendar-event" style={{ borderLeftColor: countryColor(p.country),
-      backgroundColor: `color-mix(in srgb, ${countryColor(p.country)} 15%, white)` }}
+    <PopoverTrigger className="calendar-event" style={{ borderLeftColor: color,
+      backgroundColor: `color-mix(in srgb, ${color} 15%, white)` }}
       data-event={d.id} data-verified={d.verified} data-done={p.health === "done"} data-selected={selected === d.id}
       aria-label={label} title={label}>
       <span><Icon size={13}/><span className="truncate">{p.name}</span>{time && lines < 3 && <time>{time}</time>}</span>
@@ -41,7 +45,9 @@ function EventButton({ entry, selected, open, lines }: Options & { entry: Entry;
       if (document.getElementById("Takvim-panel")?.closest("[hidden]")) e.preventDefault();
     }}>
       <strong>{p.name}</strong>
-      <span>{p.institution} <Country name={p.country}/></span>
+      {(subtitle || colorLabel) && <div className="flex flex-wrap items-center gap-2">
+        {subtitle && <span>{subtitle}</span>}<ColorLabel name={colorLabel}/>
+      </div>}
       <div><DeadlineText deadline={d}/></div>
       <div className="flex flex-wrap gap-2"><StagePill stages={stages} id={p.stage_id}/><Status health={p.health}/></div>
       <Progress project={p}/>

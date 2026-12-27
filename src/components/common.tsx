@@ -37,26 +37,26 @@ export function DeadlineText({ deadline: d }: { deadline: Deadline }) {
   </>;
 }
 
-const countries = [
+const preferredLabels = [
   "almanya", "hollanda", "italya", "isveç", "fransa", "ispanya",
   "tayvan", "abd", "avrupa", "japonya", "güney kore", "ingiltere", "kanada", "isviçre", "çin",
   "finlandiya", "danimarka", "avusturya", "belçika", "norveç", "türkiye",
 ];
 
-export function countryColor(name: string) {
+export function labelColor(name = "") {
   const key = name.trim().toLowerCase().replaceAll("i\u0307", "i");
   if (!key) return "#67738a";
-  const known = countries.indexOf(key);
+  const known = preferredLabels.indexOf(key);
   let hash = 0;
   for (const char of key) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  const index = known >= 0 ? known : hash % countries.length;
-  return `var(--country-${index})`;
+  const index = known >= 0 ? known : hash % preferredLabels.length;
+  return `var(--label-${index})`;
 }
 
-export function Country({ name }: { name: string }) {
-  if (!name.trim()) return null;
-  return <span className="country" title={name}>
-    <i style={{ background: countryColor(name) }}/><span className="truncate">{name}</span>
+export function ColorLabel({ name }: { name?: string }) {
+  if (!name?.trim()) return null;
+  return <span className="color-label" title={name}>
+    <i style={{ background: labelColor(name) }}/><span className="truncate">{name}</span>
   </span>;
 }
 

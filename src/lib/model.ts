@@ -23,6 +23,7 @@ export interface Area {
   id: Id;
   name: string;
   stages: Stage[];
+  fields: Field[];
 }
 
 export interface Stage {
@@ -31,14 +32,24 @@ export interface Stage {
   closed: boolean;
 }
 
+export interface Field {
+  id: Id;
+  name: string;
+  colored: boolean;
+}
+
+export interface FieldValue {
+  field_id: Id;
+  value: string;
+}
+
 export interface Project {
   id: Id;
   area_id: Id;
   stage_id: Id;
   position: number;
   name: string;
-  institution: string;
-  country: string;
+  values: FieldValue[];
   notes: string;
   waiting: string;
   deadlines: Deadline[];
@@ -88,6 +99,9 @@ export type Action =
   | { type: "save_stage"; id: Id | null; area_id: Id; name: string; closed: boolean }
   | { type: "reorder_stages"; area_id: Id; stage_ids: Id[] }
   | { type: "delete_stage"; id: Id }
+  | { type: "save_field"; id: Id | null; area_id: Id; name: string; colored: boolean }
+  | { type: "reorder_fields"; area_id: Id; field_ids: Id[] }
+  | { type: "delete_field"; id: Id }
   | ({ type: "save_project"; id: Id | null } & ProjectFields)
   | { type: "move_project"; id: Id; stage_id: Id; index: number }
   | { type: "delete_project"; id: Id }
@@ -101,7 +115,7 @@ export type Action =
 
 export type ProjectFields = Pick<
   Project,
-  "area_id" | "stage_id" | "name" | "institution" | "country" | "notes" | "waiting"
+  "area_id" | "stage_id" | "name" | "values" | "notes" | "waiting"
 >;
 export type TaskFields = Pick<Task, "title" | "notes" | "priority" | "due"> & {
   projects: { project_id: Id; note: string }[];
