@@ -5,8 +5,6 @@ When an item starts, move it into `docs/SPEC.md`; when a new idea is postponed, 
 
 ## Next, after version 1
 
-- [ ] MCP server so local agents can read, add and update, but not delete, with history
-      and undo (ADR 0007)
 - [ ] "Copy for AI" button: a project summary to paste into ChatGPT or Claude.ai
 - [ ] Quick-add inbox with a keyboard shortcut
 - [ ] Notifications for upcoming and overdue deadlines
@@ -16,7 +14,7 @@ When an item starts, move it into `docs/SPEC.md`; when a new idea is postponed, 
 
 - [ ] Software development template: its own stages, features and bugs, versions, GitHub links
 - [ ] Job application tracking
-- [ ] Direct access for ChatGPT and Claude.ai, probably through a remote MCP server
+- [ ] Direct access for Claude.ai, which needs a remote MCP server
 - [ ] Cloud sync, and a move from SQLite to PostgreSQL if it becomes multi-user (ADR 0002)
 - [ ] Web version
 - [ ] Hourly planning or drag-to-schedule in the calendar (ADR 0004)

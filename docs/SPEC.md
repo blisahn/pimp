@@ -57,6 +57,8 @@ A stage can be marked closed (Submitted, Decided). Project health, first match w
 5. **Search.** Ctrl+K finds a project, task or page from anywhere.
 6. **Settings.** At the bottom of the side panel: language, light or dark theme, accent color (ADR 0014),
    and backups: the last one, and restoring an earlier day (ADR 0016).
+7. **Assistants.** ChatGPT, Codex and Claude Code can read, add and change data through `pimp-mcp`, never delete.
+   Their changes are listed and can be undone one by one (ADR 0019).
 
 Users can create, edit and delete areas, projects, tasks and deadlines. Stages can be
 added, renamed, reordered and removed, and so can an area's fields. Data persists locally and works offline.
