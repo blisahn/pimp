@@ -1,10 +1,12 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { Action, Deadline, Id, Link, Priority, Project, Task } from "@/lib/model";
 import { useApp } from "@/lib/state";
+import { DateField } from "./DateField";
+import zoneData from "./iana-zones.txt?raw";
 
 interface FormProps {
   close: () => void;
@@ -12,7 +14,7 @@ interface FormProps {
 }
 
 function Editor({ title, children, action, close, created, disabled }: FormProps & {
-  title: string; children: ReactNode; action: (data: FormData) => Action; disabled?: boolean;
+  title: string; children: ReactNode; action: (data: FormData) => Action | null; disabled?: boolean;
 }) {
   const { apply, loading } = useApp();
   return <Dialog open onOpenChange={open => { if (!open && !loading) close(); }}>
@@ -20,7 +22,9 @@ function Editor({ title, children, action, close, created, disabled }: FormProps
       <DialogTitle>{title}</DialogTitle>
       <form onSubmit={async e => {
         e.preventDefault();
-        const id = await apply(action(new FormData(e.currentTarget)));
+        const next = action(new FormData(e.currentTarget));
+        if (!next) return;
+        const id = await apply(next);
         if (id !== undefined) {
           close();
           if (id !== null) created?.(id);
@@ -70,6 +74,7 @@ export const priorities = { high: "Yüksek", normal: "Normal", low: "Düşük" }
 export function TaskForm({ projectId, task, close }: FormProps & { projectId: Id; task?: Task }) {
   const { snapshot } = useApp();
   const [query, setQuery] = useState("");
+  const [due, setDue] = useState(task?.due ?? "");
   const [selected, setSelected] = useState(task?.project_ids ?? [projectId]);
   const [notes, setNotes] = useState<Record<Id, string>>(() => Object.fromEntries(
     snapshot.projects.map(p => [p.id, p.tasks.find(link => link.task_id === task?.id)?.note ?? ""])
@@ -88,7 +93,7 @@ export function TaskForm({ projectId, task, close }: FormProps & { projectId: Id
       <label>Öncelik<select name="priority" defaultValue={task?.priority ?? "normal"}>
         {Object.entries(priorities).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select></label>
-      <label>Bitiş tarihi<Input name="due" type="date" defaultValue={task?.due ?? ""}/></label>
+      <DateField label="Bitiş tarihi" name="due" value={due} onChange={setDue} today={snapshot.today}/>
     </div>
     <label>Notlar<Textarea name="notes" defaultValue={task?.notes}/></label>
     <fieldset>
@@ -111,24 +116,50 @@ export function TaskForm({ projectId, task, close }: FormProps & { projectId: Id
   </Editor>;
 }
 
-const zones = ["UTC", ...Intl.supportedValuesOf("timeZone")];
+// IANA 2025b names and links from chrono-tz 0.10.4. Refresh with the core's chrono-tz version.
+const zones = zoneData.trim().split("\n");
+const zoneNames = new Set(zones);
+const validTime = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
 
 export function DeadlineForm({ projectId, deadline: d, close }: FormProps & { projectId: Id; deadline?: Deadline }) {
+  const { snapshot } = useApp();
+  const id = useId();
+  const storedTime = d?.time?.slice(0, 8);
+  const initialTime = storedTime?.slice(0, 5) ?? "";
+  const [date, setDate] = useState(d?.date ?? "");
+  const [time, setTime] = useState(initialTime);
+  const [zone, setZone] = useState(d?.zone ?? "");
+  const [submitted, setSubmitted] = useState(false);
+  const dateError = !date ? "Bir tarih seçin." : undefined;
+  const timeError = time.trim() && !validTime.test(time.trim()) ? "Saati 24 saat biçiminde SS:DD olarak girin." : undefined;
+  const zoneError = zone.trim() && !zoneNames.has(zone.trim()) ? "Geçerli bir IANA saat dilimi girin (ör. Europe/Istanbul)." : undefined;
   return <Editor close={close} title={d ? "Son tarihi düzenle" : "Son tarih ekle"} action={data => {
-    const time = field(data, "time");
+    setSubmitted(true);
+    if (dateError || timeError || zoneError) return null;
+    const minutes = time.trim();
     return {
       type: "save_deadline", id: d?.id ?? null, project_id: projectId, label: field(data, "label"),
-      date: field(data, "date"), time: time.length === 5 ? time + ":00" : time || null,
-      zone: field(data, "zone") || null, verified: data.has("verified"),
+      date: field(data, "date"), time: minutes ? (minutes === initialTime && storedTime ? storedTime : minutes + ":00") : null,
+      zone: zone.trim() || null, verified: data.has("verified"),
     };
   }}>
     <label>Başlık<Input name="label" required defaultValue={d?.label}/></label>
     <div className="pair">
-      <label>Tarih<Input name="date" type="date" required defaultValue={d?.date}/></label>
-      <label>Saat<Input name="time" type="time" step="1" defaultValue={d?.time ?? ""}/></label>
+      <DateField label="Tarih" name="date" value={date} onChange={setDate} today={snapshot.today}
+        required error={submitted ? dateError : undefined}/>
+      <div className="grid gap-1.5">
+        <label>Saat<Input name="time" type="text" placeholder="SS:DD" value={time} onChange={e => setTime(e.target.value)}
+          aria-invalid={submitted && !!timeError} aria-describedby={submitted && timeError ? id + "-time" : undefined}/></label>
+        {submitted && timeError && <small id={id + "-time"} role="alert" className="text-destructive">{timeError}</small>}
+      </div>
     </div>
-    <label>Saat dilimi<Input name="zone" type="search" list="zones" placeholder="Örn. Europe/Paris" defaultValue={d?.zone ?? ""}/></label>
-    <datalist id="zones">{zones.map(zone => <option value={zone} key={zone}/>)}</datalist>
+    <div className="grid gap-1.5">
+      <label>Saat dilimi<Input name="zone" type="search" list={id + "-zones"} placeholder="Örn. Europe/Paris"
+        value={zone} onChange={e => setZone(e.target.value)}
+        aria-invalid={submitted && !!zoneError} aria-describedby={submitted && zoneError ? id + "-zone" : undefined}/></label>
+      <datalist id={id + "-zones"}>{zones.map(zone => <option value={zone} key={zone}/>)}</datalist>
+      {submitted && zoneError && <small id={id + "-zone"} role="alert" className="text-destructive">{zoneError}</small>}
+    </div>
     <label className="check"><input type="checkbox" name="verified" defaultChecked={d?.verified}/>Tarih doğrulandı</label>
   </Editor>;
 }

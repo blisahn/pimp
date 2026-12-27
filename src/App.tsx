@@ -3,8 +3,8 @@ import { CalendarDays, Columns3, Files, Layers, LayoutDashboard } from "lucide-r
 import { Toaster } from "@/components/ui/sonner";
 import { Provider, useApp } from "@/lib/state";
 import type { Id } from "@/lib/model";
-import { Home } from "@/home/Home";
-import { Detail } from "@/detail/Detail";
+import { Home } from "@/screens/home/Home";
+import { Detail } from "@/screens/detail/Detail";
 
 const pages = [
   ["Genel durum", LayoutDashboard], ["Pano", Columns3],

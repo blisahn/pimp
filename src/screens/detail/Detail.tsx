@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useApp } from "@/lib/state";
 import type { Action, Deadline, Project } from "@/lib/model";
-import { DeadlineForm, LinkForm, priorities, ProjectForm, TaskForm } from "./Forms";
+import { DeadlineForm, LinkForm, priorities, ProjectForm, TaskForm } from "@/components/forms/Forms";
 
 function Remove({ name, description, action, back }: {
   name: string; description: string; action: Action; back?: () => void;
@@ -50,11 +50,15 @@ function Row({ children, edit, name, ...remove }: {
   </div>;
 }
 
+function timeText(time: string) {
+  return time.endsWith(":00") ? time.slice(0, 5) : time;
+}
+
 function DeadlineText({ deadline: d }: { deadline: Deadline }) {
   return <>
     <strong>{d.label}</strong>
-    <p>{dateText(d.date)} · {d.time ?? "saat belirtilmemiş"} · {d.zone ?? "saat dilimi belirtilmemiş"}</p>
-    {d.local && <p>Yerel saatle {dateText(d.local)} · {d.local.slice(11, 19)}</p>}
+    <p>{dateText(d.date)} · {d.time ? timeText(d.time) : "saat belirtilmemiş"} · {d.zone ?? "saat dilimi belirtilmemiş"}</p>
+    {d.local && <p>Yerel saatle {dateText(d.local)} · {timeText(d.local.slice(11, 19))}</p>}
     <small className={d.verified ? "on_track" : "at_risk"}>{d.verified ? "Doğrulandı" : "Doğrulanmadı"}</small>
   </>;
 }

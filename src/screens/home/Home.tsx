@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ArrowRight, CalendarClock, Clock3, GraduationCap, MessageCircle, Plus, Sun, Users } from "lucide-react";
 import { Country, dateText, Progress, Status, statuses, Tick } from "@/components/common";
 import { Button } from "@/components/ui/button";
-import { ProjectForm } from "@/detail/Forms";
+import { ProjectForm } from "@/components/forms/Forms";
 import type { Health, Id, Project } from "@/lib/model";
 import { useApp } from "@/lib/state";
 
@@ -38,14 +38,18 @@ function Card({ project: p, open }: { project: Project; open: (id: Id) => void }
   const { snapshot } = useApp();
   const stage = snapshot.areas.find(a => a.id === p.area_id)?.stages.find(s => s.id === p.stage_id);
   const next = snapshot.tasks.find(t => t.id === p.next_task);
-  return <button className="panel project-card" aria-label={[p.name, p.institution, statuses[p.health][0]].filter(Boolean).join(", ")} onClick={() => open(p.id)}>
+  const unverified = p.deadlines.filter(d => !d.verified);
+  const hasMarkers = !!p.waiting || unverified.length > 0;
+  const markersId = `project-${p.id}-markers`;
+  return <button className="panel project-card" aria-describedby={hasMarkers ? markersId : undefined}
+    aria-label={[p.name, p.institution, statuses[p.health][0]].filter(Boolean).join(", ")} onClick={() => open(p.id)}>
     <span className="split"><Status health={p.health}/><Country name={p.country}/></span>
     <span className="program">{p.name}</span>
     <span className="institution">{p.institution}</span>
     <span className="split stage-line"><span>{stage?.name}</span><Countdown project={p}/></span>
-    {(p.waiting || p.deadlines.some(d => !d.verified)) && <span className="markers">
+    {hasMarkers && <span className="markers" id={markersId}>
       {p.waiting && <span title={p.waiting}><MessageCircle size={14}/>Yanıt bekleniyor</span>}
-      {p.deadlines.some(d => !d.verified) && <span><CalendarClock size={14}/>Tarih doğrulanmadı</span>}
+      {unverified.map(d => <span key={d.id}><CalendarClock size={14}/>{d.label} tarihi doğrulanmadı</span>)}
     </span>}
     <span className="card-bottom">
       <Progress project={p}/>

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 import { loadApi, type Api } from "./lib/api";
@@ -70,23 +70,125 @@ test("missing time and zone are explicit", async () => {
   expect(screen.getAllByText(/saat dilimi belirtilmemiş/)).toHaveLength(2);
 });
 
-test("deadline forms preserve seconds and serialize absent fields as null", async () => {
+test("the deadline picker starts empty and supports keyboard selection and dismissal", async () => {
   const user = await detail();
-  expect(screen.getByText(/16:00:00 · Europe\/Berlin/)).toBeTruthy();
-  expect(screen.getByText(/Yerel saatle 2 Oca 2027 · 18:00:00/)).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Son tarih ekle" }));
+  const trigger = screen.getByRole("button", { name: "Tarih Tarih seç" });
+  expect(screen.getByPlaceholderText("SS:DD")).toHaveProperty("value", "");
   await user.type(screen.getByLabelText("Başlık"), "Kayıt");
-  fireEvent.change(screen.getByLabelText("Tarih"), { target: { value: "2027-01-18" } });
-  fireEvent.change(screen.getByLabelText("Saat"), { target: { value: "09:45" } });
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(screen.getByRole("alert").textContent).toBe("Bir tarih seçin.");
+  expect(apply).not.toHaveBeenCalled();
+
+  await user.click(trigger);
+  const grid = screen.getByRole("grid", { name: "Ocak 2027" });
+  expect(within(grid).getAllByRole("columnheader")[0]?.getAttribute("aria-label")).toBe("Pazartesi");
+  expect(document.activeElement).toBe(within(grid).getByRole("button", { name: "4 Ocak 2027 Pazartesi" }));
+  await user.keyboard("{ArrowRight}{End}{ArrowDown}{ArrowLeft}{Home}{ArrowUp}");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("4 Ocak 2027 Pazartesi");
+  await user.keyboard("{PageDown}");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("4 Şubat 2027 Perşembe");
+  await user.keyboard("{PageUp}{ArrowDown}{ArrowDown}{Escape}");
+  expect(screen.queryByRole("grid")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+
+  await user.keyboard("{Enter}{ArrowDown}{ArrowDown}{Enter}");
+  expect(trigger.textContent).toBe("18 Oca 2027");
+  expect(screen.queryByRole("grid")).toBeNull();
+  await user.type(screen.getByLabelText("Saat"), "09:45");
   await user.click(screen.getByRole("button", { name: "Kaydet" }));
   expect(apply).toHaveBeenCalledWith({
     type: "save_deadline", project_id: 1, id: null, label: "Kayıt", date: "2027-01-18",
     time: "09:45:00", zone: null, verified: false,
   });
-  await user.click(screen.getByRole("button", { name: "Başvuru kaydını düzenle" }));
-  fireEvent.change(screen.getByLabelText("Saat"), { target: { value: "" } });
+});
+
+test("the optional task date clamps month navigation and can be cleared", async () => {
+  snapshot.mockResolvedValue({
+    ...demo, tasks: demo.tasks.map(t => t.id === 1 ? { ...t, due: "2028-01-31" } : t),
+  });
+  const user = await detail();
+  await user.click(screen.getByRole("button", { name: "Transkripti talep et kaydını düzenle" }));
+  const trigger = screen.getByRole("button", { name: "Bitiş tarihi 31 Oca 2028" });
+  await user.click(trigger);
+  expect(screen.getByRole("gridcell", { selected: true }).textContent).toBe("31");
+  await user.keyboard("{PageDown}{Enter}");
+  expect(trigger.textContent).toBe("29 Şub 2028");
+  await user.click(screen.getByRole("button", { name: "Bitiş tarihi alanını temizle" }));
+  expect(trigger.textContent).toBe("Tarih seç");
+  expect(document.activeElement).toBe(trigger);
   await user.click(screen.getByRole("button", { name: "Kaydet" }));
-  expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ id: 1, time: null, zone: "Europe/Berlin" }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ type: "save_task", id: 1, due: null }));
+});
+
+test("deadline forms validate time and zone before saving", async () => {
+  const user = await detail();
+  await user.click(screen.getByRole("button", { name: "Başvuru kaydını düzenle" }));
+  const time = screen.getByLabelText("Saat");
+  const zone = screen.getByLabelText("Saat dilimi");
+  const save = screen.getByRole("button", { name: "Kaydet" });
+  await user.clear(time);
+  await user.type(time, "24:00");
+  await user.clear(zone);
+  await user.type(zone, "Europe/Nowhere");
+  await user.click(save);
+  expect(screen.getByText("Saati 24 saat biçiminde SS:DD olarak girin.")).toBeTruthy();
+  expect(screen.getByText(/Geçerli bir IANA saat dilimi girin/)).toBeTruthy();
+  expect(apply).not.toHaveBeenCalled();
+
+  await user.clear(time);
+  await user.clear(zone);
+  await user.type(zone, "Etc/UTC");
+  await user.click(save);
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: 1, time: null, zone: "Etc/UTC" }));
+});
+
+test("deadline times display and preserve nonzero seconds until the time changes", async () => {
+  const user = await detail();
+  expect(screen.getByText(/16:00 · Europe\/Berlin/)).toBeTruthy();
+  expect(screen.getByText("Yerel saatle 2 Oca 2027 · 18:00")).toBeTruthy();
+  const withSeconds = {
+    ...demo, projects: demo.projects.map(p => p.id === 1 ? {
+      ...p, deadlines: p.deadlines.map(d => ({ ...d, time: "16:00:23", local: "2027-01-02T18:00:23+03:00" })),
+    } : p),
+  };
+  snapshot.mockResolvedValue(withSeconds);
+  async function editDeadline() {
+    await user.click(screen.getByRole("button", { name: "Başvuru kaydını düzenle" }));
+  }
+  async function saveDeadline() {
+    await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  }
+  await editDeadline();
+  await saveDeadline();
+  expect(screen.getByText(/16:00:23 · Europe\/Berlin/)).toBeTruthy();
+  expect(screen.getByText("Yerel saatle 2 Oca 2027 · 18:00:23")).toBeTruthy();
+  await editDeadline();
+  expect(screen.getByLabelText("Saat")).toHaveProperty("value", "16:00");
+  await saveDeadline();
+  expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ id: 1, time: "16:00:23" }));
+  await editDeadline();
+  await user.clear(screen.getByLabelText("Saat"));
+  await user.type(screen.getByLabelText("Saat"), "16:01");
+  await saveDeadline();
+  expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ id: 1, time: "16:01:00" }));
+});
+
+test("overview names each unverified deadline when the main deadline is verified", async () => {
+  snapshot.mockResolvedValue({
+    ...demo, projects: demo.projects.map(p => p.id === 3 ? {
+      ...p, deadlines: [
+        p.deadlines[0]!,
+        { ...p.deadlines[1]!, label: "Referans mektupları", verified: false },
+        { ...p.deadlines[1]!, id: 99, label: "Portfolyo", verified: false },
+      ],
+    } : p),
+  });
+  await home();
+  const card = within(screen.getByRole("button", { name: /^Yapay Zekâ,/ }));
+  expect(card.getByText("Referans mektupları tarihi doğrulanmadı")).toBeTruthy();
+  expect(card.getByText("Portfolyo tarihi doğrulanmadı")).toBeTruthy();
+  expect(card.queryByText("Başvuru tarihi doğrulanmadı")).toBeNull();
 });
 
 test("shared task deletion requires confirmation with the number of projects", async () => {
