@@ -4,12 +4,12 @@
 .document-toggle, .requirement { display: grid; align-items: center; gap: 18px; text-align: left; }
 .document-toggle { grid-template-columns: 1fr auto 30% auto; flex: 1; }
 .document small { display: block; margin-top: 2px; }
-.document-count { font-weight: 650; border-radius: 20px; color: var(--violet); background: #ede6ff; padding: 4px 10px; }
+.document-count { font-weight: 650; border-radius: 20px; color: var(--violet); background: var(--document-count); padding: 4px 10px; }
 .first-date { color: var(--pine); font-weight: 600; }
 .first-date small { font-weight: 450; }
 .requirement { grid-template-columns: 16% 30% 1fr; padding: 12px 0; border-top: 1px solid var(--border); }
 .requirement:first-child { margin-top: 12px; }
-.requirement button { grid-column: 2; text-align: left; font-weight: 600; color: #4242af; }
+.requirement button { grid-column: 2; text-align: left; font-weight: 600; color: var(--requirement-link); }
 .requirement > span:last-child { white-space: pre-wrap; }
 .requirement button:hover, .document-toggle:hover strong { text-decoration: underline; }
 .completed-toggle { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-weight: 650; }

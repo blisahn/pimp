@@ -24,6 +24,8 @@ beforeEach(() => {
   vi.mocked(loadApi).mockResolvedValue({ apply, snapshot });
 });
 afterEach(() => {
+  localStorage.removeItem("pimp.settings");
+  document.documentElement.classList.remove("dark");
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -840,4 +842,40 @@ test("failed initial load explains the failure and can be retried", async () => 
   await user.click(screen.getByRole("button", { name: "Tekrar dene" }));
   expect(await screen.findByRole("heading", { name: "Genel durum" })).toBeTruthy();
   expect(snapshot).toHaveBeenCalledTimes(2);
+});
+
+test("keyboard settings apply the theme immediately and retain it across mounts", async () => {
+  const user = await home();
+  const root = document.documentElement;
+  expect(root.classList.contains("dark")).toBe(false);
+  screen.getByRole("button", { name: "Ortak belgeler" }).focus();
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Ayarlar" }));
+  await user.keyboard("{Enter}");
+  const dialog = within(await screen.findByRole("dialog", { name: "Ayarlar" }));
+  expect(dialog.getByRole("radio", { name: "Açık", checked: true })).toBeTruthy();
+  await user.keyboard("{ArrowRight}");
+  expect(dialog.getByRole("radio", { name: "Koyu", checked: true })).toBeTruthy();
+  expect(root.classList.contains("dark")).toBe(true);
+  await user.keyboard("{Escape}");
+  cleanup();
+  root.classList.remove("dark");
+  await home();
+  expect(root.classList.contains("dark")).toBe(true);
+});
+
+test.each(["{", "null", '{"theme":"unknown"}'])("ignores malformed settings %s", async stored => {
+  localStorage.setItem("pimp.settings", stored);
+  document.documentElement.classList.add("dark");
+  await home();
+  expect(document.documentElement.classList.contains("dark")).toBe(false);
+});
+
+test("theme remains usable without storage", async () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error(); });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error(); });
+  const user = await home();
+  await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  await user.click(screen.getByRole("radio", { name: "Koyu" }));
+  expect(document.documentElement.classList.contains("dark")).toBe(true);
 });

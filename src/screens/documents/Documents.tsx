@@ -73,7 +73,7 @@ export function Documents({ open }: { open: Open }) {
   return <section className="documents">
     <header className="page-header">
       <h1>Ortak belgeler</h1>
-      <Input type="search" className="max-w-xs bg-white" aria-label="Ortak belgelerde ara"
+      <Input type="search" className="max-w-xs bg-card" aria-label="Ortak belgelerde ara"
         placeholder="Belge, proje veya not ara" value={query} onChange={e => search(e.target.value)}/>
     </header>
     {!shared.length ? <div className="centered">

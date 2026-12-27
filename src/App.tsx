@@ -1,3 +1,5 @@
+import { SettingsProvider, useSettings } from "@/lib/settings";
+import { SettingsDialog } from "@/components/SettingsDialog";
 import { motion, MotionConfig } from "motion/react";
 import { useRef, useState } from "react";
 import { Columns3, Files, Layers, LayoutDashboard } from "lucide-react";
@@ -49,6 +51,7 @@ function Shell() {
           <Icon size={18}/>{name}
         </button>)}
       </nav>
+      <SettingsDialog/>
     </aside>
     <main>
       {visited.map(name => {
@@ -64,9 +67,14 @@ function Shell() {
   </div>;
 }
 
-export default function App() {
+function Interface() {
+  const { settings } = useSettings();
   return <MotionConfig reducedMotion="user" transition={{ duration: 0.19, ease: "easeOut" }}>
-    <Toaster theme="light" position="bottom-right" containerAriaLabel="Bildirimler"/>
+    <Toaster theme={settings.theme} position="bottom-right" containerAriaLabel="Bildirimler"/>
     <Provider><Shell/></Provider>
   </MotionConfig>;
+}
+
+export default function App() {
+  return <SettingsProvider><Interface/></SettingsProvider>;
 }

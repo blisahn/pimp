@@ -45,7 +45,7 @@ const preferredLabels = [
 
 export function labelColor(name = "") {
   const key = name.trim().toLowerCase().replaceAll("i\u0307", "i");
-  if (!key) return "#67738a";
+  if (!key) return "var(--label-default)";
   const known = preferredLabels.indexOf(key);
   let hash = 0;
   for (const char of key) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;

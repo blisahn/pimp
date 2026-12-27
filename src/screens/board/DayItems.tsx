@@ -31,7 +31,7 @@ function EventButton({ entry, selected, open, lines }: Options & { entry: Entry;
   const label = [p.name, d.label, time, health, !d.verified && "Doğrulanmadı"].filter(Boolean).join(", ");
   return <Popover open={shown} onOpenChange={show}>
     <PopoverTrigger className="calendar-event" style={{ borderLeftColor: color,
-      backgroundColor: `color-mix(in srgb, ${color} 15%, white)` }}
+      backgroundColor: `color-mix(in srgb, ${color} 15%, var(--card))` }}
       data-event={d.id} data-verified={d.verified} data-done={p.health === "done"} data-selected={selected === d.id}
       aria-label={label} title={label}>
       <span><Icon size={13}/><span className="truncate">{p.name}</span>{time && lines < 3 && <time>{time}</time>}</span>
