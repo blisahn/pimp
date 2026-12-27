@@ -1,5 +1,6 @@
 import { useI18n } from "@/lib/i18n";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+import { X } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Status, statuses } from "@/components/common";
 import type { Area, Health, Id } from "@/lib/model";
@@ -17,6 +18,7 @@ export function Projects({ health, setHealth, area, clear, add, open, selected }
 }) {
   const { t } = useI18n();
   const { snapshot } = useApp();
+  const showAllButton = useRef<HTMLButtonElement>(null);
   const { settings: { view, hideDone }, update } = useSettings();
   const areas = area ? [area] : snapshot.areas;
   const all = snapshot.projects.filter(p => !area || p.area_id === area.id);
@@ -33,11 +35,16 @@ export function Projects({ health, setHealth, area, clear, add, open, selected }
       {add}
     </header>
     <div className="filters" role="group" aria-label={t.filterByHealth}>
-      <button aria-pressed={!health} onClick={() => setHealth(null)}>{t.all} <b>{projects.length}</b></button>
+      <button ref={showAllButton} aria-pressed={!health} onClick={() => setHealth(null)}>{t.all} <b>{projects.length}</b></button>
       {(Object.keys(statuses) as Health[]).map(key => <button key={key} aria-pressed={health === key}
         onClick={() => setHealth(key === health ? null : key)}>
         <Status health={key}/>{" "}<b>{projects.filter(p => p.health === key).length}</b>
       </button>)}
+      {health && <button className="clear-filter" onClick={() => {
+        // This button disappears, so keep keyboard users in the filter bar.
+        showAllButton.current?.focus();
+        setHealth(null);
+      }}><X size={14}/>{t.clearFilter}</button>}
       <label className="ml-auto flex items-center gap-2">
         <Checkbox checked={hideDone} onCheckedChange={checked => update({ hideDone: checked === true })}/>{t.hideDone}
       </label>

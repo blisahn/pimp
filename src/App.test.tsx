@@ -2076,3 +2076,23 @@ test("the assistants page explains itself while empty", async () => {
   await assistants([]);
   expect(await screen.findByText("Henüz yapay zekâ değişikliği yok")).toBeTruthy();
 });
+
+test("a filtered board shows what is hidden and how to clear the filter", async () => {
+  const user = await projectPage();
+  await user.click(screen.getByRole("button", { name: "Pano" }));
+  const stages = demo.areas[0]!.stages;
+  const total = (id: number) => demo.projects.filter(p => p.stage_id === id).length;
+  expect(screen.queryByText(/filtre nedeniyle gizli/)).toBeNull();
+  await user.click(screen.getByRole("button", { name: /^Tamamlandı/ }));
+  for (const stage of stages) {
+    const shown = demo.projects.filter(p => p.stage_id === stage.id && p.health === "done").length;
+    const lane = within(screen.getByRole("region", { name: stage.name }));
+    if (shown < total(stage.id)) lane.getByLabelText(`${total(stage.id)} projeden ${shown} tanesi gösteriliyor`);
+    expect(!!lane.queryByText(`${total(stage.id)} proje filtre nedeniyle gizli`)).toBe(!shown && total(stage.id) > 0);
+  }
+  expect(screen.getAllByText(/filtre nedeniyle gizli/).length).toBeGreaterThan(0);
+  await user.click(screen.getByRole("button", { name: "Filtreyi temizle" }));
+  expect(screen.queryByText(/filtre nedeniyle gizli/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Filtreyi temizle" })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Tümü/ }));
+});

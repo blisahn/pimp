@@ -65,6 +65,7 @@
   grid-template-columns: minmax(0, 2fr) 11% 144px minmax(0, 1.25fr) 11% 116px; cursor: pointer;
 }
 .project-row:is(:hover, :focus-within) { background: var(--accent); }
+.lane-hidden { padding: 14px 8px; text-align: center; font-size: 13px; color: var(--muted-foreground); }
 .project-row:has([aria-current]) { box-shadow: inset 3px 0 var(--primary); background: var(--filter-selected); }
 .project-row .countdown { text-align: right; }
 .next-step { color: var(--muted-foreground); }

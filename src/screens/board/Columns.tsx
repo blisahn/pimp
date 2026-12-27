@@ -68,9 +68,10 @@ export function Columns({ projects, area, visible, open }: Props) {
   const [creating, create] = useState<Id>();
   const lanes = useRef<HTMLDivElement>(null);
   const keyboard = useRef<string | undefined>(undefined);
-  const lists = area.stages.map(stage => ({
-    stage, cards: ordered(pending ?? projects, stage.id).filter(p => visible.has(p.id)),
-  }));
+  const lists = area.stages.map(stage => {
+    const all = ordered(pending ?? projects, stage.id);
+    return { stage, total: all.length, cards: all.filter(p => visible.has(p.id)) };
+  });
 
   function slots(column: number, id: Id) {
     const { stage, cards } = lists[column]!;
@@ -155,8 +156,9 @@ export function Columns({ projects, area, visible, open }: Props) {
         if (over) void drop(Number(e.active.id), String(over));
       }}>
       <div className="lanes" ref={lanes}>
-        {lists.map(({ stage, cards }) => <section className="lane" key={stage.id} aria-label={stage.name}>
-          <header><StagePill stages={area.stages} id={stage.id}/>{cards.length}
+        {lists.map(({ stage, total, cards }) => <section className="lane" key={stage.id} aria-label={stage.name}>
+          <header><StagePill stages={area.stages} id={stage.id}/>
+            {cards.length === total ? total : <span aria-label={t.shownOfTotal(cards.length, total)}>{cards.length} / {total}</span>}
             <Button className="ml-auto" size="icon" variant="ghost" aria-label={t.addProjectToStage(stage.name)}
               onClick={() => create(stage.id)}><Plus/></Button>
           </header>
@@ -164,6 +166,7 @@ export function Columns({ projects, area, visible, open }: Props) {
             <Slot id={stage.id + ":" + p.id}/><Card project={p} area={area} open={open}/>
           </div>)}
           <Slot id={stage.id + ":"}/>
+          {!cards.length && total > 0 && <p className="lane-hidden">{t.hiddenByFilter(total)}</p>}
         </section>)}
       </div>
       {createPortal(<DragOverlay modifiers={[snapOverlay]} dropAnimation={null}>{active && <div className="board-card lifted" style={{ borderColor: labelColor(activeFields?.colorLabel) }}>
