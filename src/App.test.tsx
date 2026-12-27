@@ -14,6 +14,8 @@ const snapshot = vi.fn<Api["snapshot"]>();
 
 beforeEach(() => {
   vi.stubGlobal("scrollTo", vi.fn());
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  HTMLElement.prototype.hasPointerCapture = () => false;
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, addEventListener() {}, removeEventListener() {} }));
   apply.mockReset().mockResolvedValue(null);
@@ -50,7 +52,8 @@ test("health and area filters preserve the core order", async () => {
   expect(screen.queryByText("Veri Bilimi")).toBeNull();
   expect(screen.getAllByRole("button", { name: /, Riskli$/ }).map(el => el.getAttribute("aria-label")?.split(",")[0]))
     .toEqual(["Etkileşim Tasarımı", "Yapay Zekâ", "Kentsel Tasarım"]);
-  await user.selectOptions(screen.getByLabelText("Alana göre filtrele"), "2");
+  await user.click(screen.getByRole("combobox", { name: "Alana göre filtrele" }));
+  await user.click(screen.getByRole("option", { name: "İkinci alan" }));
   expect(screen.queryByText("Etkileşim Tasarımı")).toBeNull();
   expect(screen.getByText("Yapay Zekâ")).toBeTruthy();
 });
@@ -98,10 +101,11 @@ test("the deadline picker starts empty and supports keyboard selection and dismi
   expect(trigger.textContent).toBe("18 Oca 2027");
   expect(screen.queryByRole("grid")).toBeNull();
   await user.type(screen.getByLabelText("Saat"), "09:45");
+  await user.click(screen.getByRole("checkbox", { name: "Tarih doğrulandı" }));
   await user.click(screen.getByRole("button", { name: "Kaydet" }));
   expect(apply).toHaveBeenCalledWith({
     type: "save_deadline", project_id: 1, id: null, label: "Kayıt", date: "2027-01-18",
-    time: "09:45:00", zone: null, verified: false,
+    time: "09:45:00", zone: null, verified: true,
   });
 });
 
@@ -265,7 +269,15 @@ test("editing a project sends the selected stage and preserves the other fields"
   const user = await detail();
   await user.click(screen.getByRole("button", { name: "Projeyi düzenle" }));
   const dialog = within(screen.getByRole("dialog"));
-  await user.selectOptions(dialog.getByLabelText("Aşama"), "3");
+  const stage = dialog.getByRole("combobox", { name: "Aşama" });
+  stage.focus();
+  await user.keyboard("{Enter}");
+  const option = screen.getByRole("option", { name: "Gönderildi" });
+  expect(option.querySelector(".stage")?.textContent).toBe("Gönderildi");
+  await user.keyboard("g");
+  await waitFor(() => expect(document.activeElement).toBe(option));
+  await user.keyboard("{Enter}");
+  expect(document.activeElement).toBe(stage);
   await user.clear(dialog.getByLabelText("Beklenen yanıt"));
   await user.click(dialog.getByRole("button", { name: "Kaydet" }));
   expect(apply).toHaveBeenCalledWith({
@@ -321,6 +333,8 @@ test("calendar uses local days, keeps date-only events and returns to the select
   const event = within(within(feb).getByRole("gridcell", { name: "1 Şub 2027" }))
     .getByRole("button", { name: /Veri Bilimi.*01:00/ });
   expect(event.getAttribute("data-selected")).toBe("true");
+  expect(event.querySelector("time")?.textContent).toBe("01:00");
+  expect(event.querySelector("time")?.previousElementSibling?.classList.contains("truncate")).toBe(true);
   await user.click(event);
   expect(screen.getByText(/23:00 · Europe/)).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Projeyi aç" }));
@@ -410,9 +424,9 @@ test("columns keep their tab and filter and start creation in the chosen stage",
   await user.click(column.getByRole("button", { name: /Veri Bilimi/ }));
   await user.click(screen.getByRole("button", { name: "Panoya dön" }));
   expect(screen.getByRole("tab", { selected: true }).textContent).toBe("Sütunlar");
-  expect(screen.getByRole("checkbox", { name: "Tamamlananları gizle" })).toHaveProperty("checked", true);
+  expect(screen.getByRole("checkbox", { name: "Tamamlananları gizle" }).getAttribute("aria-checked")).toBe("true");
   await user.click(column.getByRole("button", { name: /proje ekle/ }));
-  expect(within(screen.getByRole("dialog")).getByLabelText("Aşama")).toHaveProperty("value", "2");
+  expect(within(screen.getByRole("dialog")).getByRole("combobox", { name: "Aşama" }).textContent).toBe("Hazırlanıyor");
 });
 
 test("stage controls reorder by id and save the closed flag", async () => {
@@ -426,4 +440,53 @@ test("stage controls reorder by id and save the closed flag", async () => {
   await user.click(screen.getByRole("checkbox", { name: "Kapalı aşama" }));
   await user.click(screen.getByRole("button", { name: "Kaydet" }));
   expect(apply).toHaveBeenLastCalledWith({ type: "save_stage", area_id: 1, id: 2, closed: true, name: "Bitti" });
+});
+
+
+test("creating a project in another area resets the stage before saving", async () => {
+  snapshot.mockResolvedValue({ ...demo, areas: [...demo.areas, {
+    id: 2, name: "İkinci alan", stages: [{ id: 5, name: "İlk", closed: false }],
+  }] });
+  const user = await home();
+  await user.click(screen.getByRole("button", { name: "Yeni proje" }));
+  expect(screen.getByRole("combobox", { name: "Aşama" }).textContent).toBe("Araştırılıyor");
+  await user.type(screen.getByLabelText("Program adı"), "Yeni program");
+  await user.click(screen.getByRole("combobox", { name: "Alan" }));
+  const option = screen.getByRole("option", { name: "İkinci alan" });
+  expect(option.closest("[data-slot=dialog-content]")).toBeNull();
+  await user.click(option);
+  expect(screen.getByRole("combobox", { name: "Aşama" }).textContent).toBe("İlk");
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ type: "save_project", area_id: 2, stage_id: 5 }));
+});
+
+test("the task priority picker displays the stored priority and submits a change", async () => {
+  const user = await detail();
+  await user.click(screen.getByRole("button", { name: "Transkripti talep et kaydını düzenle" }));
+  const trigger = screen.getByRole("combobox", { name: "Öncelik" });
+  expect(trigger.textContent).toBe("Yüksek");
+  await user.click(trigger);
+  const low = screen.getByRole("option", { name: "Düşük" });
+  expect(low.querySelector("[data-priority=low]")).toBeTruthy();
+  await user.click(low);
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ type: "save_task", id: 1, priority: "low" }));
+});
+
+test("the board area filter switches the calendar and constrained column views", async () => {
+  snapshot.mockResolvedValue({
+    ...demo, areas: [...demo.areas, { id: 2, name: "İkinci alan", stages: [{ id: 5, name: "İlk", closed: false }] }],
+    projects: demo.projects.map(p => p.id === 2 ? { ...p, area_id: 2, stage_id: 5 } : p),
+  });
+  const user = await board();
+  await user.click(screen.getByRole("combobox", { name: "Pano alanı" }));
+  await user.click(screen.getByRole("option", { name: "İkinci alan" }));
+  expect(screen.queryByRole("button", { name: /Veri Bilimi, Başvuru/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /Etkileşim Tasarımı.*Doğrulanmadı/ })).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Sütunlar" }));
+  expect(within(screen.getByRole("region", { name: "İlk" })).getByText("Etkileşim Tasarımı")).toBeTruthy();
+  await user.click(screen.getByRole("combobox", { name: "Pano alanı" }));
+  expect(screen.queryByRole("option", { name: "Tüm alanlar" })).toBeNull();
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("tab", { selected: true }).textContent).toBe("Sütunlar");
 });

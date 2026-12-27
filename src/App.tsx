@@ -14,8 +14,8 @@ const pages = [
   ["Ortak belgeler", Files],
 ] as const;
 
-const entrance = { opacity: 0, y: 8 };
-const visible = { opacity: 1, y: 0 };
+const entrance = { opacity: 0 };
+const visible = { opacity: 1 };
 
 function Shell() {
   const { snapshot } = useApp();

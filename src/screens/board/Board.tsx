@@ -1,3 +1,5 @@
+import { Checkbox } from "@/components/ui/checkbox";
+import { SelectField } from "@/components/forms/SelectField";
 import { useState } from "react";
 import { CalendarDays, Columns3 } from "lucide-react";
 import { motion } from "motion/react";
@@ -31,13 +33,14 @@ export function Board({ open }: { open: (id: Id) => void }) {
             }
           }}>{i ? <Columns3 size={16}/> : <CalendarDays size={16}/>}{name}</button>)}
       </div>
-      {snapshot.areas.length > 1 && <select aria-label="Pano alanı" value={filter ?? ""}
-        onChange={e => setArea(Number(e.target.value) || undefined)}>
-        {!columns && <option value="">Tüm alanlar</option>}
-        {snapshot.areas.map(a => <option value={a.id} key={a.id}>{a.name}</option>)}
-      </select>}
+      {snapshot.areas.length > 1 && <SelectField label="Pano alanı" hideLabel value={filter == null ? "all" : String(filter)}
+        onValueChange={value => setArea(value === "all" ? undefined : Number(value))}
+        options={[
+          ...(columns ? [] : [{ value: "all", label: "Tüm alanlar" }]),
+          ...snapshot.areas.map(a => ({ value: String(a.id), label: a.name })),
+        ]}/>}
       <label className="ml-auto flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={hide} onChange={e => setHide(e.target.checked)}/>Tamamlananları gizle
+        <Checkbox checked={hide} onCheckedChange={checked => setHide(checked === true)}/>Tamamlananları gizle
       </label>
     </header>
     <motion.div hidden={columns} role="tabpanel" id="Takvim-panel" aria-labelledby="Takvim" animate={{ opacity: columns ? 0 : 1 }}>

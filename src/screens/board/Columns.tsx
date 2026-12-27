@@ -1,7 +1,8 @@
+import { createPortal } from "react-dom";
 import { useRef, useState } from "react";
 import {
   DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, useDroppable,
-  useSensor, useSensors, type CollisionDetection, type KeyboardCoordinateGetter,
+  useSensor, useSensors, type CollisionDetection, type KeyboardCoordinateGetter, type Modifier,
 } from "@dnd-kit/core";
 import { GripVertical, Plus } from "lucide-react";
 import { Countdown, countryColor, Markers, Progress, StagePill, Status } from "@/components/common";
@@ -12,10 +13,16 @@ import { useApp } from "@/lib/state";
 import { ordered, planMove } from "./moves";
 import { Stages } from "./Stages";
 
+const snapOverlay: Modifier = ({ transform }) => ({
+  ...transform,
+  x: Math.round(transform.x),
+  y: Math.round(transform.y),
+});
+
 function CardBody({ project: p }: { project: Project }) {
   return <>
     <span className="flex items-center justify-between gap-1"><strong>{p.name}</strong><Markers project={p}/></span>
-    <span className="text-xs text-muted-foreground">{p.institution}</span>
+    <span className="institution">{p.institution}</span>
     <span className="card-state"><Status health={p.health}/><Countdown project={p}/></span>
     <Progress project={p}/>
   </>;
@@ -152,9 +159,9 @@ export function Columns({ projects, area, hide, open }: Props) {
           <Slot id={stage.id + ":"}/>
         </section>)}
       </div>
-      <DragOverlay dropAnimation={null}>{active && <div className="board-card lifted" style={{ borderColor: countryColor(active.country) }}>
+      {createPortal(<DragOverlay modifiers={[snapOverlay]} dropAnimation={null}>{active && <div className="board-card lifted" style={{ borderColor: countryColor(active.country) }}>
         <CardBody project={active}/>
-      </div>}</DragOverlay>
+      </div>}</DragOverlay>, document.body)}
     </DndContext>
     {creating !== undefined && <ProjectForm stageId={creating} areaId={area.id} close={() => create(undefined)} created={open}/>}
   </>;

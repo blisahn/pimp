@@ -1,10 +1,13 @@
 import { useId, useState, type ReactNode } from "react";
+import { StagePill } from "@/components/common";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { Action, Deadline, Id, Link, Priority, Project, Task } from "@/lib/model";
 import { useApp } from "@/lib/state";
+import { SelectField } from "./SelectField";
 import { DateField } from "./DateField";
 import zoneData from "./iana-zones.txt?raw";
 
@@ -56,14 +59,13 @@ export function ProjectForm({ project: p, areaId, stageId, ...props }: FormProps
       <label>Üniversite<Input name="institution" defaultValue={p?.institution}/></label>
       <label>Ülke<Input name="country" defaultValue={p?.country}/></label>
     </div>
-    {!p && snapshot.areas.length > 1 && <label>Alan
-      <select value={area} onChange={e => setArea(Number(e.target.value))}>
-        {snapshot.areas.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-      </select>
-    </label>}
-    <label>Aşama<select name="stage" key={area} defaultValue={p?.stage_id ?? (area === areaId ? stageId : undefined)}>
-      {stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-    </select></label>
+    {!p && snapshot.areas.length > 1 && <SelectField label="Alan" value={String(area)}
+      onValueChange={value => setArea(Number(value))}
+      options={snapshot.areas.map(a => ({ value: String(a.id), label: a.name }))}/>}
+    <SelectField label="Aşama" name="stage" key={area}
+      defaultValue={String(p?.stage_id ?? (area === areaId ? stageId : undefined) ?? stages[0]!.id)}
+      options={stages.map(s => ({ value: String(s.id), label: s.name,
+        content: <StagePill stages={stages} id={s.id}/> }))}/>
     <label>Beklenen yanıt<Input name="waiting" defaultValue={p?.waiting}/></label>
     <label>Notlar<Textarea name="notes" defaultValue={p?.notes}/></label>
   </Editor>;
@@ -90,9 +92,9 @@ export function TaskForm({ projectId, task, close }: FormProps & { projectId: Id
     })}>
     <label>Görev adı<Input name="title" required defaultValue={task?.title}/></label>
     <div className="pair">
-      <label>Öncelik<select name="priority" defaultValue={task?.priority ?? "normal"}>
-        {Object.entries(priorities).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-      </select></label>
+      <SelectField label="Öncelik" name="priority" defaultValue={task?.priority ?? "normal"}
+        options={Object.entries(priorities).map(([value, label]) => ({ value, label,
+          content: <span className="priority-option" data-priority={value}>{label}</span> }))}/>
       <DateField label="Bitiş tarihi" name="due" value={due} onChange={setDue} today={snapshot.today}/>
     </div>
     <label>Notlar<Textarea name="notes" defaultValue={task?.notes}/></label>
@@ -102,8 +104,8 @@ export function TaskForm({ projectId, task, close }: FormProps & { projectId: Id
         value={query} onChange={e => setQuery(e.target.value)}/>
       <div className="checklist">
         {visible.map(p => <div key={p.id}>
-          <label className="check"><input type="checkbox" checked={selected.includes(p.id)}
-            onChange={e => setSelected(e.target.checked ? [...selected, p.id] : selected.filter(id => id !== p.id))}/>
+          <label className="check"><Checkbox checked={selected.includes(p.id)}
+            onCheckedChange={checked => setSelected(ids => checked === true ? [...ids, p.id] : ids.filter(id => id !== p.id))}/>
             {p.name}{p.institution && " · " + p.institution}
           </label>
           {selected.includes(p.id) && <Input aria-label={p.name + " için not"} placeholder="Bu projeye özel not"
@@ -160,7 +162,7 @@ export function DeadlineForm({ projectId, deadline: d, close }: FormProps & { pr
       <datalist id={id + "-zones"}>{zones.map(zone => <option value={zone} key={zone}/>)}</datalist>
       {submitted && zoneError && <small id={id + "-zone"} role="alert" className="text-destructive">{zoneError}</small>}
     </div>
-    <label className="check"><input type="checkbox" name="verified" defaultChecked={d?.verified}/>Tarih doğrulandı</label>
+    <label className="check"><Checkbox name="verified" defaultChecked={d?.verified}/>Tarih doğrulandı</label>
   </Editor>;
 }
 

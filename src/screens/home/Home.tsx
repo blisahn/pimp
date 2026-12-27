@@ -1,3 +1,4 @@
+import { SelectField } from "@/components/forms/SelectField";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
@@ -124,11 +125,12 @@ export function Home({ open }: { open: (id: Id) => void }) {
     </div>
     <Today/>
     <header className="project-header"><h2>Projeler</h2>
-      {snapshot.areas.length > 1 && <select aria-label="Alana göre filtrele" value={area ?? ""}
-        onChange={e => setArea(Number(e.target.value) || null)}>
-        <option value="">Tüm alanlar</option>
-        {snapshot.areas.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-      </select>}
+      {snapshot.areas.length > 1 && <SelectField label="Alana göre filtrele" hideLabel value={area == null ? "all" : String(area)}
+        onValueChange={value => setArea(value === "all" ? null : Number(value))}
+        options={[
+          { value: "all", label: "Tüm alanlar" },
+          ...snapshot.areas.map(a => ({ value: String(a.id), label: a.name })),
+        ]}/>}
     </header>
     <table className="projects" aria-label="Projeler">
       <thead><tr>

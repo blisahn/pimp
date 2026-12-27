@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, Pencil, Plus, Trash2 } from "lucide-react";
 import { Editor } from "@/components/forms/Forms";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -33,7 +34,7 @@ export function Stages({ area }: { area: Area }) {
         action={data => ({ type: "save_stage", id: edit?.id ?? null, area_id: area.id,
           name: String(data.get("name")).trim(), closed: data.has("closed") })}>
         <label>Aşama adı<Input name="name" required defaultValue={edit?.name}/></label>
-        <label className="check"><input type="checkbox" name="closed" defaultChecked={edit?.closed}/>Kapalı aşama</label>
+        <label className="check"><Checkbox name="closed" defaultChecked={edit?.closed}/>Kapalı aşama</label>
         <p>Kapalı aşamadaki projeler, açık görevleri olsa bile tamamlanmış sayılır.</p>
       </Editor>}
       {remove && <Dialog open onOpenChange={() => setRemove(undefined)}>
