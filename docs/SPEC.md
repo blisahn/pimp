@@ -17,7 +17,8 @@ Software project tracking comes later on the same core.
 
 | Concept | Meaning |
 |---|---|
-| Area | Groups projects of one kind, e.g. "Master's 2027", and owns their ordered stages |
+| Area | Groups projects of one kind, e.g. "Master's 2027", and owns their ordered stages and fields |
+| Field | A detail an area keeps about its projects, e.g. university and country. One field per area can be colored (ADR 0013) |
 | Project | One program now, not one university: a university can have several, each with its own requirements; one app or product in a later software area |
 | Task | A piece of work linked to one or many projects; completed once. Each link can carry a note on what that program asks for |
 | Deadline | Belongs to a project; a project can have several (application, referee) |
@@ -37,25 +38,26 @@ A stage can be marked closed (Submitted, Decided). Project health, first match w
 
 ## Version 1
 
-1. **Overview (home).** Today's tasks, then every project as a compact row: program,
-   institution, country, stage, health, deadline, progress and next step. Most urgent first.
+1. **Overview (home).** Today's tasks, then every project as a compact row: name, subtitle
+   field, colored field, stage, health, deadline, progress and next step. Most urgent first.
 2. **Board.** Two views of the same projects, as tabs:
    - **Calendar** (default): a month grid like Google Calendar. Deadlines are events that show
-     the program, stage, health and progress, colored by country. Dated tasks appear more
+     the program, stage, health and progress, colored by the area's colored field. Dated tasks appear more
      quietly. A side panel lists upcoming deadlines. Events are not draggable, because
      deadlines are set by the institution.
    - **Columns:** projects by stage; drag to move.
 3. **Shared documents.** Each task linked to several projects, its state, and who needs it.
 4. **Project detail.** Edit tasks, deadlines, links, notes and the waiting note.
+5. **Settings.** At the bottom of the side panel: language and light or dark theme (ADR 0014).
 
 Users can create, edit and delete areas, projects, tasks and deadlines. Stages can be
-added, renamed, reordered and removed. Data persists locally and works offline.
+added, renamed, reordered and removed, and so can an area's fields. Data persists locally and works offline.
 The user's existing notes are imported locally; they never enter the repository.
 
 ## Look and feel
 
 Colorful and energetic, with compact rows and clear colored status pills. Color carries
-meaning: country, stage and health each have their own consistent treatment, always with
+meaning: the colored field, stage and health each have their own consistent treatment, always with
 text or an icon. Avoid jargon and a plain-document look.
 
 Motion makes the app feel fluid: it shows where things come from and go to, and confirms
@@ -71,4 +73,4 @@ Payments, accounts, teams, mobile, budget tracking.
 
 ## Language
 
-The interface is in Turkish. Code, comments and docs are in English.
+The interface is in Turkish or English; Turkish is the default. Code, comments and docs are in English.
