@@ -106,6 +106,19 @@ button.time-row:hover { background: var(--accent); }
 .task-dot, .milestone { position: absolute; width: 9px; height: 9px; transform: translateX(-50%); background: var(--primary); }
 .task-dot { bottom: 7px; border-radius: 50%; }
 .milestone { top: 7px; transform: translateX(-50%) rotate(45deg); background: var(--foreground); }
+.milestone-label {
+  position: absolute; top: 3px; font-size: 12px; line-height: 16px; color: var(--muted-foreground);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--background);
+}
+.timeline-legend {
+  display: flex; flex-wrap: wrap; gap: 6px 22px; padding: 10px 14px; border-top: 1px solid var(--border);
+  color: var(--muted-foreground); font-size: 13px;
+}
+.timeline-legend span { display: flex; align-items: center; gap: 8px; }
+.legend-bar { width: 26px; height: 10px; border-radius: 0 5px 5px 0;
+  background: linear-gradient(90deg, var(--primary) 50%, color-mix(in srgb, var(--primary) 30%, var(--background)) 0); }
+.legend-milestone { width: 9px; height: 9px; rotate: 45deg; background: var(--foreground); }
+.legend-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--primary); }
 .timeline h2 { padding-left: 14px; }
 @container (width < 760px) {
   .weeks-axis { grid-template-columns: repeat(3, 1fr); }

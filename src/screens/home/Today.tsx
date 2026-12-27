@@ -1,7 +1,7 @@
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useState, type ReactNode, type Ref } from "react";
-import { Clock3, GraduationCap, Plus, TriangleAlert, Users } from "lucide-react";
+import { CalendarCheck, CalendarPlus, Clock3, GraduationCap, Plus, TriangleAlert, Trophy, Users } from "lucide-react";
 import { CompletionRing, dateText, Tick, useCelebration } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -10,27 +10,63 @@ import { defaultApplicationStages } from "@/lib/areas";
 import { useApp } from "@/lib/state";
 import { projectFieldValues } from "@/lib/fields";
 import { Timeline } from "../board/Timeline";
-import { shift } from "../board/events";
+import { deadlines, shift } from "../board/events";
 import "./today.css";
 
 type Open = (id: Id) => void;
+
+/** What the countdown tile shows when no deadline is ahead. */
+function NoDeadline({ open }: { open: Open }) {
+  const { snapshot: { projects, areas } } = useApp();
+  const active = projects.filter(p => p.health !== "done");
+  if (!projects.length) return <div className="next-deadline empty">
+    <CalendarPlus size={40}/><h2>İlk projeni eklemek için “Yeni proje” düğmesini kullan.</h2>
+  </div>;
+  if (!active.length) {
+    const counts = new Map<string, number>();
+    for (const stage of areas.flatMap(a => a.stages)) {
+      const count = projects.filter(p => p.stage_id === stage.id).length;
+      if (count) counts.set(stage.name, (counts.get(stage.name) ?? 0) + count);
+    }
+    return <div className="next-deadline empty">
+      <Trophy size={40}/><h2>Bekleyen projen yok</h2>
+      <p>{projects.length} projenin hepsi tamamlanmış bir aşamada.</p>
+      <ul className="stage-counts">{[...counts].map(([name, count]) => <li key={name}><b>{count}</b>{name}</li>)}</ul>
+    </div>;
+  }
+  return <div className="next-deadline empty">
+    <CalendarCheck size={40}/><h2>Yaklaşan son tarih yok</h2>
+    <p>Tarih eklemek için projeyi aç:</p>
+    <div className="next-list">{active.slice(0, 3).map(p =>
+      <button key={p.id} onClick={() => open(p.id)}><span className="truncate">{p.name}</span></button>)}</div>
+  </div>;
+}
 
 function NextDeadline({ open }: { open: Open }) {
   const { snapshot: { next_deadline: next, projects, areas } } = useApp();
   const project = projects.find(p => p.id === next?.project_id);
   const deadline = project?.deadlines.find(d => d.id === next?.deadline_id);
-  if (!project || !deadline) return <div className="next-deadline">
-    <h2>{projects.length ? "Yaklaşan son tarih yok" : "İlk projeni eklemek için “Yeni proje” düğmesini kullan."}</h2>
-  </div>;
+  if (!project || !deadline) return <NoDeadline open={open}/>;
 
   const { subtitle } = projectFieldValues(areas.find(a => a.id === project.area_id)!, project);
-  return <button className="next-deadline" onClick={() => open(project.id)}>
-    <span><strong>{project.name}</strong>{subtitle}</span>
-    <span>{deadline.label}{!deadline.verified && " · Doğrulanmadı"}</span>
-    <span className="days-left">{deadline.days_left === 0 ? <b>Bugün</b> : <><b>{deadline.days_left}</b> gün kaldı</>}</span>
-    <span className="track"><span style={{ width: 100 * project.tasks_done / (project.tasks_total || 1) + "%" }}/></span>
-    <span>{project.tasks_done}/{project.tasks_total} görev tamam</span>
-  </button>;
+  const upcoming = deadlines(projects.filter(p => p.health !== "done"))
+    .filter(e => !e.deadline.passed && e.deadline.id !== deadline.id).slice(0, 3);
+  return <div className="next-deadline">
+    <button className="countdown-main" onClick={() => open(project.id)}>
+      <span><strong>{project.name}</strong>{subtitle}</span>
+      <span>{deadline.label}{!deadline.verified && " · Doğrulanmadı"}</span>
+      <span className="days-left">{deadline.days_left === 0 ? <b>Bugün</b> : <><b>{deadline.days_left}</b> gün kaldı</>}</span>
+      <span className="track"><span style={{ width: 100 * project.tasks_done / (project.tasks_total || 1) + "%" }}/></span>
+      <span>{project.tasks_done}/{project.tasks_total} görev tamam</span>
+    </button>
+    {!!upcoming.length && <div className="next-list">
+      <h3>Sonraki son tarihler</h3>
+      {upcoming.map(({ project: p, deadline: d }) => <button key={d.id} onClick={() => open(p.id)}>
+        <span className="truncate" title={p.name + " · " + d.label}>{p.name}<small>{d.label}</small></span>
+        <span>{d.days_left ? d.days_left + " gün" : "Bugün"}</span>
+      </button>)}
+    </div>}
+  </div>;
 }
 
 const weekday = new Intl.DateTimeFormat("tr-TR", { weekday: "short", timeZone: "UTC" });
@@ -46,7 +82,7 @@ function Week() {
         const day = shift(today, index - 6);
         const label = dateText(day) + " · " + count + " görev";
         return <span key={day} role="img" aria-label={label} title={label}>
-          <i style={{ height: count ? 18 + 58 * count / max : 5, background: count ? "var(--primary)" : "var(--border)" }}/>
+          <i style={{ height: count ? `calc((100% - 23px) * ${.2 + .8 * count / max})` : 5, background: count ? "var(--primary)" : "var(--border)" }}/>
           {weekday.format(new Date(day))}
         </span>;
       })}

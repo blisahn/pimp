@@ -38,14 +38,15 @@ A stage can be marked closed (Submitted, Decided). Project health, first match w
 
 ## Version 1
 
-1. **Today (home).** A large countdown to the next deadline with that project's progress; today's
+1. **Today (home).** A large countdown to the next deadline with that project's progress and the
+   deadlines after it; today's
    tasks with a progress ring; the tasks finished in the last seven days; a 12-week timeline.
 2. **Projects.** One page, filtered by area, health and hidden finished projects, with four views (ADR 0015):
    - **List** (default): compact rows grouped by stage, most urgent first: name, subtitle field,
      colored field, health, deadline, progress and next step.
    - **Board:** projects by stage; drag to move.
    - **Timeline:** the next 12 weeks. A bar runs to each project's next deadline and fills with
-     progress; dots are dated tasks. Late and undated projects stay visible.
+     progress; diamonds are its later deadlines, dots are dated tasks, and a legend explains them. Late and undated projects stay visible.
    - **Calendar:** a month grid. Deadlines are events that show the project, stage, health and
      progress, colored by the area's colored field. Dated tasks appear more quietly. Events are
      not draggable, because deadlines are set by the institution.

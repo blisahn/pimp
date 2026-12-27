@@ -2,12 +2,38 @@ import type { CSSProperties } from "react";
 import { dateText, labelColor } from "@/components/common";
 import { deadlineDay } from "@/lib/deadlines";
 import { projectFieldValues } from "@/lib/fields";
-import type { Id, Project } from "@/lib/model";
+import type { Deadline, Id, Project } from "@/lib/model";
 import { useApp } from "@/lib/state";
 import { shift } from "./events";
 
 const duration = 12 * 7;
 const position = (day: number) => `${Math.max(0, Math.min(day, duration)) / duration * 100}%`;
+
+/** Places each label beside its marker, on the left near the right edge, without covering a neighbor. */
+function milestones(deadlines: Deadline[]) {
+  return deadlines.map((d, i) => {
+    const before = d.days_left - (deadlines[i - 1]?.days_left ?? 0);
+    const after = (deadlines[i + 1]?.days_left ?? duration) - d.days_left;
+    const flipped = i === deadlines.length - 1 && after < 21 && before > after;
+    // A flipped last label shares the gap with the label before it.
+    const shared = !flipped && i === deadlines.length - 2 && duration - deadlines[i + 1]!.days_left < 21;
+    const room = flipped ? (i ? before / 2 : before) : shared ? after / 2 : after;
+    return { d, flipped, room: `calc(${room / duration * 100}% - 12px)` };
+  });
+}
+
+function Legend({ projects }: { projects: Project[] }) {
+  const { snapshot: { tasks, today } } = useApp();
+  const end = shift(today, duration);
+  const dots = tasks.some(t => t.due && !t.done_at && t.due >= today && t.due < end &&
+    projects.some(p => t.project_ids.includes(p.id)));
+  return <div className="timeline-legend">
+    <span><i className="legend-bar"/>İlk son tarihe kalan süre, koyu kısım biten görevler</span>
+    {projects.some(p => p.deadlines.filter(d => !d.passed).length > 1) &&
+      <span><i className="legend-milestone"/>Projenin sonraki son tarihleri</span>}
+    {dots && <span><i className="legend-dot"/>Tarihli görev</span>}
+  </div>;
+}
 
 export function Timeline({ projects, open }: { projects: Project[]; open: (id: Id) => void }) {
   const { snapshot: { areas, tasks, today } } = useApp();
@@ -45,9 +71,16 @@ export function Timeline({ projects, open }: { projects: Project[]; open: (id: I
               {!!late.length && <span className="past late" title={late.map(d => d.label + " · " + dateText(deadlineDay(d))).join(", ")}>Gecikmiş ({late.length})
                 <span className="sr-only">{late.map(d => d.label + " · " + dateText(deadlineDay(d))).join(", ")}</span>
               </span>}
-              {dates.map(d => d !== next && !d.passed && d.days_left >= 0 && d.days_left < duration &&
-                <span key={d.id} role="img" className="milestone" style={{ left: position(d.days_left) }}
-                  title={d.label + " · " + dateText(deadlineDay(d))} aria-label={d.label + " · " + dateText(deadlineDay(d))}/>)}
+              {milestones(dates.filter(d => d !== next && !d.passed && d.days_left >= 0 && d.days_left < duration))
+                .map(({ d, flipped, room }) => {
+                  const title = d.label + " · " + dateText(deadlineDay(d));
+                  const at = position(d.days_left);
+                  return <span key={d.id} role="img" aria-label={title} title={title}>
+                    <span className="milestone" style={{ left: at }}/>
+                    <span className="milestone-label" style={{ maxWidth: room,
+                      ...(flipped ? { right: `calc(100% - ${at} + 9px)` } : { left: `calc(${at} + 9px)` }) }}>{title.slice(0, -5)}</span>
+                  </span>;
+                })}
               {tasks.map(t => {
                 if (!t.due || t.done_at || !t.project_ids.includes(p.id)) return null;
                 const index = days.indexOf(t.due);
@@ -60,5 +93,6 @@ export function Timeline({ projects, open }: { projects: Project[]; open: (id: I
         })}
       </section>;
     })}
+    <Legend projects={projects}/>
   </div>;
 }

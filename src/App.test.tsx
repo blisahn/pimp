@@ -991,7 +991,7 @@ test("timeline places local dates, late and undated projects, secondary deadline
   expect(row("Dijital Medya").querySelector(".time-bar")).toBeNull();
   expect(row("Dijital Medya").closest("section")?.querySelector("h2")?.textContent).toBe("Tarihi olmayanlar");
   const ai = within(row("Yapay Zekâ"));
-  expect(parseFloat(ai.getByRole("img", { name: /Referans ·/ }).style.left)).toBeCloseTo(11 / 84 * 100);
+  expect(parseFloat(ai.getByRole("img", { name: /Referans ·/ }).querySelector<HTMLElement>(".milestone")!.style.left)).toBeCloseTo(11 / 84 * 100);
   expect(parseFloat(ai.getByRole("img", { name: /Referans mektubunu/ }).style.left)).toBeCloseTo(6 / 84 * 100);
   expect(ai.getByRole("img", { name: /Transkripti/ }).style.left).toBe("0%");
 });
@@ -1123,4 +1123,22 @@ test("finishing the last shared document celebrates once, not on load, refresh o
   window.dispatchEvent(new Event("focus"));
   await screen.findByRole("heading", { name: "Tüm ortak belgeler hazır!" });
   expect(band().hasAttribute("data-celebrating")).toBe(false);
+});
+
+test("the countdown tile summarizes stages once every project is finished", async () => {
+  snapshot.mockResolvedValue({ ...demo, next_deadline: null,
+    projects: demo.projects.map(p => ({ ...p, health: "done" as const })) });
+  await home();
+  expect(screen.getByRole("heading", { name: "Bekleyen projen yok" })).toBeTruthy();
+  expect(screen.getByText(`${demo.projects.length} projenin hepsi tamamlanmış bir aşamada.`)).toBeTruthy();
+});
+
+test("the timeline names later deadlines and explains its marks", async () => {
+  const [first, ...rest] = demo.projects;
+  const later = { ...first!.deadlines[0]!, id: 99, label: "Referans mektupları", date: "2027-02-01", local: null, days_left: 28, passed: false };
+  const main = { ...later, id: 98, label: "Başvuru", date: "2027-01-10", days_left: 6 };
+  snapshot.mockResolvedValue({ ...demo, projects: [{ ...first!, health: "on_track", days_left: 6, deadlines: [main, later] }, ...rest] });
+  await home();
+  expect(screen.getByRole("img", { name: "Referans mektupları · 1 Şub 2027" }).textContent).toBe("Referans mektupları · 1 Şub");
+  expect(screen.getByText("Projenin sonraki son tarihleri")).toBeTruthy();
 });
