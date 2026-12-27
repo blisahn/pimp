@@ -50,18 +50,12 @@ a plain-document look like Things.
 
 ## Deferred
 
-- Overview of all projects as the home screen (useful once a second project exists)
-- MCP server for local agents
-- Time tracking: timer, estimate versus actual
-- Quick-add inbox and deadline notifications
-- "Copy for AI" project summary
-- Software development template
-- Remote access for ChatGPT and Claude.ai; cloud sync
+See `docs/BACKLOG.md`. The overview of all projects is no longer deferred; it is part of version 1.
 
 ## Out of scope for now
 
 Payments, accounts, teams, mobile, budget tracking.
 
-## Open questions
+## Language
 
-- Interface language. Code, comments and docs are in English.
+The interface is in Turkish. Code, comments and docs are in English.
