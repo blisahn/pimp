@@ -11,6 +11,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -112,10 +113,12 @@ def read_agy(event, result):
 def live_session():
     """Return the id of the Codex session open in the tmux pane, or None."""
     saved = STATE / "codex.live"
+    if not shutil.which("tmux"):
+        return None
     panes = subprocess.run(["tmux", "list-panes", "-a", "-F",
-                            "#{pane_dead} #{pane_current_command} #{@agent} #{session_name}"],
+                            "#{pane_dead} #{pane_current_command} #{@agent} #{@root}"],
                            capture_output=True, text=True).stdout.splitlines()
-    if saved.exists() and f"0 codex CODEX {ROOT.name}" in panes:
+    if saved.exists() and f"0 codex CODEX {ROOT}" in panes:
         return saved.read_text().strip()
     return None
 
@@ -155,6 +158,12 @@ def ask_live(thread, message, minutes):
     return None, f"No reply within {minutes:g} minutes; Codex may still be working in its pane."
 
 
+def show_changes(tree):
+    changes = git("status", "--porcelain", cwd=tree)
+    if changes:
+        print(f"\nUncommitted changes in {tree}:\n{changes}")
+
+
 def stop(process):
     """Kill the agent and its children, which could otherwise keep the output open."""
     try:
@@ -171,7 +180,7 @@ def main():
                         help="continue this agent's previous background conversation")
     parser.add_argument("--background", action="store_true",
                         help="run Codex apart from its pane, with no earlier context")
-    parser.add_argument("--write", action="store_true", help="let Codex edit its worktree")
+    parser.add_argument("--write", action="store_true", help="let a background Codex run edit its worktree; its pane always can")
     parser.add_argument("--keep", action="store_true", help="keep the worktree as it is")
     parser.add_argument("--ref", default="main", help="commit to work on (default: main)")
     parser.add_argument("--minutes", type=float, default=20, help="time limit (default: 20)")
@@ -196,7 +205,7 @@ def main():
 
     record("claude", args.agent, args.message)
     live = None
-    if args.agent == "codex" and not (args.background or args.write or args.resume):
+    if args.agent == "codex" and not (args.background or args.resume):
         live = live_session()
     if live:
         reply, problem = ask_live(live, args.message, args.minutes)
@@ -206,6 +215,7 @@ def main():
         if problem:
             sys.exit(f"FAILED: {problem}")
         print(reply)
+        show_changes(tree)
         return
     reader = read_codex if args.agent == "codex" else read_agy
     result = {"reply": "", "done": False, "error": None, "thread": None}
@@ -243,9 +253,7 @@ def main():
         sys.exit(problem)
     record(args.agent, "claude", result["reply"])
     print(result["reply"])
-    changes = git("status", "--porcelain", cwd=tree)
-    if changes:
-        print(f"\nUncommitted changes in {tree}:\n{changes}")
+    show_changes(tree)
 
 
 if __name__ == "__main__":

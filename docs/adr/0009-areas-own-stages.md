@@ -3,7 +3,8 @@
 Status: Accepted, 2026-12-27. Supersedes 0005.
 
 ## Context
-Each university is a project of its own to the user, with its own tasks and deadlines.
+Each university program is a project of its own to the user, with its own tasks and
+deadlines. One university can have several programs that ask for different documents.
 Treating it as a card inside one big project hid that. Stages are still the same for
 all applications, and different for software work.
 

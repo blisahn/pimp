@@ -18,8 +18,8 @@ Software project tracking comes later on the same core.
 | Concept | Meaning |
 |---|---|
 | Area | Groups projects of one kind, e.g. "Master's 2027", and owns their ordered stages |
-| Project | One university program now; one app or product in a later software area |
-| Task | A piece of work linked to one or many projects; completed once |
+| Project | One program now, not one university: a university can have several, each with its own requirements; one app or product in a later software area |
+| Task | A piece of work linked to one or many projects; completed once. Each link can carry a note on what that program asks for |
 | Deadline | Belongs to a project; a project can have several (application, referee) |
 | Waiting | A note on a project about an expected reply; never a stage |
 | Link | Official source or other URL on a project |
@@ -31,8 +31,8 @@ Keep the original zone and also show the user's local time when it can be comput
 A stage can be marked closed (Submitted, Decided). Project health, first match wins:
 
 1. **Done:** the stage is closed.
-2. **Late:** the next deadline has passed.
-3. **At risk:** 14 days or fewer remain and a task is open.
+2. **Late:** any deadline has passed.
+3. **At risk:** the earliest deadline is 14 days away or less and a task is open.
 4. **On track:** anything else. No deadline is shown as such.
 
 ## Version 1

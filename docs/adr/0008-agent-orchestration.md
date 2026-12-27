@@ -1,6 +1,6 @@
 # 0008: Claude orchestrates, Codex reviews
 
-Status: Accepted, 2026-12-27
+Status: Superseded by 0011, 2026-12-27
 
 ## Context
 The user gives direction and wants to watch the agents talk. Splitting a small, tightly

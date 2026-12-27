@@ -8,7 +8,8 @@ a project (ADR 0009).
 
 ## Decision
 Model tasks and projects as many-to-many, across areas if needed. Completing a task
-updates every linked project. Program-specific work is a task linked to one project.
+updates every linked project. A link can carry a note, because programs may ask for the
+same document differently. Program-specific work is a task linked to one project.
 
 ## Consequences
 - Shared work is entered and completed once.
