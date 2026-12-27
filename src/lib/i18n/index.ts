@@ -1,0 +1,27 @@
+import { useSettings } from "@/lib/settings";
+import { getMessages } from "./messages";
+
+function formatters(locale: string) {
+  function format(options: Intl.DateTimeFormatOptions) {
+    const formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" });
+    return (value: string | Date) => formatter.format(
+      typeof value === "string" ? new Date(value.slice(0, 10) + "T00:00:00Z") : value,
+    );
+  }
+
+  return {
+    date: format({ day: "numeric", month: "short", year: "numeric" }),
+    dayMonth: format({ day: "numeric", month: "short" }),
+    month: format({ month: "long", year: "numeric" }),
+    fullDate: format({ dateStyle: "full" }),
+    weekday: format({ weekday: "long" }),
+    shortWeekday: format({ weekday: "short" }),
+  };
+}
+
+const dates = { tr: formatters("tr-TR"), en: formatters("en-GB") };
+
+export function useI18n() {
+  const { settings: { language } } = useSettings();
+  return { t: getMessages(language), dates: dates[language] };
+}

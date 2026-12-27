@@ -1,19 +1,29 @@
+import { useI18n } from "@/lib/i18n";
 import { Settings } from "lucide-react";
 import { useSettings } from "@/lib/settings";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
 
 export function SettingsDialog() {
+  const { t } = useI18n();
   const { settings, update } = useSettings();
   return <Dialog>
-    <DialogTrigger className="settings-trigger"><Settings size={18}/>Ayarlar</DialogTrigger>
+    <DialogTrigger className="settings-trigger"><Settings size={18}/>{t.settings}</DialogTrigger>
     <DialogContent aria-describedby={undefined}>
-      <DialogTitle>Ayarlar</DialogTitle>
+      <DialogTitle>{t.settings}</DialogTitle>
       <fieldset className="flex gap-6">
-        <legend className="mb-2 font-medium">Tema</legend>
-        {([["light", "Açık"], ["dark", "Koyu"]] as const).map(([theme, name]) =>
+        <legend className="mb-2 font-medium">{t.theme}</legend>
+        {(["light", "dark"] as const).map(theme =>
           <label key={theme} className="flex cursor-pointer items-center gap-2 py-2">
             <input type="radio" name="theme" value={theme} checked={settings.theme === theme}
-              onChange={() => update({ theme })}/>{name}
+              onChange={() => update({ theme })}/>{t.themes[theme]}
+          </label>)}
+      </fieldset>
+      <fieldset className="flex gap-6">
+        <legend className="mb-2 font-medium">{t.language}</legend>
+        {(["tr", "en"] as const).map(language =>
+          <label key={language} lang={language} className="flex cursor-pointer items-center gap-2 py-2">
+            <input type="radio" name="language" value={language} checked={settings.language === language}
+              onChange={() => update({ language })}/>{t.languages[language]}
           </label>)}
       </fieldset>
     </DialogContent>

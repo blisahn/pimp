@@ -1,3 +1,4 @@
+import { useI18n } from "@/lib/i18n";
 import { useCallback, useRef, useState } from "react";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -7,6 +8,7 @@ function values(form: HTMLFormElement) {
 }
 
 export function useDiscard() {
+  const { t } = useI18n();
   const form = useRef<HTMLFormElement | null>(null);
   const initial = useRef("");
   const [pending, setPending] = useState<() => void>();
@@ -28,10 +30,10 @@ export function useDiscard() {
         form.current.querySelector<HTMLElement>('input:not([type="hidden"]), textarea')?.focus();
       }
     }}>
-      <AlertDialogTitle>Yazdıkların silinsin mi?</AlertDialogTitle>
+      <AlertDialogTitle>{t.discardTitle}</AlertDialogTitle>
       <AlertDialogFooter>
-        <AlertDialogCancel>Düzenlemeye dön</AlertDialogCancel>
-        <Button variant="destructive" onClick={() => { setPending(undefined); pending?.(); }}>Sil</Button>
+        <AlertDialogCancel>{t.keepEditing}</AlertDialogCancel>
+        <Button variant="destructive" onClick={() => { setPending(undefined); pending?.(); }}>{t.discard}</Button>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;

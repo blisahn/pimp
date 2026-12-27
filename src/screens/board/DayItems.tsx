@@ -1,6 +1,7 @@
+import { useI18n } from "@/lib/i18n";
 import { useRef, useState } from "react";
 import { ListChecks } from "lucide-react";
-import { ColorLabel, labelColor, dateText, DeadlineText, Progress, StagePill, Status, statuses } from "@/components/common";
+import { ColorLabel, labelColor, DeadlineText, Progress, StagePill, Status, statuses } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { projectFieldValues } from "@/lib/fields";
@@ -17,6 +18,7 @@ interface Options {
 type Lines = 1 | 2 | 3;
 
 function EventButton({ entry, selected, open, lines }: Options & { entry: Entry; lines: Lines }) {
+  const { t } = useI18n();
   const { snapshot } = useApp();
   const [shown, show] = useState(false);
   const opening = useRef(false);
@@ -27,9 +29,10 @@ function EventButton({ entry, selected, open, lines }: Options & { entry: Entry;
   const { colorLabel, subtitle } = projectFieldValues(area, p);
   const color = labelColor(colorLabel);
   const stage = stages.find(s => s.id === p.stage_id);
-  const [health, Icon] = statuses[p.health];
+  const Icon = statuses[p.health];
+  const health = t.health[p.health];
   const time = eventTime(d).slice(0, 5);
-  const label = [p.name, d.label, time, health, !d.verified && "Doğrulanmadı"].filter(Boolean).join(", ");
+  const label = [p.name, d.label, time, health, !d.verified && t.unverified].filter(Boolean).join(", ");
   return <Popover open={shown} onOpenChange={show}>
     <PopoverTrigger className="calendar-event" style={{ borderLeftColor: color,
       backgroundColor: `color-mix(in srgb, ${color} 15%, var(--card))` }}
@@ -53,8 +56,8 @@ function EventButton({ entry, selected, open, lines }: Options & { entry: Entry;
       <div><DeadlineText deadline={d}/></div>
       <div className="flex flex-wrap gap-2"><StagePill stages={stages} id={p.stage_id}/><Status health={p.health}/></div>
       <Progress project={p}/>
-      <p>Sonraki adım · {snapshot.tasks.find(t => t.id === p.next_task)?.title ?? "Açık görev yok"}</p>
-      <Button onClick={() => { opening.current = true; show(false); open(p.id); }}>Projeyi aç</Button>
+      <p>{t.nextStep(snapshot.tasks.find(t => t.id === p.next_task)?.title ?? t.noOpenTasks)}</p>
+      <Button onClick={() => { opening.current = true; show(false); open(p.id); }}>{t.openProject}</Button>
     </PopoverContent>
   </Popover>;
 }
@@ -62,6 +65,7 @@ function EventButton({ entry, selected, open, lines }: Options & { entry: Entry;
 export function DayItems({ items, height, day, selected, open }: Options & {
   items: DayItem[]; height: number; day: string;
 }) {
+  const { t, dates } = useI18n();
   const [expanded, expand] = useState(false);
   const opening = useRef(false);
   useRefreshHold(expanded);
@@ -69,6 +73,7 @@ export function DayItems({ items, height, day, selected, open }: Options & {
   const count = items.length <= capacity ? items.length : Math.max(0, Math.floor((height - 22) / 24));
   const lines: Lines = items.length * 60 <= height ? 3 : items.length * 42 <= height ? 2 : 1;
   const visible = items.slice(0, count);
+  const hidden = items.length - count;
   const chosen = items.find(item => "deadline" in item && item.deadline.id === selected);
   if (chosen && count && !visible.includes(chosen)) visible[count - 1] = chosen;
   function render(item: DayItem, lines: Lines) {
@@ -83,12 +88,12 @@ export function DayItems({ items, height, day, selected, open }: Options & {
     {visible.map(item => render(item, lines))}
     {count < items.length && <Popover open={expanded} onOpenChange={expand}>
       <PopoverTrigger className="more-events" data-selected={!!chosen && !count}
-        aria-label={dateText(day) + " · +" + (items.length - count) + " daha"}>+{items.length - count} daha</PopoverTrigger>
+        aria-label={t.moreEventsLabel(dates.date(day), hidden)}>{t.moreEvents(hidden)}</PopoverTrigger>
       <PopoverContent onCloseAutoFocus={event => {
         if (opening.current) event.preventDefault();
         opening.current = false;
-      }} className="full-day" aria-label={dateText(day)}>
-        <strong>{dateText(day)}</strong>
+      }} className="full-day" aria-label={dates.date(day)}>
+        <strong>{dates.date(day)}</strong>
         {items.map(item => render(item, 3))}
       </PopoverContent>
     </Popover>}

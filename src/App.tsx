@@ -1,6 +1,7 @@
+import { useI18n } from "@/lib/i18n";
 import { SettingsProvider, useSettings } from "@/lib/settings";
 import { SettingsDialog } from "@/components/SettingsDialog";
-import { Search, pages, pageIds, type Page } from "@/components/Search";
+import { Search, pageIds, type Page } from "@/components/Search";
 import { motion, MotionConfig } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Plus, SearchIcon } from "lucide-react";
@@ -16,6 +17,7 @@ import { Documents } from "@/screens/documents/Documents";
 import { Detail } from "@/screens/detail/Detail";
 
 function Shell() {
+  const { t } = useI18n();
   const { snapshot: { areas, projects, tasks, today } } = useApp();
   const [page, setPage] = useState<Page>("today");
   const [visited, setVisited] = useState<Page[]>(["today"]);
@@ -94,21 +96,21 @@ function Shell() {
     return () => window.removeEventListener("keydown", shortcut, true);
   }, []);
 
-  const add = (selected?: Id) => <Button size="lg" onClick={() => create(selected ?? areas[0]?.id)}><Plus/>Yeni proje</Button>;
+  const add = (selected?: Id) => <Button size="lg" onClick={() => create(selected ?? areas[0]?.id)}><Plus/>{t.newProject}</Button>;
   return <div className="shell" onFocusCapture={e => {
     if (e.currentTarget.contains(e.target) && !panel.current?.contains(e.target)) lastFocus.current = e.target;
   }}>
     <aside className="rail" inert={covered}>
-      <div className="brand"><span/>Projelerim</div>
-      <button aria-label="Ara" aria-keyshortcuts="Control+k" onClick={() => showSearch(true)}><SearchIcon size={16}/>Ara<kbd>Ctrl K</kbd></button>
-      <nav aria-label="Ana menü">
-        {pageIds.map(key => <button key={key} aria-label={pages[key]} aria-describedby={"count-" + key}
+      <div className="brand"><span/>{t.brand}</div>
+      <button aria-label={t.search} aria-keyshortcuts="Control+k" onClick={() => showSearch(true)}><SearchIcon size={16}/>{t.search}<kbd>Ctrl K</kbd></button>
+      <nav aria-label={t.mainMenu}>
+        {pageIds.map(key => <button key={key} aria-label={t.pages[key]} aria-describedby={"count-" + key}
           disabled={!areas.length} aria-current={areas.length && page === key && !area ? "page" : undefined} onClick={() => navigate(key)}>
-          {pages[key]}<small id={"count-" + key}>{counts[key]}</small>
+          {t.pages[key]}<small id={"count-" + key}>{counts[key]}</small>
         </button>)}
       </nav>
-      <header>Alanlar<Areas key={Number(!areas.length)} deleted={removed => { if (areaId === removed) filter(undefined); }}/></header>
-      <nav aria-label="Alanlar" className="areas">
+      <header>{t.areas}<Areas key={Number(!areas.length)} deleted={removed => { if (areaId === removed) filter(undefined); }}/></header>
+      <nav aria-label={t.areas} className="areas">
         {areas.map(a => <button key={a.id} title={a.name} aria-label={a.name} aria-describedby={"area-" + a.id}
           aria-current={area === a ? "page" : undefined} onClick={() => navigate("projects", a.id)}>
           <span className="truncate">{a.name}</span><small id={"area-" + a.id}>{projects.filter(p => p.area_id === a.id).length}</small>
@@ -124,7 +126,7 @@ function Shell() {
             <Documents open={open}/>}
         </motion.div>)}
     </main>
-    {project && <motion.aside ref={panel} className="project-panel" aria-label="Proje ayrıntıları"
+    {project && <motion.aside ref={panel} className="project-panel" aria-label={t.projectDetails}
       onKeyDown={event => {
         if (!covered || event.key !== "Tab" || !event.currentTarget.contains(event.target as Node)) return;
         const items = event.currentTarget.querySelectorAll<HTMLElement>('button:enabled:not([tabindex="-1"]), input:enabled:not([type=hidden]), a[href]');
@@ -143,9 +145,10 @@ function Shell() {
 }
 
 function Interface() {
+  const { t } = useI18n();
   const { settings } = useSettings();
   return <MotionConfig reducedMotion="user" transition={{ duration: 0.19, ease: "easeOut" }}>
-    <Toaster theme={settings.theme} position="bottom-right" containerAriaLabel="Bildirimler"/>
+    <Toaster theme={settings.theme} position="bottom-right" containerAriaLabel={t.notifications}/>
     <Provider><Shell/></Provider>
   </MotionConfig>;
 }

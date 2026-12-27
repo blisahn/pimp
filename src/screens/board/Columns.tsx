@@ -1,3 +1,4 @@
+import { useI18n } from "@/lib/i18n";
 import { createPortal } from "react-dom";
 import { useRef, useState } from "react";
 import {
@@ -30,11 +31,12 @@ function CardBody({ project: p, subtitle }: { project: Project; subtitle?: strin
 }
 
 function Card({ project: p, area, open }: { project: Project; area: Area; open: (id: Id) => void }) {
+  const { t } = useI18n();
   const { loading } = useApp();
   const { colorLabel, subtitle } = projectFieldValues(area, p);
   const { setNodeRef, attributes, listeners, isDragging } = useDraggable({ id: p.id, disabled: loading });
   return <button ref={setNodeRef} className="board-card" style={{ borderColor: labelColor(colorLabel) }}
-    {...attributes} {...listeners} aria-roledescription="taşınabilir proje" data-dragging={isDragging} onClick={() => { if (!isDragging) open(p.id); }}>
+    {...attributes} {...listeners} aria-roledescription={t.draggableProject} data-dragging={isDragging} onClick={() => { if (!isDragging) open(p.id); }}>
     <GripVertical size={14}/><CardBody project={p} subtitle={subtitle}/>
   </button>;
 }
@@ -57,6 +59,7 @@ interface Props {
 }
 
 export function Columns({ projects, area, visible, open }: Props) {
+  const { t } = useI18n();
   const { apply } = useApp();
   const [pending, setPending] = useState<Project[]>();
   const [active, setActive] = useState<Project>();
@@ -115,7 +118,7 @@ export function Columns({ projects, area, visible, open }: Props) {
   };
   function describe(id: string, project: Id) {
     const column = lists.findIndex(l => l.stage.id === target(id).stage);
-    return lists[column]!.stage.name + ", " + (slots(column, project).indexOf(id) + 1) + ". sıra";
+    return t.dragPosition(lists[column]!.stage.name, slots(column, project).indexOf(id) + 1);
   }
   async function drop(id: Id, over: string) {
     const { stage, before } = target(over);
@@ -130,12 +133,12 @@ export function Columns({ projects, area, visible, open }: Props) {
     <div className="project-header"><h2>{area.name}</h2><Stages area={area}/></div>
     <DndContext sensors={sensors} collisionDetection={collision}
       accessibility={{
-        screenReaderInstructions: { draggable: "Enter ile projeyi aç. Boşluk ile taşı, oklarla konum seç, boşluk ile bırak veya Escape ile vazgeç." },
+        screenReaderInstructions: { draggable: t.dragInstructions },
         announcements: {
-          onDragStart: ({ active }) => projects.find(p => p.id === active.id)?.name + " seçildi.",
-          onDragOver: ({ active, over }) => over ? describe(String(over.id), Number(active.id)) : "Sütun dışında.",
-          onDragEnd: ({ active, over }) => over ? describe(String(over.id), Number(active.id)) + " konumuna bırakıldı." : "Taşıma iptal edildi.",
-          onDragCancel: () => "Taşıma iptal edildi.",
+          onDragStart: ({ active }) => t.dragPicked(projects.find(p => p.id === active.id)?.name),
+          onDragOver: ({ active, over }) => over ? describe(String(over.id), Number(active.id)) : t.outsideColumn,
+          onDragEnd: ({ active, over }) => over ? t.dragDropped(describe(String(over.id), Number(active.id))) : t.dragCancelled,
+          onDragCancel: () => t.dragCancelled,
         },
       }}
       onDragStart={e => {
@@ -154,7 +157,7 @@ export function Columns({ projects, area, visible, open }: Props) {
       <div className="lanes" ref={lanes}>
         {lists.map(({ stage, cards }) => <section className="lane" key={stage.id} aria-label={stage.name}>
           <header><StagePill stages={area.stages} id={stage.id}/>{cards.length}
-            <Button className="ml-auto" size="icon" variant="ghost" aria-label={stage.name + " aşamasına proje ekle"}
+            <Button className="ml-auto" size="icon" variant="ghost" aria-label={t.addProjectToStage(stage.name)}
               onClick={() => create(stage.id)}><Plus/></Button>
           </header>
           {cards.map(p => <div key={p.id}>

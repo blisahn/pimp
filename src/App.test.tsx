@@ -1525,3 +1525,168 @@ test("board lanes share the full width and scroll below their minimum", () => {
   expect(css).toMatch(/\.lane \{ flex: 1 1 0; min-width: 250px/);
   expect(4 * 250 + 3 * 12).toBeLessThan(1400 - 216 - 40);
 });
+
+test("switching language translates an open session and its undo toast, then persists", async () => {
+  const user = await projectPage();
+  await user.click(screen.getByRole("button", { name: "Yüksek Lisans" }));
+  await user.click(screen.getByRole("button", { name: /^Gecikmiş 1/ }));
+  await user.click(screen.getByRole("button", { name: /^Veri Bilimi,/ }));
+  const panel = screen.getByRole("complementary", { name: "Proje ayrıntıları" });
+  const draft = within(panel).getByRole("textbox", { name: "Görev ekle, Enter'a bas" });
+  await user.type(draft, "Özel taslak");
+  await user.click(within(panel).getByRole("checkbox", { name: "Niyet mektubunu tamamla" }));
+  await screen.findByText("Niyet mektubunu tamamla tamamlandı");
+
+  expect(document.documentElement.lang).toBe("tr");
+  await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  const dialog = screen.getByRole("dialog", { name: "Ayarlar" });
+  await user.click(within(dialog).getByRole("radio", { name: "English" }));
+  expect(screen.getByRole("dialog", { name: "Settings" })).toBe(dialog);
+  const language = within(dialog).getByRole("group", { name: "Language" });
+  expect(within(language).getByRole("radio", { name: "Türkçe" })).toBeTruthy();
+  expect(within(language).getByRole("radio", { name: "English", checked: true })).toBeTruthy();
+  expect(within(dialog).getByRole("group", { name: "Theme" })).toBeTruthy();
+  expect(document.documentElement.lang).toBe("en");
+  expect(document.title).toBe("Projelerim");
+  expect(JSON.parse(localStorage.getItem("pimp.settings")!)).toMatchObject({ language: "en" });
+  const notification = (await screen.findByText("Niyet mektubunu tamamla completed")).closest("li")!;
+  expect(screen.queryByText("Niyet mektubunu tamamla tamamlandı")).toBeNull();
+
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("heading", { name: "Yüksek Lisans", level: 1 })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Overdue 1/, pressed: true })).toBeTruthy();
+  expect(screen.getByRole("complementary", { name: "Project details" })).toBe(panel);
+  expect(within(panel).getByRole("textbox", { name: "Type a task and press Enter" })).toBe(draft);
+  expect(draft).toHaveProperty("value", "Özel taslak");
+  await user.click(within(notification).getByRole("button", { name: "Undo" }));
+  expect(apply).toHaveBeenLastCalledWith({ type: "set_task_done", id: 3, done: false });
+
+  cleanup();
+  render(<App/>);
+  await screen.findByRole("heading", { name: "Today", level: 1 });
+  expect(document.documentElement.lang).toBe("en");
+});
+
+test("a write error arriving after a language switch uses the current language", async () => {
+  const user = await home();
+  let rejectWrite!: (error: unknown) => void;
+  apply.mockImplementationOnce(() => new Promise((_, reject) => { rejectWrite = reject; }));
+  await user.click(screen.getByRole("checkbox", { name: "Portfolyoyu yükle" }));
+  await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  await user.click(screen.getByRole("radio", { name: "English" }));
+  await act(async () => { rejectWrite({ code: "storage", message: "Database error" }); });
+  await screen.findByText("Could not access the database.");
+});
+
+test.each([null, 1, "EN", "en-GB", ["en"]])("invalid stored language %j falls back to Turkish", async language => {
+  localStorage.setItem("pimp.settings", JSON.stringify({ language, theme: "dark" }));
+  const user = await home();
+  expect(document.documentElement.lang).toBe("tr");
+  await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  expect(screen.getByRole("radio", { name: "Türkçe", checked: true })).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "Koyu", checked: true })).toBeTruthy();
+});
+
+const neutralDemo: Snapshot = {
+  ...demo,
+  areas: demo.areas.map(a => ({
+    ...a, name: "Area A",
+    stages: a.stages.map(s => ({ ...s, name: "Stage " + s.id })),
+    fields: a.fields.map(f => ({ ...f, name: "Field " + f.id })),
+  })),
+  projects: demo.projects.map(p => ({
+    ...p, name: "Project " + p.id,
+    values: p.values.map(v => ({ ...v, value: "Value " + v.field_id })),
+    notes: p.notes ? "Project note" : "",
+    waiting: p.waiting ? "Reply from A" : "",
+    deadlines: p.deadlines.map(d => ({ ...d, label: "Deadline " + d.id })),
+    tasks: p.tasks.map(task => ({ ...task, note: task.note ? "Task note" : "" })),
+    links: p.links.map(link => ({ ...link, title: "Link " + link.id })),
+  })),
+  tasks: demo.tasks.map(task => ({ ...task, title: "Task " + task.id })),
+  done_by_day: [0, 0, 0, 0, 0, 1, 2],
+};
+
+function expectEnglish(root: HTMLElement) {
+  const attributes = [...root.querySelectorAll("[aria-label], [aria-roledescription], [title], [placeholder]")]
+    .flatMap(el => ["aria-label", "aria-roledescription", "title", "placeholder"].map(attr => el.getAttribute(attr) ?? ""));
+  const text = [root.textContent, ...attributes].join(" ");
+  expect(text).not.toMatch(/[çğıöşüİ]|\b(?:Bug[uü]n|Ara|Ayarlar|Alanlar|Sonraki|Tarih|g[oö]rev|proje|yok|Oca|Ocak|Pzt|Pazartesi|Liste|Pano|Takvim|Tamam|Geri al|Kapat|Kaydet|Vazgeç)\b/iu);
+}
+
+test("every page, project view and the date picker render in English", async () => {
+  toast.dismiss();
+  localStorage.setItem("pimp.settings", '{"language":"en"}');
+  snapshot.mockResolvedValue(neutralDemo);
+  const user = userEvent.setup();
+  render(<App/>);
+  await screen.findByRole("heading", { name: "Today", level: 1 });
+  expect(screen.getByText("4 Jan 2027", { selector: "time" })).toBeTruthy();
+  expect(screen.getByRole("img", { name: "3 Jan 2027 · 1 task" })).toBeTruthy();
+  expect(screen.getByRole("img", { name: "4 Jan 2027 · 2 tasks" })).toBeTruthy();
+  expectEnglish(document.body);
+
+  await user.click(screen.getByRole("button", { name: "Projects" }));
+  expect(screen.getByRole("heading", { name: "All projects" })).toBeTruthy();
+  expectEnglish(document.body);
+  for (const view of ["Board", "Timeline", "Calendar"]) {
+    await user.click(screen.getByRole("button", { name: view }));
+    expectEnglish(document.body);
+    if (view === "Timeline") {
+      expect(screen.getAllByText("Deadline 4 · 15 Jan").length).toBeGreaterThan(0);
+    }
+  }
+  const grid = screen.getByRole("grid", { name: "January 2027" });
+  expect(within(grid).getAllByRole("columnheader")[0]?.textContent).toBe("Monday");
+  await user.click(screen.getByRole("button", { name: "List" }));
+  await user.click(screen.getByRole("button", { name: /^Project 2,/ }));
+  expectEnglish(document.body);
+  await user.click(screen.getByRole("button", { name: "Add deadline" }));
+  await user.click(screen.getByRole("button", { name: "Date Choose a date" }));
+  const picker = screen.getByRole("grid", { name: "January 2027" });
+  expect(within(picker).getAllByRole("columnheader")[0]?.getAttribute("aria-label")).toBe("Monday");
+  expect(within(picker).getByRole("button", { name: "Monday, 4 January 2027" })).toBeTruthy();
+  expectEnglish(document.body);
+  await user.keyboard("{Escape}{Escape}");
+
+  await user.click(screen.getByRole("button", { name: "Shared documents" }));
+  expect(screen.getByRole("heading", { name: "Shared documents" })).toBeTruthy();
+  expectEnglish(document.body);
+  await user.keyboard("{Control>}k{/Control}");
+  expect(screen.getByRole("dialog", { name: "Search projects, tasks or pages" })).toBeTruthy();
+  expectEnglish(document.body);
+});
+
+test("an untouched first area uses the new language and a typed name survives the switch", async () => {
+  snapshot.mockResolvedValue({ ...neutralDemo, areas: [], projects: [], tasks: [], today: emptyGroups });
+  const user = userEvent.setup();
+  render(<App/>);
+  const name = await screen.findByRole("textbox", { name: "Alan adı" });
+  expect(name).toHaveProperty("value", "Yüksek Lisans");
+  await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  await user.click(screen.getByRole("radio", { name: "English" }));
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("textbox", { name: "Area name" })).toBe(name);
+  expect(name).toHaveProperty("value", "Master’s");
+  await user.clear(name);
+  await user.type(name, "Kişisel Alan");
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  await user.click(screen.getByRole("radio", { name: "Türkçe" }));
+  await user.click(screen.getByRole("radio", { name: "English" }));
+  await user.keyboard("{Escape}");
+  expect(name).toHaveProperty("value", "Kişisel Alan");
+  await user.click(screen.getByRole("button", { name: "Create Kişisel Alan area" }));
+  expect(apply).toHaveBeenLastCalledWith({
+    type: "create_area", name: "Kişisel Alan", stages: [
+      { name: "Researching", closed: false }, { name: "Preparing", closed: false },
+      { name: "Submitted", closed: true }, { name: "Decided", closed: true },
+    ],
+  });
+  await user.click(screen.getByRole("radio", { name: "General" }));
+  await user.click(screen.getByRole("button", { name: "Create Kişisel Alan area" }));
+  expect(apply).toHaveBeenLastCalledWith({
+    type: "create_area", name: "Kişisel Alan", stages: [
+      { name: "To do", closed: false }, { name: "In progress", closed: false }, { name: "Done", closed: true },
+    ],
+  });
+});

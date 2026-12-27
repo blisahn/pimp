@@ -1,3 +1,4 @@
+import { useI18n } from "@/lib/i18n";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from "lucide-react";
 import { Editor } from "@/components/forms/Forms";
@@ -12,31 +13,33 @@ import type { Area, Field } from "@/lib/model";
 import { useApp } from "@/lib/state";
 
 function DeleteField({ field }: { field: Field }) {
+  const { t } = useI18n();
   const { snapshot, apply, loading } = useApp();
   const [open, setOpen] = useState(false);
   const count = snapshot.projects.filter(p => p.values.some(v => v.field_id === field.id)).length;
   const remove = () => apply({ type: "delete_field", id: field.id });
   const button = (onClick?: () => void) => <Button variant="ghost" size="icon" disabled={loading}
-    aria-label={field.name + " sil"} onClick={onClick}><Trash2/></Button>;
+    aria-label={t.deleteNamed(field.name)} onClick={onClick}><Trash2/></Button>;
   if (!count) return button(() => { void remove(); });
   return <AlertDialog open={open} onOpenChange={setOpen}>
     <AlertDialogTrigger asChild>{button()}</AlertDialogTrigger>
     <AlertDialogContent>
       <AlertDialogHeader>
-        <AlertDialogTitle>“{field.name}” silinsin mi?</AlertDialogTitle>
-        <AlertDialogDescription>Bu bilgi alanı silinirse {count} proje bu alandaki değerini kaybedecek.</AlertDialogDescription>
+        <AlertDialogTitle>{t.confirmDelete(field.name)}</AlertDialogTitle>
+        <AlertDialogDescription>{t.deleteFieldHelp(count)}</AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
-        <AlertDialogCancel disabled={loading}>Vazgeç</AlertDialogCancel>
+        <AlertDialogCancel disabled={loading}>{t.cancel}</AlertDialogCancel>
         <Button variant="destructive" disabled={loading} onClick={async () => {
           if (await remove() !== undefined) setOpen(false);
-        }}>Sil</Button>
+        }}>{t.delete}</Button>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;
 }
 
 export function Fields({ area }: { area: Area }) {
+  const { t } = useI18n();
   const { apply, loading } = useApp();
   const [edit, setEdit] = useState<Field | null>();
   function move(index: number, offset: number) {
@@ -47,22 +50,22 @@ export function Fields({ area }: { area: Area }) {
   return <div className="grid gap-2">
     {area.fields.map((field, index) => <div key={field.id} className="flex items-center gap-1">
       <div className="min-w-0 flex-1 break-words">{field.name}
-        {field.colored && <small className="block text-muted-foreground">Renkli etiket</small>}
+        {field.colored && <small className="block text-muted-foreground">{t.coloredLabel}</small>}
       </div>
       <Button variant="ghost" size="icon" disabled={loading || index === 0}
-        aria-label={field.name + " yukarı taşı"} onClick={() => move(index, -1)}><ArrowUp/></Button>
+        aria-label={t.moveUp(field.name)} onClick={() => move(index, -1)}><ArrowUp/></Button>
       <Button variant="ghost" size="icon" disabled={loading || index === area.fields.length - 1}
-        aria-label={field.name + " aşağı taşı"} onClick={() => move(index, 1)}><ArrowDown/></Button>
+        aria-label={t.moveDown(field.name)} onClick={() => move(index, 1)}><ArrowDown/></Button>
       <Button variant="ghost" size="icon" disabled={loading}
-        aria-label={field.name + " düzenle"} onClick={() => setEdit(field)}><Pencil/></Button>
+        aria-label={t.editNamed(field.name)} onClick={() => setEdit(field)}><Pencil/></Button>
       <DeleteField field={field}/>
     </div>)}
-    <Button className="justify-self-start" variant="outline" disabled={loading} onClick={() => setEdit(null)}><Plus/>Bilgi alanı ekle</Button>
-    {edit !== undefined && <Editor title={edit ? "Bilgi alanını düzenle" : "Bilgi alanı ekle"} close={() => setEdit(undefined)}
+    <Button className="justify-self-start" variant="outline" disabled={loading} onClick={() => setEdit(null)}><Plus/>{t.addField}</Button>
+    {edit !== undefined && <Editor title={edit ? t.editField : t.addField} close={() => setEdit(undefined)}
       action={data => ({ type: "save_field", id: edit?.id ?? null, area_id: area.id,
         name: String(data.get("name")).trim(), colored: data.has("colored") })}>
-      <label>Bilgi alanı adı<Input name="name" required defaultValue={edit?.name}/></label>
-      <label className="check"><Checkbox name="colored" defaultChecked={edit?.colored}/>Renkli etiket</label>
+      <label>{t.fieldName}<Input name="name" required defaultValue={edit?.name}/></label>
+      <label className="check"><Checkbox name="colored" defaultChecked={edit?.colored}/>{t.coloredLabel}</label>
     </Editor>}
   </div>;
 }

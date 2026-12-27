@@ -62,7 +62,7 @@
 .project-list h3 { display: flex; align-items: center; gap: 8px; padding: 5px 10px; background: var(--sidebar); font-weight: 600; }
 .project-row {
   display: grid; align-items: center; gap: 12px; padding: 7px 10px; border-bottom: 1px solid var(--border);
-  grid-template-columns: minmax(0, 2fr) 11% 144px minmax(0, 1.25fr) 11% 110px; cursor: pointer;
+  grid-template-columns: minmax(0, 2fr) 11% 144px minmax(0, 1.25fr) 11% 116px; cursor: pointer;
 }
 .project-row:is(:hover, :focus-within) { background: var(--accent); }
 .project-row:has([aria-current]) { box-shadow: inset 3px 0 var(--primary); background: var(--filter-selected); }
@@ -73,10 +73,10 @@
   .upcoming { display: none; }
   .calendar-layout { grid-template-columns: minmax(0, 1fr); }
   .next-step { display: none; }
-  .project-row { grid-template-columns: minmax(0, 1fr) 14% 130px 12% 104px; gap: 8px; }
+  .project-row { grid-template-columns: minmax(0, 1fr) 14% 130px 12% 116px; gap: 8px; }
 }
 @container (width < 620px) {
-  .project-row { grid-template-columns: minmax(0, 1fr) 110px 12% 100px; }
+  .project-row { grid-template-columns: minmax(0, 1fr) 110px 12% 116px; }
   .row-label { display: none; }
   .segments { order: 3; margin: 0; }
   .filters { gap: 5px; }

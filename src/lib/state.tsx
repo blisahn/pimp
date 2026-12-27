@@ -1,22 +1,13 @@
+import { useI18n } from "@/lib/i18n";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { toast } from "sonner";
 import { loadApi, type Api } from "./api";
 import type { Action, ApiError, Id, Snapshot } from "./model";
+import { notifyError } from "./i18n/notifications";
 import { Button } from "@/components/ui/button";
-
-const messages: Record<ApiError["code"], string> = {
-  duplicate_name: "Bu adla bir alan zaten var.",
-  not_found: "Kayıt bulunamadı.",
-  invalid: "Bilgileri kontrol edip tekrar dene.",
-  stage_not_empty: "Önce bu aşamadaki projeleri taşı.",
-  last_stage: "Son aşama silinemez.",
-  storage: "Veritabanına erişilemedi.",
-};
 
 function report(error: unknown) {
   const code = (error as ApiError | null)?.code;
-  const message = (code && messages[code]) || "İşlem gerçekleştirilemedi.";
-  toast.error(message);
+  notifyError(t => code && Object.hasOwn(t.errors, code) ? t.errors[code] : t.operationFailed);
 }
 
 interface State {
@@ -45,6 +36,7 @@ export function useRefreshHold(active: boolean) {
 }
 
 export function Provider({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
   const api = useRef<Api | null>(null);
   const writing = useRef(false);
   const generation = useRef(0);
@@ -101,7 +93,7 @@ export function Provider({ children }: { children: ReactNode }) {
       } catch {
         if (current() && !reported) {
           reported = true;
-          toast.error("Güncel veriler alınamadı.");
+          notifyError(t => t.refreshFailed);
         }
       } finally {
         if (inFlight === version) inFlight = undefined;
@@ -147,9 +139,9 @@ export function Provider({ children }: { children: ReactNode }) {
   }
 
   if (!snapshot) return <div className="centered load-screen">
-    {loading ? <p role="status">Yükleniyor…</p> : <>
-      <p role="alert">{writeReadFailed ? "İşlem kaydedildi ancak güncel veriler açılamadı." : "Veriler açılamadı. Hiçbir veri silinmedi."}</p>
-      <Button onClick={() => { setLoading(true); setAttempt(n => n + 1); }}>Tekrar dene</Button>
+    {loading ? <p role="status">{t.loading}</p> : <>
+      <p role="alert">{writeReadFailed ? t.savedButReadFailed : t.loadFailed}</p>
+      <Button onClick={() => { setLoading(true); setAttempt(n => n + 1); }}>{t.retry}</Button>
     </>}
   </div>;
   return <Context.Provider value={{ snapshot, loading, writeRevision, finishedId, holdRefresh, apply }}>{children}</Context.Provider>;

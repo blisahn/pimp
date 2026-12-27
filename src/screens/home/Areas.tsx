@@ -1,3 +1,4 @@
+import { useI18n } from "@/lib/i18n";
 import { useDiscard } from "@/components/forms/useDiscard";
 import { useState } from "react";
 import { Settings2 } from "lucide-react";
@@ -8,7 +9,7 @@ import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { defaultApplicationStages, generalStages } from "@/lib/areas";
+import { areaStages } from "@/lib/areas";
 import type { Action, Area, Id } from "@/lib/model";
 import { useApp } from "@/lib/state";
 import { Fields } from "./Fields";
@@ -16,8 +17,10 @@ import { Fields } from "./Fields";
 export function AreaNameForm({ area, close, start, register, guard }: {
   area?: Area; close?: () => void; start?: (id: Id) => void;
 } & ReturnType<typeof useDiscard>) {
+  const { t } = useI18n();
   const { apply, loading } = useApp();
-  const [name, setName] = useState(area?.name ?? (start ? "Yüksek Lisans" : ""));
+  const [nameDraft, setName] = useState<string>();
+  const name = nameDraft ?? area?.name ?? (start ? t.defaultArea : "");
   const [application, choose] = useState(!!start);
   return <form className={start ? "grid w-full max-w-sm gap-3" : undefined} ref={register} onSubmit={async e => {
     e.preventDefault();
@@ -25,27 +28,28 @@ export function AreaNameForm({ area, close, start, register, guard }: {
     if (!trimmed) return;
     const action: Action = area
       ? { type: "rename_area", id: area.id, name: trimmed }
-      : { type: "create_area", name: trimmed, stages: application ? defaultApplicationStages : generalStages };
+      : { type: "create_area", name: trimmed, stages: areaStages(t, application) };
     const id = await apply(action);
     if (id != null) start?.(id);
     if (id !== undefined) close?.();
   }}>
-    <label>Alan adı<Input name="name" autoFocus required value={name} onChange={e => setName(e.target.value)}/></label>
+    <label>{t.areaName}<Input name="name" autoFocus required value={name} onChange={e => setName(e.target.value)}/></label>
     {!area && <fieldset className="flex gap-4">
-      <legend>Aşamalar</legend>
-      <label className="check"><input type="radio" name="template" value="application" checked={application} onChange={() => choose(true)}/> Başvuru</label>
-      <label className="check"><input type="radio" name="template" value="general" checked={!application} onChange={() => choose(false)}/> Genel</label>
+      <legend>{t.stages}</legend>
+      <label className="check"><input type="radio" name="template" value="application" checked={application} onChange={() => choose(true)}/> {t.application}</label>
+      <label className="check"><input type="radio" name="template" value="general" checked={!application} onChange={() => choose(false)}/> {t.general}</label>
     </fieldset>}
     <footer className={start ? "text-center" : undefined}>
-      {close && <Button variant="outline" type="button" disabled={loading} onClick={() => guard(close)}>Vazgeç</Button>}
+      {close && <Button variant="outline" type="button" disabled={loading} onClick={() => guard(close)}>{t.cancel}</Button>}
       <Button type="submit" className="max-w-full" disabled={loading || !name.trim()}>
-        <span className="truncate">{area ? "Kaydet" : start && name.trim() ? name.trim() + " alanını oluştur" : "Oluştur"}</span>
+        <span className="truncate">{area ? t.save : start && name.trim() ? t.createNamedArea(name.trim()) : t.create}</span>
       </Button>
     </footer>
   </form>;
 }
 
 function DeleteArea({ area, deleted }: { area: Area; deleted: (id: Id) => void }) {
+  const { t } = useI18n();
   const { snapshot, loading, apply } = useApp();
   const [open, setOpen] = useState(false);
   const [confirmation, confirm] = useState("");
@@ -56,29 +60,30 @@ function DeleteArea({ area, deleted }: { area: Area; deleted: (id: Id) => void }
     if (!next) confirm("");
   }}>
     <AlertDialogTrigger asChild>
-      <Button variant="ghost" aria-label={area.name + " alanını sil"} disabled={loading}>Sil</Button>
+      <Button variant="ghost" aria-label={t.deleteNamedArea(area.name)} disabled={loading}>{t.delete}</Button>
     </AlertDialogTrigger>
     <AlertDialogContent>
       <AlertDialogHeader>
-        <AlertDialogTitle>“{area.name}” alanı silinsin mi?</AlertDialogTitle>
+        <AlertDialogTitle>{t.confirmDeleteArea(area.name)}</AlertDialogTitle>
         <AlertDialogDescription>
-          Bu alanla birlikte {count} proje silinecek. Yalnızca bu projelere bağlı görevler de silinecek.
+          {t.deleteAreaHelp(count)}
         </AlertDialogDescription>
       </AlertDialogHeader>
-      <label className="grid gap-2 text-sm">Onaylamak için “{area.name}” yaz
+      <label className="grid gap-2 text-sm">{t.confirmAreaName(area.name)}
         <Input value={confirmation} onChange={e => confirm(e.target.value)}/>
       </label>
       <AlertDialogFooter>
-        <AlertDialogCancel disabled={loading}>Vazgeç</AlertDialogCancel>
+        <AlertDialogCancel disabled={loading}>{t.cancel}</AlertDialogCancel>
         <Button variant="destructive" disabled={loading || confirmation !== area.name} onClick={async () => {
           if (await apply({ type: "delete_area", id: area.id }) !== undefined) deleted(area.id);
-        }}>Alanı sil</Button>
+        }}>{t.deleteArea}</Button>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;
 }
 
 export function Areas({ deleted }: { deleted: (id: Id) => void }) {
+  const { t } = useI18n();
   const { snapshot, loading } = useApp();
   const [open, setOpen] = useState(false);
   const discard = useDiscard();
@@ -95,17 +100,17 @@ export function Areas({ deleted }: { deleted: (id: Id) => void }) {
     else discard.guard(close);
   }}>
     <DialogTrigger asChild>
-      <Button variant="ghost" size="icon" aria-label="Alanları yönet" title="Alanları yönet"><Settings2/></Button>
+      <Button variant="ghost" size="icon" aria-label={t.manageAreas} title={t.manageAreas}><Settings2/></Button>
     </DialogTrigger>
     <DialogContent className="editor" aria-describedby={undefined} showCloseButton={false}>
-      <DialogTitle>Alanları yönet</DialogTitle>
+      <DialogTitle>{t.manageAreas}</DialogTitle>
       <ul>
         {snapshot.areas.map(area => <li key={area.id} className="item flex-wrap">
           <strong className="mr-auto break-all">{area.name}</strong>
-          <Button variant="ghost" aria-label={area.name + " alanının adını değiştir"} disabled={loading}
-            onClick={() => discard.guard(() => edit(area.id))}>Adını değiştir</Button>
-          <Button variant="ghost" aria-label={area.name + " bilgileri"} aria-expanded={fieldsOf === area.id}
-            disabled={loading} onClick={() => setFieldsOf(fieldsOf === area.id ? undefined : area.id)}>Bilgiler</Button>
+          <Button variant="ghost" aria-label={t.renameArea(area.name)} disabled={loading}
+            onClick={() => discard.guard(() => edit(area.id))}>{t.rename}</Button>
+          <Button variant="ghost" aria-label={t.areaFields(area.name)} aria-expanded={fieldsOf === area.id}
+            disabled={loading} onClick={() => setFieldsOf(fieldsOf === area.id ? undefined : area.id)}>{t.fields}</Button>
           <DeleteArea area={area} deleted={id => {
             if (editing === id) edit(undefined);
             if (fieldsOf === id) setFieldsOf(undefined);
@@ -118,8 +123,8 @@ export function Areas({ deleted }: { deleted: (id: Id) => void }) {
         </li>)}
       </ul>
       {editing === null ? <AreaNameForm {...discard} close={() => edit(undefined)}/> :
-        <Button variant="outline" className="justify-self-start" disabled={loading} onClick={() => discard.guard(() => edit(null))}>Yeni alan</Button>}
-      <Button variant="ghost" className="justify-self-end" disabled={loading} onClick={() => discard.guard(close)}>Kapat</Button>
+        <Button variant="outline" className="justify-self-start" disabled={loading} onClick={() => discard.guard(() => edit(null))}>{t.newArea}</Button>}
+      <Button variant="ghost" className="justify-self-end" disabled={loading} onClick={() => discard.guard(close)}>{t.close}</Button>
       {discard.confirmation}
     </DialogContent>
   </Dialog>;

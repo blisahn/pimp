@@ -1,3 +1,4 @@
+import { useI18n } from "@/lib/i18n";
 import { useEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
@@ -5,13 +6,13 @@ import { useApp, useRefreshHold } from "@/lib/state";
 import { matcher } from "@/lib/text";
 import type { Id } from "@/lib/model";
 
-export const pages = { today: "Bugün", projects: "Projeler", documents: "Ortak belgeler" };
-export type Page = keyof typeof pages;
-export const pageIds = Object.keys(pages) as Page[];
+export const pageIds = ["today", "projects", "documents"] as const;
+export type Page = typeof pageIds[number];
 
 export function Search({ navigate, open, close }: {
   navigate: (page: Page) => void; open: (id: Id) => void; close: () => void;
 }) {
+  const { t } = useI18n();
   const { snapshot } = useApp();
   useRefreshHold(true);
   const [query, setQuery] = useState("");
@@ -25,18 +26,18 @@ export function Search({ navigate, open, close }: {
     open(id);
   }
   const results = [
-    ...pageIds.filter(id => snapshot.areas.length && matches(pages[id])).map(id => ({
-      name: pages[id], hint: "Sayfa", run: () => { destination.current = "page"; navigate(id); },
+    ...pageIds.filter(id => snapshot.areas.length && matches(t.pages[id])).map(id => ({
+      name: t.pages[id], hint: t.page, run: () => { destination.current = "page"; navigate(id); },
     })),
     ...snapshot.projects.filter(p => matches(p.name) || p.values.some(v => matches(v.value))).map(p => ({
       name: p.name, hint: p.values.map(v => v.value).join(" · "), run: () => show(p.id),
     })),
     ...snapshot.tasks.filter(t => matches(t.title))
       .sort((a, b) => Number(!!a.done_at) - Number(!!b.done_at))
-      .flatMap(t => {
-        const linked = t.project_ids.map(id => projects.get(id)).filter(p => !!p);
+      .flatMap(task => {
+        const linked = task.project_ids.map(id => projects.get(id)).filter(p => !!p);
         const target = linked.find(p => p.health !== "done") ?? linked[0];
-        return target ? [{ name: t.title, hint: "Görev · " + linked.map(p => p.name).join(", "), run: () => show(target.id) }] : [];
+        return target ? [{ name: task.title, hint: t.taskSearchHint(linked.map(p => p.name).join(", ")), run: () => show(target.id) }] : [];
       }),
   ];
   useEffect(() => {
@@ -54,8 +55,8 @@ export function Search({ navigate, open, close }: {
         heading.focus();
       }
     }}>
-      <DialogTitle>Proje, görev veya sayfa ara</DialogTitle>
-      <Input role="combobox" aria-label="Ara" aria-controls="hits" aria-expanded
+      <DialogTitle>{t.searchTitle}</DialogTitle>
+      <Input role="combobox" aria-label={t.search} aria-controls="hits" aria-expanded
         aria-activedescendant={results.length ? "hit-" + index : undefined}
         value={query} onChange={e => { setQuery(e.target.value); select(0); }}
         onKeyDown={e => {
@@ -66,13 +67,13 @@ export function Search({ navigate, open, close }: {
             select((index + (e.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
           }
         }}/>
-      <div role="listbox" aria-label="Sonuçlar" id="hits">
+      <div role="listbox" aria-label={t.searchResults} id="hits">
         {results.map((result, i) => <button key={i} id={"hit-" + i} role="option" tabIndex={-1}
           aria-selected={index === i} onClick={result.run}>
           <strong className="truncate">{result.name}</strong><small className="truncate">{result.hint}</small>
         </button>)}
       </div>
-      {!results.length && <p>Sonuç bulunamadı.</p>}
+      {!results.length && <p>{t.noResults}</p>}
     </DialogContent>
   </Dialog>;
 }

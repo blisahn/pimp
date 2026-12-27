@@ -1,12 +1,6 @@
-export const defaultApplicationStages = [
-  { name: "Araştırılıyor", closed: false },
-  { name: "Hazırlanıyor", closed: false },
-  { name: "Gönderildi", closed: true },
-  { name: "Sonuçlandı", closed: true },
-];
+import type { Messages } from "./i18n/tr";
 
-export const generalStages = [
-  { name: "Yapılacak", closed: false },
-  { name: "Devam ediyor", closed: false },
-  { name: "Tamamlandı", closed: true },
-];
+export function areaStages(messages: Messages, application: boolean) {
+  return (application ? messages.applicationStages : messages.generalStages)
+    .map((name, index) => ({ name, closed: index >= 2 }));
+}

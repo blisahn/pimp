@@ -1,14 +1,8 @@
+import { useI18n } from "@/lib/i18n";
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, X } from "lucide-react";
-import { dateText } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-
-const locale = "tr-TR";
-const monthLabel = new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" });
-const dayLabel = new Intl.DateTimeFormat(locale, { dateStyle: "full", timeZone: "UTC" });
-const weekdayLabel = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" });
-const shortWeekday = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
 
 function calendarDate(year: number, month: number, day: number) {
   const date = new Date(0);
@@ -49,6 +43,7 @@ interface DateFieldProps {
 }
 
 export function DateField({ label, name, value, today, onChange, required, error }: DateFieldProps) {
+  const { t, dates } = useI18n();
   const id = useId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(() => parseDate(value || today));
@@ -98,29 +93,29 @@ export function DateField({ label, name, value, today, onChange, required, error
             aria-labelledby={id + "-label " + id + "-value"} aria-invalid={error ? true : undefined}
             aria-describedby={error ? id + "-error" : undefined}>
             <CalendarDays aria-hidden="true"/>
-            <span id={id + "-value"}>{value ? dateText(value) : "Tarih seç"}</span>
+            <span id={id + "-value"}>{value ? dates.date(value) : t.chooseDate}</span>
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="start" aria-label={label + " takvimi"}
+        <PopoverContent align="start" aria-label={t.datePickerLabel(label)}
           onOpenAutoFocus={event => {
             event.preventDefault();
             activeDay.current?.focus();
           }}>
           <div className="flex items-center justify-between">
-            <Button type="button" variant="ghost" size="icon" aria-label="Önceki ay"
+            <Button type="button" variant="ghost" size="icon" aria-label={t.previousMonth}
               disabled={year === 1 && month === 0} onClick={() => setActive(addMonths(active, -1))}>
               <ChevronLeft aria-hidden="true"/>
             </Button>
-            <span id={id + "-month"} aria-live="polite" className="font-medium">{monthLabel.format(active)}</span>
-            <Button type="button" variant="ghost" size="icon" aria-label="Sonraki ay"
+            <span id={id + "-month"} aria-live="polite" className="font-medium">{dates.month(active)}</span>
+            <Button type="button" variant="ghost" size="icon" aria-label={t.nextMonth}
               disabled={year === 9999 && month === 11} onClick={() => setActive(addMonths(active, 1))}>
               <ChevronRight aria-hidden="true"/>
             </Button>
           </div>
           <table role="grid" aria-labelledby={id + "-month"} className="w-full table-fixed text-center">
             <thead><tr>{weekdays.map(day => <th key={day.getUTCDay()} scope="col"
-              aria-label={weekdayLabel.format(day)} className="pb-1 text-xs font-medium">
-              {shortWeekday.format(day)}
+              aria-label={dates.weekday(day)} className="pb-1 text-xs font-medium">
+              {dates.shortWeekday(day)}
             </th>)}</tr></thead>
             <tbody>{Array.from({ length: rows }, (_, row) => <tr key={row}>
               {weekdays.map((_, column) => {
@@ -132,7 +127,7 @@ export function DateField({ label, name, value, today, onChange, required, error
                 return <td key={column} role="gridcell" aria-selected={selected}>
                   <Button type="button" size="icon" variant={selected ? "default" : "ghost"}
                     ref={focused ? activeDay : undefined} tabIndex={focused ? 0 : -1}
-                    aria-label={dayLabel.format(date)} aria-current={iso === today ? "date" : undefined}
+                    aria-label={dates.fullDate(date)} aria-current={iso === today ? "date" : undefined}
                     onKeyDown={onDayKeyDown} onClick={() => {
                       onChange(iso);
                       setOpen(false);
@@ -145,7 +140,7 @@ export function DateField({ label, name, value, today, onChange, required, error
           </table>
         </PopoverContent>
       </Popover>
-      {!required && value && <Button type="button" variant="ghost" size="icon-lg" aria-label={label + " alanını temizle"}
+      {!required && value && <Button type="button" variant="ghost" size="icon-lg" aria-label={t.clearField(label)}
         onClick={() => {
           onChange("");
           trigger.current?.focus();

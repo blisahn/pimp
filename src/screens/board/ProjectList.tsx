@@ -1,3 +1,4 @@
+import { useI18n } from "@/lib/i18n";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -9,6 +10,7 @@ import { coloredField, projectFieldValues } from "@/lib/fields";
 import { useApp, useRefreshHold } from "@/lib/state";
 
 export function StageMenu({ project: p }: { project: Project }) {
+  const { t } = useI18n();
   const { snapshot, apply, loading } = useApp();
   const [open, setOpen] = useState(false);
   useRefreshHold(open);
@@ -16,7 +18,7 @@ export function StageMenu({ project: p }: { project: Project }) {
   const current = stages.find(stage => stage.id === p.stage_id);
   return <DropdownMenu open={open} onOpenChange={setOpen}>
     <DropdownMenuTrigger className="stage-trigger" disabled={loading}
-      aria-label={`${p.name} aşaması: ${current?.name}`}>
+      aria-label={t.projectStage(p.name, current?.name)}>
       <StagePill stages={stages} id={p.stage_id}/><ChevronDown size={13}/>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="start" className="w-max max-w-xs">
@@ -36,7 +38,8 @@ export function StageMenu({ project: p }: { project: Project }) {
 export function ProjectList({ areas, projects, open, selected }: {
   areas: Area[]; projects: Project[]; open: (id: Id, preview?: boolean) => void; selected?: Id;
 }) {
-  return <div role="list" aria-label="Projeler" className="project-list" onKeyDown={event => {
+  const { t } = useI18n();
+  return <div role="list" aria-label={t.projects} className="project-list" onKeyDown={event => {
     if (event.defaultPrevented || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
     if (!event.currentTarget.contains(event.target as Node)) return;
     const rows = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(".project-name"));
@@ -70,12 +73,14 @@ export function ProjectList({ areas, projects, open, selected }: {
 function ProjectRow({ project: p, area, open, selected }: {
   project: Project; area: Area; open: (id: Id) => void; selected: boolean;
 }) {
+  const { t } = useI18n();
   const { snapshot } = useApp();
   const label = coloredField(area);
   const { subtitle, colorLabel } = projectFieldValues(area, p);
   const next = p.health !== "done" ? snapshot.tasks.find(t => t.id === p.next_task) : undefined;
   const markersId = "markers-" + p.id;
-  const [health, Icon] = statuses[p.health];
+  const Icon = statuses[p.health];
+  const health = t.health[p.health];
   return <div role="listitem" className="project-row" onClick={event => {
     const target = event.target as Element;
     if (!event.currentTarget.contains(target) || target.closest(".stage-trigger")) return;
@@ -94,7 +99,7 @@ function ProjectRow({ project: p, area, open, selected }: {
     </button>
     <span className="row-label">{label && colorLabel && <><span className="sr-only">{label.name}</span><ColorLabel name={colorLabel}/></>}</span>
     <StageMenu project={p}/>
-    <span className="next-step truncate" title={next?.title}>{p.health !== "done" && (next?.title ?? "Açık görev yok")}</span>
+    <span className="next-step truncate" title={next?.title}>{p.health !== "done" && (next?.title ?? t.noOpenTasks)}</span>
     <Progress project={p}/><Countdown project={p}/>
   </div>;
 }
