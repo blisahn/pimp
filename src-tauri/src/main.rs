@@ -2,7 +2,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 use chrono::Utc;
 use chrono_tz::Tz;
@@ -11,11 +12,22 @@ use pimp_core::model::{Action, Id, Snapshot};
 use pimp_core::store::Store;
 use tauri::{Manager, State};
 
-type Db = Mutex<Store>;
+/// Opened on first use, so a failure reaches the window and can be retried there.
+struct Db {
+    folder: PathBuf,
+    store: Mutex<Option<Store>>,
+}
 
-/// Every write is one transaction, so a store left by a panic is still consistent.
-fn lock<'a>(db: &'a State<'_, Db>) -> MutexGuard<'a, Store> {
-    db.lock().unwrap_or_else(PoisonError::into_inner)
+impl Db {
+    fn with<T>(&self, run: impl FnOnce(&mut Store) -> Result<T, Error>) -> Result<T, Error> {
+        // Every write is one transaction, so a store left by a panic is still consistent.
+        let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        if store.is_none() {
+            std::fs::create_dir_all(&self.folder)?;
+            *store = Some(Store::open(self.folder.join("pimp.db"))?);
+        }
+        run(store.as_mut().expect("the store was just opened"))
+    }
 }
 
 fn local_zone() -> Tz {
@@ -27,21 +39,30 @@ fn local_zone() -> Tz {
 
 #[tauri::command(async)]
 fn snapshot(db: State<'_, Db>) -> Result<Snapshot, Error> {
-    lock(&db).snapshot(Utc::now(), local_zone())
+    db.with(|store| store.snapshot(Utc::now(), local_zone()))
 }
 
 #[tauri::command(async)]
 fn apply(db: State<'_, Db>, action: Action) -> Result<Option<Id>, Error> {
-    lock(&db).apply(action, Utc::now())
+    db.with(|store| store.apply(action, Utc::now()))
 }
 
 fn main() {
     tauri::Builder::default()
+        // Two windows could overwrite each other's edits. This plugin must come first.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let folder = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&folder)?;
-            app.manage(Mutex::new(Store::open(folder.join("pimp.db"))?));
+            app.manage(Db {
+                folder,
+                store: Mutex::new(None),
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![snapshot, apply])

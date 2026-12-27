@@ -13,3 +13,4 @@ iana-time-zone = "0.1"
 pimp-core = { path = "../core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
