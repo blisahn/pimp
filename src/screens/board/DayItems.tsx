@@ -1,0 +1,75 @@
+import { useState } from "react";
+import { ListChecks } from "lucide-react";
+import { Country, countryColor, dateText, DeadlineText, Progress, StagePill, Status, statuses } from "@/components/common";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useApp } from "@/lib/state";
+import type { Id } from "@/lib/model";
+import { eventTime, type DayItem, type Entry } from "./events";
+
+interface Options {
+  selected?: Id;
+  open: (id: Id) => void;
+}
+
+function EventButton({ entry, selected, open, rich }: Options & { entry: Entry; rich: boolean }) {
+  const { snapshot } = useApp();
+  const [shown, show] = useState(false);
+  const { project: p, deadline: d } = entry;
+  const stages = snapshot.areas.find(a => a.id === p.area_id)!.stages;
+  const stage = stages.find(s => s.id === p.stage_id);
+  const [health, Icon] = statuses[p.health];
+  const time = eventTime(d).slice(0, 5);
+  const label = [p.name, d.label, time, health, !d.verified && "Doğrulanmadı"].filter(Boolean).join(", ");
+  return <Popover open={shown} onOpenChange={show}>
+    <PopoverTrigger className="calendar-event" style={{ borderLeftColor: countryColor(p.country),
+      backgroundColor: `color-mix(in srgb, ${countryColor(p.country)} 15%, white)` }}
+      data-event={d.id} data-verified={d.verified} data-done={p.health === "done"} data-selected={selected === d.id}
+      aria-label={label} title={label}>
+      <span><Icon size={13}/><span className="truncate">{p.name}</span>{time && <time>{time}</time>}</span>
+      {rich && <span><span className="truncate">{stage?.name}</span>{p.tasks_done}/{p.tasks_total}</span>}
+    </PopoverTrigger>
+    <PopoverContent aria-label={label} className="event-info" onCloseAutoFocus={e => {
+      if (document.getElementById("Takvim-panel")?.closest("[hidden]")) e.preventDefault();
+    }}>
+      <strong>{p.name}</strong>
+      <span>{p.institution} <Country name={p.country}/></span>
+      <div><DeadlineText deadline={d}/></div>
+      <div className="flex flex-wrap gap-2"><StagePill stages={stages} id={p.stage_id}/><Status health={p.health}/></div>
+      <Progress project={p}/>
+      <p>Sonraki adım · {snapshot.tasks.find(t => t.id === p.next_task)?.title ?? "Açık görev yok"}</p>
+      <Button onClick={() => { show(false); open(p.id); }}>Projeyi aç</Button>
+    </PopoverContent>
+  </Popover>;
+}
+
+export function DayItems({ items, height, day, selected, open }: Options & {
+  items: DayItem[]; height: number; day: string;
+}) {
+  const [expanded, expand] = useState(false);
+  const capacity = Math.max(0, Math.floor(height / 24));
+  const count = items.length <= capacity ? items.length : Math.max(0, Math.floor((height - 22) / 24));
+  const rich = items.length * 42 <= height;
+  const visible = items.slice(0, count);
+  const chosen = items.find(item => "deadline" in item && item.deadline.id === selected);
+  if (chosen && count && !visible.includes(chosen)) visible[count - 1] = chosen;
+  function render(item: DayItem, full: boolean) {
+    return "deadline" in item ?
+      <EventButton key={item.deadline.id} entry={item} selected={selected} rich={full}
+        open={id => { expand(false); open(id); }}/> :
+      <span key={"task" + item.id} className="calendar-task" title={item.title}>
+        <ListChecks size={13}/><span className={full ? "" : "truncate"}>{item.title}</span>
+      </span>;
+  }
+  return <>
+    {visible.map(item => render(item, rich))}
+    {count < items.length && <Popover open={expanded} onOpenChange={expand}>
+      <PopoverTrigger className="more-events" data-selected={!!chosen && !count}
+        aria-label={dateText(day) + " · +" + (items.length - count) + " daha"}>+{items.length - count} daha</PopoverTrigger>
+      <PopoverContent className="full-day" aria-label={dateText(day)}>
+        <strong>{dateText(day)}</strong>
+        {items.map(item => render(item, true))}
+      </PopoverContent>
+    </Popover>}
+  </>;
+}

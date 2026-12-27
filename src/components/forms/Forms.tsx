@@ -13,7 +13,7 @@ interface FormProps {
   created?: (id: Id) => void;
 }
 
-function Editor({ title, children, action, close, created, disabled }: FormProps & {
+export function Editor({ title, children, action, close, created, disabled }: FormProps & {
   title: string; children: ReactNode; action: (data: FormData) => Action | null; disabled?: boolean;
 }) {
   const { apply, loading } = useApp();
@@ -42,7 +42,7 @@ function Editor({ title, children, action, close, created, disabled }: FormProps
 
 const field = (data: FormData, key: string) => String(data.get(key) ?? "").trim();
 
-export function ProjectForm({ project: p, areaId, ...props }: FormProps & { project?: Project; areaId: Id }) {
+export function ProjectForm({ project: p, areaId, stageId, ...props }: FormProps & { project?: Project; areaId: Id; stageId?: Id }) {
   const { snapshot } = useApp();
   const [area, setArea] = useState(areaId);
   const stages = snapshot.areas.find(a => a.id === area)!.stages;
@@ -61,7 +61,7 @@ export function ProjectForm({ project: p, areaId, ...props }: FormProps & { proj
         {snapshot.areas.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
       </select>
     </label>}
-    <label>Aşama<select name="stage" key={area} defaultValue={p?.stage_id}>
+    <label>Aşama<select name="stage" key={area} defaultValue={p?.stage_id ?? (area === areaId ? stageId : undefined)}>
       {stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
     </select></label>
     <label>Beklenen yanıt<Input name="waiting" defaultValue={p?.waiting}/></label>

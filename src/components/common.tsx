@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
-import { CircleAlert, CircleCheck, CircleDashed, TriangleAlert } from "lucide-react";
+import { CalendarClock, MessageCircle, CircleAlert, CircleCheck, CircleDashed, TriangleAlert } from "lucide-react";
 import { Checkbox } from "./ui/checkbox";
-import type { Health, Project, Task, Stage } from "@/lib/model";
+import type { Deadline, Health, Project, Task, Stage } from "@/lib/model";
 import { useApp } from "@/lib/state";
 
 export const statuses = {
@@ -23,20 +23,39 @@ export function dateText(date: string) {
   return dateFormat.format(new Date(date.slice(0, 10) + "T00:00:00Z"));
 }
 
+function timeText(time: string) {
+  return time.endsWith(":00") ? time.slice(0, 5) : time;
+}
+
+export function DeadlineText({ deadline: d }: { deadline: Deadline }) {
+  return <>
+    <strong>{d.label}</strong>
+    <p>{dateText(d.date)} · {d.time ? timeText(d.time) : "saat belirtilmemiş"} · {d.zone ?? "saat dilimi belirtilmemiş"}</p>
+    {d.local && <p>Yerel saatle {dateText(d.local)} · {timeText(d.local.slice(11, 19))}</p>}
+    <small className={d.verified ? "on_track" : "at_risk"}>{d.verified ? "Doğrulandı" : "Doğrulanmadı"}</small>
+  </>;
+}
+
 const countries = [
   "almanya", "hollanda", "italya", "isveç", "fransa", "ispanya",
+  "tayvan", "abd", "avrupa", "japonya", "güney kore", "ingiltere", "kanada", "isviçre", "çin",
   "finlandiya", "danimarka", "avusturya", "belçika", "norveç", "türkiye",
 ];
 
-export function Country({ name }: { name: string }) {
+export function countryColor(name: string) {
   const key = name.trim().toLowerCase().replaceAll("i\u0307", "i");
-  if (!key) return null;
+  if (!key) return "#67738a";
   const known = countries.indexOf(key);
   let hash = 0;
   for (const char of key) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   const index = known >= 0 ? known : hash % countries.length;
+  return `var(--country-${index})`;
+}
+
+export function Country({ name }: { name: string }) {
+  if (!name.trim()) return null;
   return <span className="country" title={name}>
-    <i style={{ background: `var(--country-${index})` }}/><span className="truncate">{name}</span>
+    <i style={{ background: countryColor(name) }}/><span className="truncate">{name}</span>
   </span>;
 }
 
@@ -60,5 +79,28 @@ export function Progress({ project: p }: { project: Project }) {
       <motion.span initial={false} animate={{ scaleX: p.tasks_done / (p.tasks_total || 1) }}/>
     </span>
     <span>{p.tasks_done}/{p.tasks_total}</span>
+  </span>;
+}
+
+export function Countdown({ project: p }: { project: Project }) {
+  const days = p.days_left;
+  if (days === null) return <span className="countdown">Son tarih yok</span>;
+  const matching = p.deadlines.filter(d => d.days_left === days);
+  return <span className="countdown" title={matching.map(d => d.label).join(" · ")}>
+    {p.health !== "done" && <strong className={p.health}>
+      {days === 0 ? "Bugün" : days < 0 ? `${-days} gün geçti` : `${days} gün kaldı`}
+    </strong>}
+    {matching[0] && dateText(matching[0].date)}
+  </span>;
+}
+
+export function Markers({ project: p, id }: { project: Project; id?: string }) {
+  const unverified = p.deadlines.filter(d => !d.verified).map(d => d.label + " tarihi doğrulanmadı");
+  const waiting = p.waiting && "Yanıt bekleniyor: " + p.waiting;
+  return <span className="markers" id={id}>
+    {waiting && <span title={waiting}><MessageCircle size={15}/><span className="sr-only">{waiting}</span></span>}
+    {!!unverified.length && <span title={unverified.join(" · ")}><CalendarClock size={15}/>
+      {unverified.map((text, index) => <span className="sr-only" key={index}>{text}</span>)}
+    </span>}
   </span>;
 }

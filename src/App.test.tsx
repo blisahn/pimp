@@ -1,3 +1,4 @@
+import { ordered, planMove } from "./screens/board/moves";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -12,6 +13,7 @@ const apply = vi.fn<Api["apply"]>();
 const snapshot = vi.fn<Api["snapshot"]>();
 
 beforeEach(() => {
+  vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, addEventListener() {}, removeEventListener() {} }));
   apply.mockReset().mockResolvedValue(null);
@@ -292,4 +294,136 @@ test("project buttons describe markers and open with Enter", async () => {
   row.focus();
   await user.keyboard("{Enter}");
   expect(screen.getByRole("heading", { name: "Veri Bilimi" })).toBeTruthy();
+});
+
+async function board(columns = false) {
+  const user = await home();
+  await user.click(screen.getByRole("button", { name: "Pano" }));
+  if (columns) await user.click(screen.getByRole("tab", { name: "Sütunlar" }));
+  return user;
+}
+
+test("calendar uses local days, keeps date-only events and returns to the selected month", async () => {
+  snapshot.mockResolvedValue({ ...demo, projects: demo.projects.map(p => p.id !== 1 ? p : {
+    ...p, deadlines: [{ ...p.deadlines[0]!, date: "2027-01-31", time: "23:00:00",
+      local: "2027-02-01T01:00:00+03:00", passed: false }],
+  }) });
+  const user = await board();
+  const day = screen.getByRole("gridcell", { name: "7 Oca 2027" });
+  const unverified = within(day).getByRole("button", { name: /Etkileşim Tasarımı.*Doğrulanmadı/ });
+  expect(unverified.getAttribute("data-verified")).toBe("false");
+  expect(unverified.querySelector("time")).toBeNull();
+  expect(screen.getByRole("button", { name: /Mimarlık, Başvuru/ }).getAttribute("data-done")).toBe("true");
+  expect(screen.queryByText("6 gün geçti")).toBeNull();
+  await user.click(within(screen.getByRole("complementary", { name: "Yaklaşan tarihler" }))
+    .getByRole("button", { name: /Veri Bilimi/ }));
+  const feb = screen.getByRole("grid", { name: "Şubat 2027" });
+  const event = within(within(feb).getByRole("gridcell", { name: "1 Şub 2027" }))
+    .getByRole("button", { name: /Veri Bilimi.*01:00/ });
+  expect(event.getAttribute("data-selected")).toBe("true");
+  await user.click(event);
+  expect(screen.getByText(/23:00 · Europe/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Projeyi aç" }));
+  await user.click(screen.getByRole("button", { name: "Panoya dön" }));
+  expect(screen.getByRole("grid", { name: "Şubat 2027" })).toBe(feb);
+});
+
+test("overflow opens the entire day and grid navigation crosses month boundaries", async () => {
+  snapshot.mockResolvedValue({ ...demo, projects: demo.projects.map(p => p.id !== 2 ? p : {
+    ...p, deadlines: Array.from({ length: 9 }, (_, i) => ({ ...p.deadlines[0]!, id: i + 100, label: "Belge " + i })),
+  }) });
+  const user = await board();
+  await user.click(screen.getByRole("button", { name: /7 Oca 2027 · \+.* daha/ }));
+  expect(within(screen.getByRole("dialog")).getAllByRole("button")).toHaveLength(9);
+  await user.keyboard("{Escape}");
+  screen.getByRole("button", { name: /^31 Oca 2027,/ }).focus();
+  await user.keyboard("{ArrowRight}");
+  expect(document.activeElement?.getAttribute("data-day")).toBe("2027-02-01");
+});
+
+test("moves use final positions even when snapshot order differs", () => {
+  const projects = [...demo.projects].reverse();
+  const down = planMove(projects, 1, 2, 4);
+  expect(down.action.index).toBe(2);
+  expect(ordered(down.projects, 2).map(p => p.id)).toEqual([2, 3, 1, 4]);
+  expect(planMove(projects, 4, 2, 1).action.index).toBe(0);
+  expect(planMove(projects, 4, 1, 6).action.index).toBe(1);
+  expect(planMove(projects, 4, 1).action.index).toBe(2);
+});
+
+test("keyboard drag updates immediately and rolls back a failed move without opening detail", async () => {
+  let reject!: (error: unknown) => void;
+  apply.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  const user = await board(true);
+  const lane = (name: string) => within(screen.getByRole("region", { name }));
+  lane("Hazırlanıyor").getByRole("button", { name: /Veri Bilimi/ }).focus();
+  await user.keyboard("[Space]");
+  await user.keyboard("{ArrowLeft}");
+  await user.keyboard("[Space]");
+  expect(apply).toHaveBeenCalledWith({ type: "move_project", id: 1, stage_id: 1, index: 0 });
+  expect(lane("Araştırılıyor").getByText("Veri Bilimi")).toBeTruthy();
+  reject({ code: "storage" });
+  await screen.findByText("Veritabanına erişilemedi.");
+  expect(lane("Hazırlanıyor").getByText("Veri Bilimi")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Veri Bilimi" })).toBeNull();
+});
+
+test.each([
+  ["stage_not_empty", "Önce bu aşamadaki projeleri taşı."],
+  ["last_stage", "Son aşama silinemez."],
+])("stage deletion explains %s", async (code, message) => {
+  apply.mockRejectedValueOnce({ code });
+  const user = await board(true);
+  await user.click(screen.getByRole("button", { name: "Aşamaları yönet" }));
+  await user.click(screen.getByRole("button", { name: "Hazırlanıyor sil" }));
+  await user.click(screen.getByRole("button", { name: "Sil" }));
+  expect(apply).toHaveBeenCalledWith({ type: "delete_stage", id: 2 });
+  expect(await screen.findByText(message)).toBeTruthy();
+});
+
+test("shared documents prioritize reach, compare notes and keep search and expansion on return", async () => {
+  snapshot.mockResolvedValue({ ...demo, tasks: [
+    { ...demo.tasks[0]!, id: 99, title: "Diploma", project_ids: [2, 3] }, ...demo.tasks,
+  ] });
+  const user = await home();
+  await user.click(screen.getByRole("button", { name: "Ortak belgeler" }));
+  expect(screen.getAllByRole("article").map(a => within(a).getByRole("checkbox").getAttribute("aria-label")))
+    .toEqual(["Transkripti talep et", "Diploma"]);
+  await user.click(screen.getByRole("button", { name: /Tamamlananlar/ }));
+  expect(screen.getAllByRole("article")).toHaveLength(3);
+  await user.type(screen.getByRole("searchbox"), "trans");
+  const entry = within(screen.getByRole("article"));
+  await user.click(entry.getByRole("button", { name: /^Transkripti.*4 proje/ }));
+  expect(entry.getByText("İngilizce ve onaylı kopya")).toBeTruthy();
+  expect(entry.getByText("Ders içerikleri eklenmeli")).toBeTruthy();
+  await user.click(entry.getByRole("button", { name: /Veri Bilimi/ }));
+  await user.click(screen.getByRole("button", { name: "Ortak belgelere dön" }));
+  expect(screen.getByRole("searchbox")).toHaveProperty("value", "trans");
+  expect(entry.getByRole("button", { name: /Yapay Zekâ/ })).toBeTruthy();
+});
+
+test("columns keep their tab and filter and start creation in the chosen stage", async () => {
+  const user = await board(true);
+  await user.click(screen.getByRole("checkbox", { name: "Tamamlananları gizle" }));
+  expect(screen.queryByRole("button", { name: /Mimarlık/ })).toBeNull();
+  const column = within(screen.getByRole("region", { name: "Hazırlanıyor" }));
+  await user.click(column.getByRole("button", { name: /Veri Bilimi/ }));
+  await user.click(screen.getByRole("button", { name: "Panoya dön" }));
+  expect(screen.getByRole("tab", { selected: true }).textContent).toBe("Sütunlar");
+  expect(screen.getByRole("checkbox", { name: "Tamamlananları gizle" })).toHaveProperty("checked", true);
+  await user.click(column.getByRole("button", { name: /proje ekle/ }));
+  expect(within(screen.getByRole("dialog")).getByLabelText("Aşama")).toHaveProperty("value", "2");
+});
+
+test("stage controls reorder by id and save the closed flag", async () => {
+  const user = await board(true);
+  await user.click(screen.getByRole("button", { name: "Aşamaları yönet" }));
+  await user.click(screen.getByRole("button", { name: "Hazırlanıyor sola taşı" }));
+  expect(apply).toHaveBeenCalledWith({ type: "reorder_stages", area_id: 1, stage_ids: [2, 1, 3, 4] });
+  await user.click(screen.getByRole("button", { name: "Hazırlanıyor düzenle" }));
+  await user.clear(screen.getByLabelText("Aşama adı"));
+  await user.type(screen.getByLabelText("Aşama adı"), "Bitti");
+  await user.click(screen.getByRole("checkbox", { name: "Kapalı aşama" }));
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(apply).toHaveBeenLastCalledWith({ type: "save_stage", area_id: 1, id: 2, closed: true, name: "Bitti" });
 });

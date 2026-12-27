@@ -4,8 +4,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useState, type Ref } from "react";
-import { ChevronDown, CalendarClock, Clock3, GraduationCap, MessageCircle, Plus, Sun, Users } from "lucide-react";
-import { Country, dateText, Progress, StagePill, Status, statuses, Tick } from "@/components/common";
+import { ChevronDown, Clock3, GraduationCap, Plus, Sun, Users } from "lucide-react";
+import { Countdown, Markers, Country, dateText, Progress, StagePill, Status, statuses, Tick } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { ProjectForm } from "@/components/forms/Forms";
 import type { Health, Id, Project, Task } from "@/lib/model";
@@ -36,18 +36,6 @@ function Today() {
   </section>;
 }
 
-function Countdown({ project: p }: { project: Project }) {
-  const days = p.days_left;
-  if (days === null) return <span className="countdown">Son tarih yok</span>;
-  const matching = p.deadlines.filter(d => d.days_left === days);
-  return <span className="countdown" title={matching.map(d => d.label).join(" · ")}>
-    <strong className={p.health}>
-      {days === 0 ? "Bugün" : days < 0 ? `${-days} gün geçti` : `${days} gün kaldı`}
-    </strong>
-    {matching[0] && dateText(matching[0].date)}
-  </span>;
-}
-
 function StageMenu({ project: p }: { project: Project }) {
   const { snapshot, apply, loading } = useApp();
   const { stages } = snapshot.areas.find(area => area.id === p.area_id)!;
@@ -74,8 +62,6 @@ function StageMenu({ project: p }: { project: Project }) {
 function ProjectRow({ project: p, open }: { project: Project; open: (id: Id) => void }) {
   const { snapshot } = useApp();
   const next = snapshot.tasks.find(t => t.id === p.next_task);
-  const unverified = p.deadlines.filter(d => !d.verified).map(d => d.label + " tarihi doğrulanmadı");
-  const waiting = p.waiting && "Yanıt bekleniyor: " + p.waiting;
   const markersId = `project-${p.id}-markers`;
   return <motion.tr layout="position" data-health={p.health} onClick={event => {
     // Radix menu events also bubble through the React tree from the portal.
@@ -83,18 +69,13 @@ function ProjectRow({ project: p, open }: { project: Project; open: (id: Id) => 
     if (event.currentTarget.contains(target) && !target.closest(".stage-trigger")) open(p.id);
   }}>
     <th scope="row">
-      <button className="program" aria-describedby={waiting || unverified.length ? markersId : undefined}
+      <button className="program" aria-describedby={p.waiting || p.deadlines.some(d => !d.verified) ? markersId : undefined}
         aria-label={[p.name, p.institution, statuses[p.health][0]].filter(Boolean).join(", ")}>
         <span className="min-w-0">
           <span className="block truncate" title={p.name}>{p.name}</span>
           <span className="institution block truncate" title={p.institution}>{p.institution}</span>
         </span>
-        <span className="markers" id={markersId}>
-          {waiting && <span title={waiting}><MessageCircle size={15}/><span className="sr-only">{waiting}</span></span>}
-          {!!unverified.length && <span title={unverified.join(" · ")}><CalendarClock size={15}/>
-            {unverified.map((text, index) => <span className="sr-only" key={index}>{text}</span>)}
-          </span>}
-        </span>
+        <Markers project={p} id={markersId}/>
       </button>
     </th>
     <td><Country name={p.country}/></td>

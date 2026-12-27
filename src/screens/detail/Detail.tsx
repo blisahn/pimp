@@ -2,14 +2,14 @@ import { useState, type ReactNode } from "react";
 import { ArrowLeft, CalendarDays, ExternalLink, ListChecks, Link2, MessageCircle, Pencil, Plus, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
-import { Country, dateText, Progress, StagePill, Status, Tick } from "@/components/common";
+import { Country, dateText, DeadlineText, Progress, StagePill, Status, Tick } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { useApp } from "@/lib/state";
-import type { Action, Deadline, Project } from "@/lib/model";
+import type { Action, Project } from "@/lib/model";
 import { DeadlineForm, LinkForm, priorities, ProjectForm, TaskForm } from "@/components/forms/Forms";
 
 function Remove({ name, description, action, back }: {
@@ -48,19 +48,6 @@ function Row({ children, edit, name, ...remove }: {
     <Button variant="ghost" size="icon" aria-label={name + " kaydını düzenle"} onClick={edit}><Pencil/></Button>
     <Remove name={name} {...remove}/>
   </div>;
-}
-
-function timeText(time: string) {
-  return time.endsWith(":00") ? time.slice(0, 5) : time;
-}
-
-function DeadlineText({ deadline: d }: { deadline: Deadline }) {
-  return <>
-    <strong>{d.label}</strong>
-    <p>{dateText(d.date)} · {d.time ? timeText(d.time) : "saat belirtilmemiş"} · {d.zone ?? "saat dilimi belirtilmemiş"}</p>
-    {d.local && <p>Yerel saatle {dateText(d.local)} · {timeText(d.local.slice(11, 19))}</p>}
-    <small className={d.verified ? "on_track" : "at_risk"}>{d.verified ? "Doğrulandı" : "Doğrulanmadı"}</small>
-  </>;
 }
 
 function Tasks({ project: p }: { project: Project }) {
@@ -118,12 +105,12 @@ function DatesAndLinks({ project: p }: { project: Project }) {
   </div>;
 }
 
-export function Detail({ project: p, back }: { project: Project; back: () => void }) {
+export function Detail({ project: p, back, origin }: { project: Project; origin: string; back: () => void }) {
   const { snapshot } = useApp();
   const [editing, setEditing] = useState(false);
   const area = snapshot.areas.find(a => a.id === p.area_id)!;
   return <div className="detail">
-    <Button variant="ghost" onClick={back} autoFocus><ArrowLeft/>Genel duruma dön</Button>
+    <Button variant="ghost" onClick={back} autoFocus><ArrowLeft/>{origin} dön</Button>
     <section className="panel summary">
       <header><div><h1>{p.name}</h1>
         <div className="identity">{p.institution}<Country name={p.country}/></div>

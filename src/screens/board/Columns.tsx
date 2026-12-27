@@ -1,0 +1,161 @@
+import { useRef, useState } from "react";
+import {
+  DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, useDroppable,
+  useSensor, useSensors, type CollisionDetection, type KeyboardCoordinateGetter,
+} from "@dnd-kit/core";
+import { GripVertical, Plus } from "lucide-react";
+import { Countdown, countryColor, Markers, Progress, StagePill, Status } from "@/components/common";
+import { Button } from "@/components/ui/button";
+import { ProjectForm } from "@/components/forms/Forms";
+import type { Area, Id, Project } from "@/lib/model";
+import { useApp } from "@/lib/state";
+import { ordered, planMove } from "./moves";
+import { Stages } from "./Stages";
+
+function CardBody({ project: p }: { project: Project }) {
+  return <>
+    <span className="flex items-center justify-between gap-1"><strong>{p.name}</strong><Markers project={p}/></span>
+    <span className="text-xs text-muted-foreground">{p.institution}</span>
+    <span className="card-state"><Status health={p.health}/><Countdown project={p}/></span>
+    <Progress project={p}/>
+  </>;
+}
+
+function Card({ project: p, open }: { project: Project; open: (id: Id) => void }) {
+  const { loading } = useApp();
+  const { setNodeRef, attributes, listeners, isDragging } = useDraggable({ id: p.id, disabled: loading });
+  return <button ref={setNodeRef} className="board-card" style={{ borderColor: countryColor(p.country) }}
+    {...attributes} {...listeners} aria-roledescription="taşınabilir proje" data-dragging={isDragging} onClick={() => { if (!isDragging) open(p.id); }}>
+    <GripVertical size={14}/><CardBody project={p}/>
+  </button>;
+}
+
+function Slot({ id }: { id: string }) {
+  const { setNodeRef, isOver } = useDroppable({ id });
+  return <div className="drop-slot" ref={setNodeRef} data-over={isOver}/>;
+}
+
+function target(id: string) {
+  const [stage, before] = id.split(":");
+  return { stage: Number(stage), before: before ? Number(before) : undefined };
+}
+
+interface Props {
+  area: Area;
+  hide: boolean;
+  projects: Project[];
+  open: (id: Id) => void;
+}
+
+export function Columns({ projects, area, hide, open }: Props) {
+  const { apply } = useApp();
+  const [pending, setPending] = useState<Project[]>();
+  const [active, setActive] = useState<Project>();
+  const [creating, create] = useState<Id>();
+  const lanes = useRef<HTMLDivElement>(null);
+  const keyboard = useRef<string | undefined>(undefined);
+  const lists = area.stages.map(stage => ({
+    stage, cards: ordered(pending ?? projects, stage.id).filter(p => !hide || p.health !== "done"),
+  }));
+
+  function slots(column: number, id: Id) {
+    const { stage, cards } = lists[column]!;
+    return [...cards.filter(p => p.id !== id).map(p => stage.id + ":" + p.id), stage.id + ":"];
+  }
+  const coordinates: KeyboardCoordinateGetter = (event, { active, context }) => {
+    if (!keyboard.current || !event.code.startsWith("Arrow")) return;
+    event.preventDefault();
+    const column = lists.findIndex(l => l.stage.id === target(keyboard.current!).stage);
+    const row = slots(column, Number(active)).indexOf(keyboard.current);
+    const next = column + (event.code === "ArrowRight" ? 1 : event.code === "ArrowLeft" ? -1 : 0);
+    if (!lists[next]) return;
+    const options = slots(next, Number(active));
+    const index = row + (event.code === "ArrowDown" ? 1 : event.code === "ArrowUp" ? -1 : 0);
+    keyboard.current = options[Math.max(0, Math.min(index, options.length - 1))]!;
+    const rect = context.droppableRects.get(keyboard.current);
+    if (rect) return { x: rect.left, y: rect.top };
+  };
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: coordinates, scrollBehavior: "instant",
+      keyboardCodes: { start: ["Space"], end: ["Space", "Enter"], cancel: ["Escape", "Tab"] } }),
+  );
+  const collision: CollisionDetection = ({ pointerCoordinates: point, droppableRects, active }) => {
+    if (keyboard.current) return [{ id: keyboard.current }];
+    const bounds = lanes.current?.getBoundingClientRect();
+    if (!point || !bounds || point.y < bounds.top || point.y > bounds.bottom) return [];
+    let best = Infinity;
+    let match: string | undefined;
+    for (const [id, rect] of droppableRects) {
+      if (point.x < rect.left || point.x > rect.right) continue;
+      const distance = Math.abs(point.y - rect.top);
+      if (distance < best) {
+        best = distance;
+        match = String(id);
+      }
+    }
+    // Both gaps around the source represent its original position.
+    if (match && target(match).before === active.id) {
+      const column = lists.findIndex(l => l.stage.id === target(match!).stage);
+      const row = lists[column]!.cards.findIndex(p => p.id === active.id);
+      match = slots(column, Number(active.id))[row];
+    }
+    return match ? [{ id: match }] : [];
+  };
+  function describe(id: string, project: Id) {
+    const column = lists.findIndex(l => l.stage.id === target(id).stage);
+    return lists[column]!.stage.name + ", " + (slots(column, project).indexOf(id) + 1) + ". sıra";
+  }
+  async function drop(id: Id, over: string) {
+    const { stage, before } = target(over);
+    const move = planMove(projects, id, stage, before);
+    const original = projects.find(p => p.id === id);
+    if (original?.stage_id === stage && original.position === move.action.index) return;
+    setPending(move.projects);
+    await apply(move.action);
+    setPending(undefined);
+  }
+  return <>
+    <div className="project-header"><h2>{area.name}</h2><Stages area={area}/></div>
+    <DndContext sensors={sensors} collisionDetection={collision}
+      accessibility={{
+        screenReaderInstructions: { draggable: "Enter ile projeyi aç. Boşluk ile taşı, oklarla konum seç, boşluk ile bırak veya Escape ile vazgeç." },
+        announcements: {
+          onDragStart: ({ active }) => projects.find(p => p.id === active.id)?.name + " seçildi.",
+          onDragOver: ({ active, over }) => over ? describe(String(over.id), Number(active.id)) : "Sütun dışında.",
+          onDragEnd: ({ active, over }) => over ? describe(String(over.id), Number(active.id)) + " konumuna bırakıldı." : "Taşıma iptal edildi.",
+          onDragCancel: () => "Taşıma iptal edildi.",
+        },
+      }}
+      onDragStart={e => {
+        const column = lists.findIndex(l => l.cards.some(p => p.id === e.active.id));
+        const row = lists[column]!.cards.findIndex(p => p.id === e.active.id);
+        setActive(lists[column]!.cards[row]);
+        keyboard.current = e.activatorEvent.type === "keydown" ? slots(column, Number(e.active.id))[row] : undefined;
+      }}
+      onDragCancel={() => { keyboard.current = undefined; setActive(undefined); }}
+      onDragEnd={e => {
+        const over = keyboard.current ?? e.over?.id;
+        keyboard.current = undefined;
+        setActive(undefined);
+        if (over) void drop(Number(e.active.id), String(over));
+      }}>
+      <div className="lanes" ref={lanes}>
+        {lists.map(({ stage, cards }) => <section className="lane" key={stage.id} aria-label={stage.name}>
+          <header><StagePill stages={area.stages} id={stage.id}/>{cards.length}
+            <Button className="ml-auto" size="icon" variant="ghost" aria-label={stage.name + " aşamasına proje ekle"}
+              onClick={() => create(stage.id)}><Plus/></Button>
+          </header>
+          {cards.map(p => <div key={p.id}>
+            <Slot id={stage.id + ":" + p.id}/><Card project={p} open={open}/>
+          </div>)}
+          <Slot id={stage.id + ":"}/>
+        </section>)}
+      </div>
+      <DragOverlay dropAnimation={null}>{active && <div className="board-card lifted" style={{ borderColor: countryColor(active.country) }}>
+        <CardBody project={active}/>
+      </div>}</DragOverlay>
+    </DndContext>
+    {creating !== undefined && <ProjectForm stageId={creating} areaId={area.id} close={() => create(undefined)} created={open}/>}
+  </>;
+}
