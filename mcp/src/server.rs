@@ -7,9 +7,10 @@ use pimp_core::{
     model::{Area, Deadline, Field, Health, Id, Link, Priority, Project, Snapshot, Stage, Task},
 };
 use rmcp::{
-    ErrorData, Peer, RoleServer, ServerHandler,
+    ErrorData, RoleServer, ServerHandler,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
+    service::RequestContext,
     tool, tool_handler, tool_router,
 };
 use schemars::JsonSchema;
@@ -57,7 +58,7 @@ impl PimpServer {
 
     async fn write<T, F>(
         &self,
-        peer: Peer<RoleServer>,
+        context: RequestContext<RoleServer>,
         action: AgentAction,
         build: F,
     ) -> Result<CallToolResult, ErrorData>
@@ -66,7 +67,7 @@ impl PimpServer {
         F: FnOnce(Id, &Snapshot) -> Result<T, CoreError> + Send + 'static,
     {
         let db_path = self.db_path.clone();
-        let agent = agent_name(&peer);
+        let agent = agent_name(&context);
         let outcome = tokio::task::spawn_blocking(move || -> Result<T, CoreError> {
             let mut store = AgentStore::open(&*db_path)?;
             let now = Utc::now();
@@ -98,19 +99,14 @@ fn tool_error(message: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message.into())])
 }
 
-fn agent_name(peer: &Peer<RoleServer>) -> String {
-    peer.peer_info()
+/// Newer clients introduce themselves in every request, older ones only in `initialize`.
+fn agent_name(context: &RequestContext<RoleServer>) -> String {
+    context
+        .client_info()
         .and_then(|info| {
-            info.client_info
-                .title
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .or_else(|| {
-                    let name = info.client_info.name.trim();
-                    (!name.is_empty()).then(|| name.to_owned())
-                })
+            [info.title.unwrap_or_default(), info.name]
+                .into_iter()
+                .find(|name| !name.trim().is_empty())
         })
         .unwrap_or_else(|| "MCP".to_owned())
 }
@@ -753,10 +749,10 @@ impl PimpServer {
     )]
     async fn save_project(
         &self,
-        peer: Peer<RoleServer>,
+        context: RequestContext<RoleServer>,
         Parameters(patch): Parameters<ProjectPatch>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.write(peer, AgentAction::SaveProject(patch), |id, snapshot| {
+        self.write(context, AgentAction::SaveProject(patch), |id, snapshot| {
             let project = build_project(snapshot, id)?;
             Ok(SavedProject { id, project })
         })
@@ -773,10 +769,10 @@ impl PimpServer {
     )]
     async fn save_task(
         &self,
-        peer: Peer<RoleServer>,
+        context: RequestContext<RoleServer>,
         Parameters(patch): Parameters<TaskPatch>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.write(peer, AgentAction::SaveTask(patch), |id, snapshot| {
+        self.write(context, AgentAction::SaveTask(patch), |id, snapshot| {
             let idx = Index::new(snapshot);
             let task = idx.tasks.get(&id).ok_or(CoreError::NotFound)?;
             Ok(SavedTask {
@@ -797,10 +793,10 @@ impl PimpServer {
     )]
     async fn save_deadline(
         &self,
-        peer: Peer<RoleServer>,
+        context: RequestContext<RoleServer>,
         Parameters(patch): Parameters<DeadlinePatch>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.write(peer, AgentAction::SaveDeadline(patch), |id, snapshot| {
+        self.write(context, AgentAction::SaveDeadline(patch), |id, snapshot| {
             let (project, deadline) = snapshot
                 .projects
                 .iter()
@@ -831,10 +827,10 @@ impl PimpServer {
     )]
     async fn save_link(
         &self,
-        peer: Peer<RoleServer>,
+        context: RequestContext<RoleServer>,
         Parameters(patch): Parameters<LinkPatch>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.write(peer, AgentAction::SaveLink(patch), |id, snapshot| {
+        self.write(context, AgentAction::SaveLink(patch), |id, snapshot| {
             let (project, link) = snapshot
                 .projects
                 .iter()

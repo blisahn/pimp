@@ -813,3 +813,30 @@ fn uses_xdg_data_home_and_exits_cleanly_on_immediate_eof() {
     let eof_client = McpClient::spawn(Some(&db_path), dir.path());
     assert!(eof_client.close_and_wait().success());
 }
+
+#[test]
+fn a_client_that_skips_initialize_is_named_from_its_requests() {
+    let f = Fixture::new();
+    let mut client = McpClient::spawn(Some(&f.db_path), f.dir.path());
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {
+            "name": "claude-code", "title": "Claude Code", "version": "1.0.0"
+        },
+        "io.modelcontextprotocol/clientCapabilities": {}
+    });
+    let found = client.request("server/discover", Some(json!({ "_meta": meta })));
+    assert!(found.get("error").is_none(), "{found}");
+    let saved = client.request(
+        "tools/call",
+        Some(json!({
+            "name": "save_project",
+            "arguments": { "id": 1, "notes": "Changed" },
+            "_meta": meta
+        })),
+    );
+    assert_eq!(saved["result"]["structuredContent"]["id"], 1, "{saved}");
+    let change = f.store().history(1, None).unwrap().pop().unwrap();
+    assert_eq!(change.agent, "Claude Code");
+    assert!(client.close_and_wait().success());
+}
