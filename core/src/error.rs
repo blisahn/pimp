@@ -20,6 +20,8 @@ pub enum Error {
     NewerVersion,
     #[error("Could not prepare the database backup.")]
     Backup(#[source] std::io::Error),
+    #[error("Could not complete the backup operation.")]
+    BackupOperation(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("Could not read the import file.")]
     File(#[from] std::io::Error),
     #[error("Invalid import file.")]
@@ -43,6 +45,7 @@ impl Error {
             Self::Invalid(_) | Self::Json(_) => "invalid",
             Self::StageNotEmpty => "stage_not_empty",
             Self::LastStage => "last_stage",
+            Self::BackupOperation(_) => "backup",
             Self::Storage(_) | Self::File(_) | Self::Backup(_) | Self::NewerVersion => "storage",
         }
     }

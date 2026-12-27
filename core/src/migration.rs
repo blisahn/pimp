@@ -2,7 +2,7 @@ use crate::{Error, Result, model::Id, store::insert_field};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 use std::{collections::BTreeMap, fs::OpenOptions, path::Path};
 
-const VERSION: i64 = 3;
+pub(crate) const VERSION: i64 = 3;
 pub(crate) const INSTITUTION_FIELD: &str = "Üniversite";
 pub(crate) const COUNTRY_FIELD: &str = "Ülke";
 
@@ -67,12 +67,17 @@ fn backup(path: &Path, version: i64) -> Result<()> {
             }
             Err(error) => return Err(Error::Backup(error)),
         }
-        if let Err(error) = source.execute("VACUUM INTO ?", [destination]) {
+        if let Err(error) = vacuum_into(&source, destination) {
             let _ = std::fs::remove_file(target);
             return Err(error.into());
         }
         return Ok(());
     }
+}
+
+pub(crate) fn vacuum_into(source: &Connection, destination: &str) -> rusqlite::Result<()> {
+    source.execute("VACUUM INTO ?", [destination])?;
+    Ok(())
 }
 
 fn upgrade(tx: &Transaction) -> Result<()> {

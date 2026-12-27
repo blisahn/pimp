@@ -1,7 +1,15 @@
 use crate::{Error, Result, model::*};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
-use std::{collections::HashSet, path::Path, time::Duration};
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::atomic::{AtomicI64, Ordering},
+    time::Duration,
+};
+
+// A reopened store must never accept a token from an earlier store.
+static NEXT_UNDO_TOKEN: AtomicI64 = AtomicI64::new(1);
 
 pub struct Store {
     pub(crate) db: Connection,
@@ -52,7 +60,7 @@ impl Store {
         let id = apply(&tx, action, now)?;
         tx.commit()?;
         if deletion.is_some() {
-            self.token += 1;
+            self.token = NEXT_UNDO_TOKEN.fetch_add(1, Ordering::Relaxed);
             self.deletion = deletion;
             return Ok(Some(self.token));
         }

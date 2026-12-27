@@ -1,0 +1,378 @@
+//! Daily copies and replacement of a closed database (ADR 0016).
+
+use crate::{Error, Result, Store, migration, model::Snapshot};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
+use rusqlite::{Connection, OpenFlags};
+use serde::Serialize;
+use std::{
+    fs::{self, File},
+    io::{self, ErrorKind},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+const DAILY_LIMIT: usize = 14;
+const BEFORE_RESTORE_LIMIT: usize = 5;
+const RETRY_DELAY: Duration = Duration::from_secs(600);
+const DAY_FORMAT: &str = "%Y-%m-%d";
+const TIMESTAMP_FORMAT: &str = "%Y%m%dT%H%M%S%.9fZ";
+const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+type BackupResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+#[derive(Serialize)]
+pub struct DailyBackup {
+    pub day: NaiveDate,
+    pub size: u64,
+}
+
+#[derive(Serialize)]
+pub struct BackupStatus {
+    pub backups: Vec<DailyBackup>,
+    pub last_failure: bool,
+}
+
+#[derive(Default)]
+pub struct DailyBackups {
+    failed_at: Option<Instant>,
+}
+
+impl DailyBackups {
+    pub fn after_snapshot(&mut self, store: &Store, path: &Path, snapshot: &Snapshot) {
+        if !snapshot.areas.is_empty() {
+            self.run(Instant::now(), || {
+                store.backup_daily(path, snapshot.local_date)
+            });
+        }
+    }
+
+    fn run(&mut self, now: Instant, backup: impl FnOnce() -> Result<()>) {
+        if self.failed_at.is_some_and(|at| now - at < RETRY_DELAY) {
+            return;
+        }
+        self.failed_at = backup().err().map(|_| now);
+    }
+
+    pub fn status(&self, path: &Path) -> Result<BackupStatus> {
+        Ok(BackupStatus {
+            backups: list(path).map_err(Error::BackupOperation)?,
+            last_failure: self.failed_at.is_some(),
+        })
+    }
+}
+
+impl Store {
+    pub fn backup_daily(&self, path: &Path, day: NaiveDate) -> Result<()> {
+        write_daily(&self.db, path, day).map_err(Error::BackupOperation)
+    }
+}
+
+fn folder(path: &Path) -> PathBuf {
+    path.with_file_name("backups")
+}
+
+fn daily_name(day: NaiveDate) -> String {
+    format!("pimp-{}.db", day.format(DAY_FORMAT))
+}
+
+fn daily_day(name: &str) -> Option<NaiveDate> {
+    let day =
+        NaiveDate::parse_from_str(name.strip_prefix("pimp-")?.strip_suffix(".db")?, DAY_FORMAT)
+            .ok()?;
+    (name.len() == 18 && daily_name(day) == name).then_some(day)
+}
+
+fn restore_timestamp(name: &str) -> Option<NaiveDateTime> {
+    let stamp = name.strip_prefix("before-restore-")?.strip_suffix(".db")?;
+    let time = NaiveDateTime::parse_from_str(stamp, TIMESTAMP_FORMAT).ok()?;
+    (time.format(TIMESTAMP_FORMAT).to_string() == stamp).then_some(time)
+}
+
+fn matching_files<T: Ord>(
+    folder: &Path,
+    parse: impl Fn(&str) -> Option<T>,
+) -> io::Result<Vec<(T, PathBuf)>> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if let Some(key) = entry.file_name().to_str().and_then(&parse)
+            && entry.file_type()?.is_file()
+        {
+            files.push((key, entry.path()));
+        }
+    }
+    files.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    Ok(files)
+}
+
+fn list(path: &Path) -> BackupResult<Vec<DailyBackup>> {
+    matching_files(&folder(path), daily_day)?
+        .into_iter()
+        .map(|(day, file)| {
+            Ok(DailyBackup {
+                day,
+                size: fs::metadata(file)?.len(),
+            })
+        })
+        .collect()
+}
+
+fn write_daily(db: &Connection, path: &Path, day: NaiveDate) -> BackupResult<()> {
+    if !db.query_row("SELECT EXISTS(SELECT 1 FROM areas)", [], |row| {
+        row.get::<_, bool>(0)
+    })? {
+        return Ok(());
+    }
+    let folder = folder(path);
+    let name = daily_name(day);
+    if daily_day(&name).is_none() {
+        return Err("Invalid backup day.".into());
+    }
+    let destination = folder.join(name);
+    match fs::symlink_metadata(&destination) {
+        Ok(metadata) if metadata.is_file() => return Ok(()),
+        Ok(_) => return Err("Backup destination is occupied.".into()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    fs::create_dir_all(&folder)?;
+    let temporary = tempfile::NamedTempFile::new_in(&folder)?;
+    vacuum(db, temporary.path())?;
+    match temporary.persist_noclobber(&destination) {
+        Ok(_) => {}
+        Err(error) if error.error.kind() == ErrorKind::AlreadyExists && destination.is_file() => {
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    }
+    for (_, old) in matching_files(&folder, daily_day)?
+        .into_iter()
+        .skip(DAILY_LIMIT)
+    {
+        remove_if_present(&old)?;
+    }
+    Ok(())
+}
+
+fn read_only(path: &Path) -> rusqlite::Result<Connection> {
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+}
+
+fn vacuum(db: &Connection, destination: &Path) -> BackupResult<()> {
+    migration::vacuum_into(db, destination.to_str().ok_or("Invalid backup path.")?)?;
+    File::open(destination)?.sync_all()?;
+    Ok(())
+}
+
+fn check(db: &Connection) -> BackupResult<()> {
+    let integrity: String = db.pragma_query_value(None, "integrity_check", |r| r.get(0))?;
+    let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if integrity != "ok" || !(1..=migration::VERSION).contains(&version) {
+        return Err("Invalid or unsupported backup database.".into());
+    }
+    Ok(())
+}
+
+fn copy(source: &Path, destination: &Path) -> io::Result<()> {
+    let mut input = File::open(source)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut output = options.open(destination)?;
+    io::copy(&mut input, &mut output)?;
+    output.sync_all()
+}
+
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    name.into()
+}
+
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+fn save_current(path: &Path, now: DateTime<Utc>) -> BackupResult<()> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+        Ok(metadata) if !metadata.is_file() => return Err("Database path is occupied.".into()),
+        Ok(_) => {}
+    }
+    let folder = folder(path);
+    let staging = tempfile::tempdir_in(&folder)?;
+    let staged = staging.path().join("current.db");
+    let mut stamp = now;
+    let destination = loop {
+        let candidate = folder.join(format!(
+            "before-restore-{}.db",
+            stamp.format(TIMESTAMP_FORMAT)
+        ));
+        if !candidate.try_exists()? {
+            break candidate;
+        }
+        stamp += chrono::TimeDelta::nanoseconds(1);
+    };
+    let mut copied = Vec::new();
+    // Even a read-only SQLite connection can update the shared-memory file.
+    for suffix in SIDECARS {
+        match copy(&sidecar(path, suffix), &sidecar(&staged, suffix)) {
+            Ok(()) => copied.push(suffix),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let vacuumed = tempfile::NamedTempFile::new_in(staging.path())?;
+    if read_only(path)
+        .ok()
+        .is_some_and(|db| vacuum(&db, vacuumed.path()).is_ok())
+    {
+        vacuumed.persist(&staged)?;
+        copied.clear();
+    } else {
+        copy(path, &staged)?;
+    }
+    // Publish the main file last so a raw copy is only complete with all its sidecars.
+    let mut published = Vec::new();
+    let publish = (|| -> io::Result<()> {
+        for suffix in copied {
+            fs::rename(sidecar(&staged, suffix), sidecar(&destination, suffix))?;
+            published.push(suffix);
+        }
+        fs::rename(&staged, &destination)
+    })();
+    if let Err(error) = publish {
+        for suffix in published {
+            let _ = remove_if_present(&sidecar(&destination, suffix));
+        }
+        return Err(error.into());
+    }
+    for (_, old) in matching_files(&folder, restore_timestamp)?
+        .into_iter()
+        .skip(BEFORE_RESTORE_LIMIT)
+    {
+        remove_if_present(&old)?;
+        for suffix in SIDECARS {
+            remove_if_present(&sidecar(&old, suffix))?;
+        }
+    }
+    Ok(())
+}
+
+/// All connections to the live database must be closed until this returns.
+pub fn restore(path: &Path, day: NaiveDate, now: DateTime<Utc>) -> Result<Store> {
+    restore_closed(path, day, now).map_err(Error::BackupOperation)
+}
+
+fn restore_closed(path: &Path, day: NaiveDate, now: DateTime<Utc>) -> BackupResult<Store> {
+    let name = daily_name(day);
+    if daily_day(&name).is_none() {
+        return Err("Invalid backup day.".into());
+    }
+    let source = folder(path).join(name);
+    if !fs::symlink_metadata(&source)?.is_file() {
+        return Err("Backup is not a regular file.".into());
+    }
+    check(&read_only(&source)?)?;
+
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let staging = tempfile::tempdir_in(parent)?;
+    let candidate = staging.path().join("restore.db");
+    copy(&source, &candidate)?;
+    check(&read_only(&candidate)?)?;
+    // Run the normal migration and verify the app can read the staged database
+    // before touching the live database.
+    let store = Store::open(&candidate)?;
+    store.snapshot(now, chrono_tz::UTC)?;
+    let journal: String = store
+        .db
+        .query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
+    if journal != "delete" {
+        return Err("Could not close the staged database journal.".into());
+    }
+    drop(store);
+    File::open(&candidate)?.sync_all()?;
+
+    save_current(path, now)?;
+    let previous = staging.path().join("previous.db");
+    let had_database = match copy(path, &previous) {
+        Ok(()) => true,
+        Err(error) if error.kind() == ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+    let mut moved = Vec::new();
+    let mut replaced = false;
+    let result = (|| -> BackupResult<Store> {
+        // Rename sidecars out of SQLite's search path before installing the copy.
+        for suffix in SIDECARS {
+            match fs::rename(sidecar(path, suffix), sidecar(&previous, suffix)) {
+                Ok(()) => moved.push(suffix),
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        fs::rename(&candidate, path)?;
+        replaced = true;
+        Ok(Store::open(path)?)
+    })();
+    if result.is_err() {
+        let rollback = (|| -> io::Result<()> {
+            if replaced {
+                for suffix in SIDECARS {
+                    remove_if_present(&sidecar(path, suffix))?;
+                }
+                if had_database {
+                    fs::rename(&previous, path)?;
+                } else {
+                    fs::remove_file(path)?;
+                }
+            }
+            for suffix in moved {
+                fs::rename(sidecar(&previous, suffix), sidecar(path, suffix))?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = rollback {
+            // Keep the original files available if the filesystem also rejects rollback.
+            let _ = staging.keep();
+            return Err(error.into());
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daily_failures_are_retried_at_ten_minutes_and_cleared_on_success() {
+        let mut backups = DailyBackups::default();
+        let now = Instant::now();
+        backups.run(now, || Err(Error::Invalid("Simulated backup failure.")));
+        backups.run(now + RETRY_DELAY - Duration::from_secs(1), || {
+            panic!("Retried early")
+        });
+        assert!(backups.failed_at.is_some());
+        backups.run(now + RETRY_DELAY, || Ok(()));
+        assert!(backups.failed_at.is_none());
+    }
+}

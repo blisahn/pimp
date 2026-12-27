@@ -1,8 +1,9 @@
 import { useI18n } from "@/lib/i18n";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { loadApi, type Api } from "./api";
-import type { Action, ApiError, Id, Snapshot } from "./model";
-import { notifyError } from "./i18n/notifications";
+import type { Action, ApiError, BackupStatus, DateString, Id, Snapshot } from "./model";
+import { dismissUndoNotifications, notifyError, notifySuccess } from "./i18n/notifications";
+import { Backups } from "@/components/Backups";
 import { Button } from "@/components/ui/button";
 
 function report(error: unknown) {
@@ -16,6 +17,8 @@ interface State {
   writeRevision: number;
   finishedId?: Id;
   holdRefresh: () => () => void;
+  backupStatus: () => Promise<BackupStatus>;
+  restoreBackup: (day: DateString) => Promise<boolean>;
   // Undefined means the write failed. Creates return ids, undoable deletes return tokens and other writes return null.
   apply: (action: Action) => Promise<Id | null | undefined>;
 }
@@ -43,6 +46,7 @@ export function Provider({ children }: { children: ReactNode }) {
   const refreshHolds = useRef(0);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [loading, setLoading] = useState(true);
+  const [restoring, setRestoring] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [writeRevision, setWriteRevision] = useState(0);
   const [finishedId, setFinishedId] = useState<Id>();
@@ -57,9 +61,10 @@ export function Provider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     loadApi().then(async client => {
+      if (!active) return;
+      api.current = client;
       const data = await client.snapshot();
       if (active) {
-        api.current = client;
         setSnapshot(data);
         setWriteReadFailed(false);
       }
@@ -110,6 +115,40 @@ export function Provider({ children }: { children: ReactNode }) {
     };
   }, [ready]);
 
+  const backupStatus = useCallback(async () => {
+    if (!api.current) throw new Error("Missing app connection");
+    return api.current.backupStatus();
+  }, []);
+
+  async function restoreBackup(day: DateString) {
+    const client = api.current;
+    if (!client || writing.current) return false;
+    writing.current = true;
+    generation.current++;
+    setRestoring(true);
+    dismissUndoNotifications();
+    try {
+      await client.restoreBackup(day);
+      setFinishedId(undefined);
+      try {
+        setSnapshot(await client.snapshot());
+        setWriteReadFailed(false);
+        notifySuccess(t => t.backupRestored);
+      } catch (e) {
+        setWriteReadFailed(true);
+        setSnapshot(undefined);
+        report(e);
+      }
+      return true;
+    } catch (e) {
+      report(e);
+      return false;
+    } finally {
+      writing.current = false;
+      setRestoring(false);
+    }
+  }
+
   async function apply(action: Action) {
     const client = api.current;
     if (!client || !ready || writing.current) return;
@@ -138,11 +177,13 @@ export function Provider({ children }: { children: ReactNode }) {
     }
   }
 
-  if (!snapshot) return <div className="centered load-screen">
+  if (!snapshot) return <div className="centered load-screen px-4 py-6">
     {loading ? <p role="status">{t.loading}</p> : <>
       <p role="alert">{writeReadFailed ? t.savedButReadFailed : t.loadFailed}</p>
-      <Button onClick={() => { setLoading(true); setAttempt(n => n + 1); }}>{t.retry}</Button>
+      <Button disabled={restoring} onClick={() => { setLoading(true); setAttempt(n => n + 1); }}>{t.retry}</Button>
+      {api.current && <Backups loadStatus={backupStatus} restore={restoreBackup} busy={restoring}/>}
     </>}
   </div>;
-  return <Context.Provider value={{ snapshot, loading, writeRevision, finishedId, holdRefresh, apply }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ snapshot, loading: loading || restoring, writeRevision, finishedId,
+    holdRefresh, apply, backupStatus, restoreBackup }}>{children}</Context.Provider>;
 }

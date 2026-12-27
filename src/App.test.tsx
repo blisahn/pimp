@@ -14,6 +14,8 @@ vi.mock("./lib/api", () => ({ loadApi: vi.fn() }));
 const emptyGroups = { starred: [], overdue: [], due_today: [], upcoming: [] };
 const apply = vi.fn<Api["apply"]>();
 const snapshot = vi.fn<Api["snapshot"]>();
+const backupStatus = vi.fn<Api["backupStatus"]>();
+const restoreBackup = vi.fn<Api["restoreBackup"]>();
 
 beforeEach(() => {
   vi.stubGlobal("scrollTo", vi.fn());
@@ -23,7 +25,9 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, addEventListener() {}, removeEventListener() {} }));
   apply.mockReset().mockResolvedValue(null);
   snapshot.mockReset().mockResolvedValue(demo);
-  vi.mocked(loadApi).mockResolvedValue({ apply, snapshot });
+  backupStatus.mockReset().mockResolvedValue({ backups: [], last_failure: false });
+  restoreBackup.mockReset().mockResolvedValue(undefined);
+  vi.mocked(loadApi).mockResolvedValue({ apply, snapshot, backupStatus, restoreBackup });
 });
 afterEach(() => {
   localStorage.removeItem("pimp.settings");
@@ -872,6 +876,77 @@ test("failed initial load explains the failure and can be retried", async () => 
   await user.click(screen.getByRole("button", { name: "Tekrar dene" }));
   expect(await screen.findByRole("heading", { name: "Bugün", level: 1 })).toBeTruthy();
   expect(snapshot).toHaveBeenCalledTimes(2);
+});
+
+const sampleBackups = [{ day: "2030-01-02", size: 48000 }, { day: "2030-01-01", size: 24000 }];
+
+test("settings shows backup status and lets the user cancel a dated restore", async () => {
+  backupStatus.mockResolvedValue({ backups: sampleBackups, last_failure: true });
+  const user = await home();
+  await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  const list = within(await screen.findByRole("list", { name: "Yedekler" }));
+  expect(list.getAllByRole("listitem").map(row => row.querySelector("time")?.dateTime)).toEqual([
+    "2030-01-02", "2030-01-01",
+  ]);
+  expect(screen.getByText(/Son yedek.*2 Oca 2030/)).toBeTruthy();
+  expect(screen.getByText("Yedekler yalnızca bu bilgisayarda saklanır.")).toBeTruthy();
+  expect(screen.getByText(/Günlük yedek alınamadı/)).toBeTruthy();
+  await user.click(list.getAllByRole("button", { name: "Geri yükle" })[1]!);
+  const confirmation = screen.getByRole("alertdialog", { name: /1 Oca 2030/ });
+  expect(confirmation.textContent).toContain("sonraki değişikliklerin");
+  expect(confirmation.textContent).toContain("Mevcut durum önce ayrıca yedeklenecek.");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(restoreBackup).not.toHaveBeenCalled();
+});
+
+test("restore reloads the data, closes a removed project, and dismisses undo", async () => {
+  backupStatus.mockResolvedValue({ backups: sampleBackups, last_failure: false });
+  const user = await detail();
+  const completed = vi.spyOn(toast, "success");
+  const dismissed = vi.spyOn(toast, "dismiss");
+  await user.click(screen.getByRole("button", { name: "Transkripti talep et kaydını sil" }));
+  apply.mockResolvedValueOnce(42);
+  await user.click(within(screen.getByRole("alertdialog")).getByText("Sil"));
+  const undo = completed.mock.calls[0]![1]?.action;
+  if (!undo || typeof undo !== "object" || !("onClick" in undo)) throw new Error("Missing undo");
+  const id = completed.mock.results[0]!.value;
+  await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  const backups = within(await screen.findByRole("list", { name: "Yedekler" }));
+  await user.click(backups.getAllByRole("button", { name: "Geri yükle" })[0]!);
+  snapshot.mockResolvedValueOnce({ ...demo, projects: demo.projects.filter(project => project.name !== "Veri Bilimi") });
+  await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Geri yükle" }));
+  expect(restoreBackup).toHaveBeenCalledExactlyOnceWith("2030-01-02");
+  expect(snapshot).toHaveBeenCalledTimes(3);
+  expect(await screen.findByText("Yedek geri yüklendi.")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Veri Bilimi" })).toBeNull();
+  expect(document.querySelector("[data-celebrating], [data-finishing]")).toBeNull();
+  expect(dismissed).toHaveBeenCalledWith(id);
+  await act(async () => { undo.onClick({} as React.MouseEvent<HTMLButtonElement>); });
+  expect(apply).toHaveBeenCalledTimes(1);
+});
+
+test("the English load-error screen lists backups and can restore after a failure", async () => {
+  localStorage.setItem("pimp.settings", '{"language":"en"}');
+  snapshot.mockRejectedValueOnce(new Error("Read failed"));
+  backupStatus.mockResolvedValue({ backups: sampleBackups, last_failure: false });
+  restoreBackup.mockRejectedValueOnce({ code: "backup" });
+  const user = userEvent.setup();
+  render(<App/>);
+  expect(await screen.findByText(/Could not open your data/)).toBeTruthy();
+  const list = within(await screen.findByRole("list", { name: "Backups" }));
+  async function confirm() {
+    await user.click(list.getAllByRole("button", { name: "Restore" })[0]!);
+    await user.click(within(screen.getByRole("alertdialog", { name: /2 Jan 2030/ })).getByRole("button", { name: "Restore" }));
+  }
+  await confirm();
+  expect(await screen.findByText("Could not complete the backup operation.")).toBeTruthy();
+  expect(snapshot).toHaveBeenCalledTimes(1);
+  const success = vi.spyOn(toast, "success");
+  await confirm();
+  expect(await screen.findByRole("heading", { name: "Today", level: 1 })).toBeTruthy();
+  expect(success).toHaveBeenCalledExactlyOnceWith("Backup restored.", expect.anything());
+  expect(restoreBackup).toHaveBeenLastCalledWith("2030-01-02");
 });
 
 test("keyboard settings apply the theme immediately and retain it across mounts", async () => {

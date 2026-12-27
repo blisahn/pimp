@@ -1,14 +1,19 @@
 import { useI18n } from "@/lib/i18n";
+import { useState } from "react";
 import { Settings } from "lucide-react";
 import { useSettings } from "@/lib/settings";
+import { useApp } from "@/lib/state";
+import { Backups } from "./Backups";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
 
 export function SettingsDialog() {
   const { t } = useI18n();
   const { settings, update } = useSettings();
-  return <Dialog>
+  const { snapshot, loading, backupStatus, restoreBackup } = useApp();
+  const [open, setOpen] = useState(false);
+  return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger className="settings-trigger"><Settings size={18}/>{t.settings}</DialogTrigger>
-    <DialogContent aria-describedby={undefined}>
+    <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
       <DialogTitle>{t.settings}</DialogTitle>
       <fieldset className="flex gap-6">
         <legend className="mb-2 font-medium">{t.theme}</legend>
@@ -26,6 +31,11 @@ export function SettingsDialog() {
               onChange={() => update({ language })}/>{t.languages[language]}
           </label>)}
       </fieldset>
+      <Backups snapshot={snapshot} loadStatus={backupStatus} busy={loading} restore={async day => {
+        const restored = await restoreBackup(day);
+        if (restored) setOpen(false);
+        return restored;
+      }}/>
     </DialogContent>
   </Dialog>;
 }

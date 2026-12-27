@@ -2,11 +2,12 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
+use pimp_core::backup::{self, BackupStatus, DailyBackups};
 use pimp_core::error::Error;
 use pimp_core::model::{Action, Id, Snapshot};
 use pimp_core::store::Store;
@@ -15,18 +16,32 @@ use tauri::{Manager, State};
 /// Opened on first use, so a failure reaches the window and can be retried there.
 struct Db {
     folder: PathBuf,
-    store: Mutex<Option<Store>>,
+    state: Mutex<DbState>,
+}
+
+#[derive(Default)]
+struct DbState {
+    store: Option<Store>,
+    backups: DailyBackups,
+}
+
+impl DbState {
+    fn open(&mut self, folder: &Path, path: &Path) -> Result<&mut Store, Error> {
+        if self.store.is_none() {
+            std::fs::create_dir_all(folder)?;
+            self.store = Some(Store::open(path)?);
+        }
+        Ok(self.store.as_mut().expect("the store was just opened"))
+    }
 }
 
 impl Db {
-    fn with<T>(&self, run: impl FnOnce(&mut Store) -> Result<T, Error>) -> Result<T, Error> {
-        // Every write is one transaction, so a store left by a panic is still consistent.
-        let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
-        if store.is_none() {
-            std::fs::create_dir_all(&self.folder)?;
-            *store = Some(Store::open(self.folder.join("pimp.db"))?);
-        }
-        run(store.as_mut().expect("the store was just opened"))
+    fn with<T>(
+        &self,
+        run: impl FnOnce(&mut DbState, &Path) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        run(&mut state, &self.folder.join("pimp.db"))
     }
 }
 
@@ -39,12 +54,47 @@ fn local_zone() -> Tz {
 
 #[tauri::command(async)]
 fn snapshot(db: State<'_, Db>) -> Result<Snapshot, Error> {
-    db.with(|store| store.snapshot(Utc::now(), local_zone()))
+    db.with(|state, path| {
+        let snapshot = state
+            .open(&db.folder, path)?
+            .snapshot(Utc::now(), local_zone())?;
+        state.backups.after_snapshot(
+            state.store.as_ref().expect("the store was just opened"),
+            path,
+            &snapshot,
+        );
+        Ok(snapshot)
+    })
 }
 
 #[tauri::command(async)]
 fn apply(db: State<'_, Db>, action: Action) -> Result<Option<Id>, Error> {
-    db.with(|store| store.apply(action, Utc::now()))
+    db.with(|state, path| state.open(&db.folder, path)?.apply(action, Utc::now()))
+}
+
+#[tauri::command(async)]
+fn backup_status(db: State<'_, Db>) -> Result<BackupStatus, Error> {
+    db.with(|state, path| state.backups.status(path))
+}
+
+#[tauri::command(async)]
+fn restore_backup(db: State<'_, Db>, day: NaiveDate) -> Result<(), Error> {
+    db.with(|state, path| {
+        let was_open = state.store.is_some();
+        drop(state.store.take());
+        match backup::restore(path, day, Utc::now()) {
+            Ok(store) => {
+                state.store = Some(store);
+                Ok(())
+            }
+            Err(error) => {
+                if was_open {
+                    state.store = Store::open(path).ok();
+                }
+                Err(error)
+            }
+        }
+    })
 }
 
 fn main() {
@@ -61,11 +111,16 @@ fn main() {
             let folder = app.path().app_data_dir()?;
             app.manage(Db {
                 folder,
-                store: Mutex::new(None),
+                state: Mutex::default(),
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![snapshot, apply])
+        .invoke_handler(tauri::generate_handler![
+            snapshot,
+            apply,
+            backup_status,
+            restore_backup
+        ])
         .run(tauri::generate_context!())
         .expect("failed to start the app");
 }

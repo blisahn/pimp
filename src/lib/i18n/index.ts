@@ -16,6 +16,14 @@ function formatters(locale: string) {
     fullDate: format({ dateStyle: "full" }),
     weekday: format({ weekday: "long" }),
     shortWeekday: format({ weekday: "short" }),
+    fileSize: (bytes: number) => {
+      const large = bytes >= 1_000_000;
+      return new Intl.NumberFormat(locale, {
+        style: "unit",
+        unit: large ? "megabyte" : "kilobyte",
+        maximumFractionDigits: 1,
+      }).format(bytes / (large ? 1_000_000 : 1000));
+    },
   };
 }
 
