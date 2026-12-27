@@ -19,7 +19,8 @@ export function Projects({ health, setHealth, area, clear, add, open, selected }
   const { snapshot } = useApp();
   const { settings: { view, hideDone }, update } = useSettings();
   const areas = area ? [area] : snapshot.areas;
-  const projects = snapshot.projects.filter(p => (!area || p.area_id === area.id) && (!hideDone || p.health !== "done"));
+  const all = snapshot.projects.filter(p => !area || p.area_id === area.id);
+  const projects = all.filter(p => !hideDone || p.health !== "done");
   const visible = projects.filter(p => !health || p.health === health);
   const ids = new Set(visible.map(p => p.id));
   return <>
@@ -41,11 +42,11 @@ export function Projects({ health, setHealth, area, clear, add, open, selected }
         <Checkbox checked={hideDone} onCheckedChange={checked => update({ hideDone: checked === true })}/>Tamamlananları gizle
       </label>
     </div>
+    {!visible.length && <p>{all.length ? "Bu filtrelere uygun proje yok." : area ? "Bu alanda henüz proje yok." : "İlk projeni ekle."}</p>}
     {view === "list" && <ProjectList areas={areas} projects={visible} open={open} selected={selected}/>}
     {view === "board" && areas.map(a => <Columns key={a.id} area={a} visible={ids}
       projects={snapshot.projects.filter(p => p.area_id === a.id)} open={open}/>)}
     {view === "timeline" && <Timeline projects={visible} open={open}/>}
     {view === "calendar" && <Calendar panelOpen={selected !== undefined} projects={visible} open={open}/>}
-    {!visible.length && <p>{snapshot.projects.length ? "Bu filtrelere uygun proje yok." : "İlk projeni ekle."}</p>}
   </>;
 }

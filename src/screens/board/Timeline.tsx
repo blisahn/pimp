@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { dateText, labelColor } from "@/components/common";
 import { deadlineDay } from "@/lib/deadlines";
 import { projectFieldValues } from "@/lib/fields";
@@ -9,16 +9,22 @@ import { shift } from "./events";
 const duration = 12 * 7;
 const position = (day: number) => `${Math.max(0, Math.min(day, duration)) / duration * 100}%`;
 
-/** Places each label beside its marker, on the left near the right edge, without covering a neighbor. */
-function milestones(deadlines: Deadline[]) {
-  return deadlines.map((d, i) => {
-    const before = d.days_left - (deadlines[i - 1]?.days_left ?? 0);
-    const after = (deadlines[i + 1]?.days_left ?? duration) - d.days_left;
-    const flipped = i === deadlines.length - 1 && after < 21 && before > after;
-    // A flipped last label shares the gap with the label before it.
-    const shared = !flipped && i === deadlines.length - 2 && duration - deadlines[i + 1]!.days_left < 21;
+// Reserve a 20px slot for a diamond or a count. Merge adjacent collisions transitively.
+function milestones(deadlines: Deadline[], width: number) {
+  const groups: Deadline[][] = [];
+  for (const d of deadlines) {
+    const last = groups.at(-1);
+    if (last && (d.days_left - last.at(-1)!.days_left) * width < 20 * duration) last.push(d);
+    else groups.push([d]);
+  }
+  return groups.map((group, i) => {
+    const d = group[0]!;
+    const before = d.days_left - (groups[i - 1]?.[0]?.days_left ?? 0);
+    const after = (groups[i + 1]?.[0]?.days_left ?? duration) - d.days_left;
+    const flipped = i === groups.length - 1 && after < 21 && before > after;
+    const shared = i === groups.length - 2 && duration - groups[i + 1]![0]!.days_left < 21;
     const room = flipped ? (i ? before / 2 : before) : shared ? after / 2 : after;
-    return { d, flipped, room: `calc(${room / duration * 100}% - 12px)` };
+    return { d, group, flipped, room: `max(0px, calc(${room / duration * 100}% - 22px))` };
   });
 }
 
@@ -37,9 +43,20 @@ function Legend({ projects }: { projects: Project[] }) {
 
 export function Timeline({ projects, open }: { projects: Project[]; open: (id: Id) => void }) {
   const { snapshot: { areas, tasks, local_date: today } } = useApp();
+  const axis = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const node = axis.current!;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setWidth(entry.contentRect.width);
+    });
+    setWidth(node.getBoundingClientRect().width);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   const days = Array.from({ length: duration }, (_, i) => shift(today, i));
   return <div className="timeline">
-    <div className="time-row"><span>Proje</span><div className="weeks-axis">
+    <div className="time-row"><span>Proje</span><div ref={axis} className="weeks-axis">
       {[0, 14, 28, 42, 56, 70].map(i => <span key={i}>{i ? dateText(days[i]!).slice(0, -5) : "Bugün"}</span>)}
     </div></div>
     {[true, false].map(dated => {
@@ -68,17 +85,17 @@ export function Timeline({ projects, open }: { projects: Project[]; open: (id: I
                 <span className="time-bar" title={next.label}><span className="sr-only">{p.tasks_done}/{p.tasks_total}</span></span>
                 <span className={`time-label ${p.health}`}>{dateText(deadlineDay(next))}</span>
               </>}
-              {!!late.length && <span className="past late" title={late.map(d => d.label + " · " + dateText(deadlineDay(d))).join(", ")}>Gecikmiş ({late.length})
+              {p.health !== "done" && !!late.length && <span className="past late" title={late.map(d => d.label + " · " + dateText(deadlineDay(d))).join(", ")}>Gecikmiş ({late.length})
                 <span className="sr-only">{late.map(d => d.label + " · " + dateText(deadlineDay(d))).join(", ")}</span>
               </span>}
-              {milestones(dates.filter(d => d !== next && !d.passed && d.days_left >= 0 && d.days_left < duration))
-                .map(({ d, flipped, room }) => {
-                  const title = d.label + " · " + dateText(deadlineDay(d));
+              {milestones(dates.filter(d => d !== next && !d.passed && d.days_left >= 0 && d.days_left < duration), width)
+                .map(({ d, group, flipped, room }) => {
+                  const title = group.map(item => item.label + " · " + dateText(deadlineDay(item))).join(", ");
                   const at = position(d.days_left);
                   return <span key={d.id} role="img" aria-label={title} title={title}>
-                    <span className="milestone" style={{ left: at }}/>
+                    <span className="milestone" style={{ left: at }}>{group.length > 1 && group.length}</span>
                     <span className="milestone-label" style={{ maxWidth: room,
-                      ...(flipped ? { right: `calc(100% - ${at} + 9px)` } : { left: `calc(${at} + 9px)` }) }}>{title.slice(0, -5)}</span>
+                      ...(flipped ? { right: `calc(100% - ${at} + 12px)` } : { left: `calc(${at} + 12px)` }) }}>{group.length === 1 ? title.slice(0, -5) : title}</span>
                   </span>;
                 })}
               {tasks.map(t => {

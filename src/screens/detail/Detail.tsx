@@ -2,7 +2,9 @@ import { useState, type ReactNode } from "react";
 import { X, CalendarDays, ExternalLink, ListChecks, Link2, MessageCircle, Pencil, Plus, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
-import { ColorLabel, CompletionRing, TaskDate, TaskStar, DeadlineText, Progress, StagePill, Status, Tick, useCelebration } from "@/components/common";
+import { ColorLabel, CompletionRing, TaskDate, TaskStar, DeadlineText, Progress, Status, Tick, useCelebration } from "@/components/common";
+import { StageMenu } from "../board/ProjectList";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -62,17 +64,43 @@ function Row({ children, edit, name, ...remove }: {
   </div>;
 }
 
-function Tasks({ project: p }: { project: Project }) {
-  const { snapshot } = useApp();
+interface TaskProps {
+  project: Project;
+  drafts: Map<number, string>;
+}
+
+function Tasks({ project: p, drafts }: TaskProps) {
+  const { snapshot, apply, loading } = useApp();
+  const stage = snapshot.areas.find(a => a.id === p.area_id)?.stages.find(s => s.id === p.completion_stage);
+  const [title, setTitle] = useState(() => drafts.get(p.id) ?? "");
+  function updateTitle(value: string) {
+    if (value) drafts.set(p.id, value);
+    else drafts.delete(p.id);
+    setTitle(value);
+  }
   const [id, setId] = useState<number | null>();
   const celebrating = useCelebration(p.tasks_done, p.tasks_total);
   return <section className="panel">
     <header><h2><ListChecks/>Görevler</h2>
-      <Button variant="outline" onClick={() => setId(null)}><Plus/>Görev ekle</Button>
+      <Button variant="outline" onClick={() => setId(null)}><Plus/>Ayrıntılı ekle</Button>
     </header>
+    <form className="my-3" onSubmit={async e => {
+      e.preventDefault();
+      if (!title.trim() || loading) return;
+      const saved = await apply({ type: "save_task", title: title.trim(), id: null, priority: "normal",
+        due: null, notes: "", projects: [{ project_id: p.id, note: "" }] });
+      if (saved !== undefined) updateTitle("");
+    }}>
+      <Input placeholder="Görev ekle, Enter'a bas" aria-label="Görev ekle, Enter'a bas"
+        value={title} readOnly={loading} onChange={e => updateTitle(e.target.value)}/>
+    </form>
     {p.tasks_total > 0 && p.tasks_done === p.tasks_total ? <div className="tasks-complete">
       <CompletionRing done={p.tasks_done} total={p.tasks_total} label="Tamamlanan görevler" celebrating={celebrating}/>
-      <strong>Bu projenin tüm görevleri tamam!</strong>
+      <div><strong>Bu projenin tüm görevleri tamam!</strong>
+        {stage && <Button className="mt-2 h-auto min-h-8 whitespace-normal py-1.5" disabled={loading} onClick={() => void apply({
+          type: "move_project", id: p.id, stage_id: stage.id, index: 0,
+        })}>“{stage.name}” aşamasına taşı</Button>}
+      </div>
     </div> : <Progress project={p}/>}
     {p.tasks.map(link => {
       const t = snapshot.tasks.find(t => t.id === link.task_id)!;
@@ -121,7 +149,7 @@ function DatesAndLinks({ project: p }: { project: Project }) {
   </div>;
 }
 
-export function Detail({ project: p, back }: { project: Project; back: () => void }) {
+export function Detail({ project: p, back, drafts }: TaskProps & { back: () => void }) {
   const { snapshot } = useApp();
   const [editing, setEditing] = useState(false);
   const area = snapshot.areas.find(a => a.id === p.area_id)!;
@@ -132,7 +160,7 @@ export function Detail({ project: p, back }: { project: Project; back: () => voi
       <header><div><h1>{p.name}</h1>
         {(subtitle || colorLabel) && <div className="identity">{subtitle}<ColorLabel name={colorLabel}/></div>}
       </div><Button variant="outline" onClick={() => setEditing(true)}><Pencil/>Projeyi düzenle</Button></header>
-      <div className="identity"><Status health={p.health}/>{area.name} <StagePill stages={area.stages} id={p.stage_id}/></div>
+      <div className="identity"><Status health={p.health}/>{area.name} <StageMenu project={p}/></div>
       {!!otherValues.length && <dl className="grid gap-1">
         {otherValues.map(({ field, value }) => <div className="flex flex-wrap gap-x-2" key={field.id}>
           <dt className="font-semibold">{field.name}</dt><dd>{value}</dd>
@@ -143,7 +171,7 @@ export function Detail({ project: p, back }: { project: Project; back: () => voi
       </p>}
       {p.notes && <p>{p.notes}</p>}
     </section>
-    <Tasks project={p}/><DatesAndLinks project={p}/>
+    <Tasks project={p} drafts={drafts}/><DatesAndLinks project={p}/>
     <Remove name={p.name} back={back} action={{ type: "delete_project", id: p.id }}
       description="Yalnızca bu projeye bağlı görevler de silinecek. Diğer projelerde kullanılan görevler korunacak."/>
     {editing && <ProjectForm project={p} areaId={p.area_id} close={() => setEditing(false)}/>}

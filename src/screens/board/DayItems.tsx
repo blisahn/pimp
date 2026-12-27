@@ -63,6 +63,7 @@ export function DayItems({ items, height, day, selected, open }: Options & {
   items: DayItem[]; height: number; day: string;
 }) {
   const [expanded, expand] = useState(false);
+  const opening = useRef(false);
   useRefreshHold(expanded);
   const capacity = Math.max(0, Math.floor(height / 24));
   const count = items.length <= capacity ? items.length : Math.max(0, Math.floor((height - 22) / 24));
@@ -73,7 +74,7 @@ export function DayItems({ items, height, day, selected, open }: Options & {
   function render(item: DayItem, lines: Lines) {
     return "deadline" in item ?
       <EventButton key={item.deadline.id} entry={item} selected={selected} lines={lines}
-        open={id => { expand(false); open(id); }}/> :
+        open={id => { opening.current = expanded; expand(false); open(id); }}/> :
       <span key={"task" + item.id} className="calendar-task" title={item.title}>
         <ListChecks size={13}/><span className={lines > 1 ? "" : "truncate"}>{item.title}</span>
       </span>;
@@ -83,7 +84,10 @@ export function DayItems({ items, height, day, selected, open }: Options & {
     {count < items.length && <Popover open={expanded} onOpenChange={expand}>
       <PopoverTrigger className="more-events" data-selected={!!chosen && !count}
         aria-label={dateText(day) + " · +" + (items.length - count) + " daha"}>+{items.length - count} daha</PopoverTrigger>
-      <PopoverContent className="full-day" aria-label={dateText(day)}>
+      <PopoverContent onCloseAutoFocus={event => {
+        if (opening.current) event.preventDefault();
+        opening.current = false;
+      }} className="full-day" aria-label={dateText(day)}>
         <strong>{dateText(day)}</strong>
         {items.map(item => render(item, 3))}
       </PopoverContent>

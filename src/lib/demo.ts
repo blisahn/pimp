@@ -6,7 +6,7 @@ const completed = "2026-12-21T08:00:00Z";
 const shared = { task_id: 1, note: "" };
 const cv = { task_id: 2, note: "" };
 const base = {
-  area_id: 1, stage_id: 2, notes: "", waiting: "", links: [],
+  area_id: 1, stage_id: 2, completion_stage: null, notes: "", waiting: "", links: [],
 };
 const application = { label: "Başvuru", verified: true, passed: false };
 const dateOnly = { ...application, time: null, zone: null, local: null };

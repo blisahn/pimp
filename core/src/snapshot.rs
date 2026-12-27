@@ -91,6 +91,7 @@ impl Store {
                         tasks_done: 0,
                         tasks_total: 0,
                         next_task: None,
+                        completion_stage: None,
                         days_left: None,
                     },
                 );

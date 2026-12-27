@@ -790,6 +790,8 @@ test("sidebar creates, renames, and confirms deletion of areas until welcome ret
   const manager = () => within(screen.getByRole("dialog", { name: "Alanları yönet" }));
   await user.click(manager().getByRole("button", { name: "Yeni alan" }));
   expect(manager().getByRole("button", { name: "Oluştur" })).toHaveProperty("disabled", true);
+  expect(manager().getByRole("radio", { name: "Genel", checked: true })).toBeTruthy();
+  await user.click(manager().getByRole("radio", { name: "Başvuru" }));
   await user.type(manager().getByLabelText("Alan adı"), second.name);
   snapshot.mockResolvedValue({ ...demo, areas: [first, second] });
   apply.mockResolvedValueOnce(second.id);
@@ -922,12 +924,12 @@ test("list arrows preview only when open, while Escape dismisses the top layer f
   await user.keyboard("{ArrowUp}");
   expect(document.activeElement).toBe(first);
   expect(screen.getByRole("heading", { name: "Veri Bilimi" })).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: /Veri Bilimi aşaması/ }));
+  await user.click(within(screen.getByRole("list", { name: "Projeler" })).getByRole("button", { name: /Veri Bilimi aşaması/ }));
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("menu")).toBeNull();
   await user.click(screen.getByText("Projeyi düzenle"));
   await user.keyboard("{Control>}k{/Control}");
-  expect(screen.queryByText("Proje veya sayfa ara")).toBeNull();
+  expect(screen.queryByText("Proje, görev veya sayfa ara")).toBeNull();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByText("Paneli kapat")).toBeTruthy();
@@ -951,7 +953,7 @@ test("search uses Turkish casing across fields, project names and pages", async 
   await user.keyboard("{Escape}");
   expect(document.activeElement).toBe(trigger);
   await user.keyboard("{Control>}k{/Control}TASARIM");
-  expect(screen.getAllByRole("option")).toHaveLength(2);
+  expect(screen.getAllByRole("option")).toHaveLength(3);
   await user.keyboard("{ArrowUp}{Enter}");
   expect(screen.getByRole("heading", { name: "Kentsel Tasarım" })).toBeTruthy();
   await user.keyboard("{Control>}k{/Control}PROJELER{Enter}");
@@ -1342,4 +1344,184 @@ test("unchanged task values after toggling a project back close immediately", as
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("quick entry retains failed input, then saves only to this project and stays focused", async () => {
+  const user = await detail();
+  const input = screen.getByPlaceholderText("Görev ekle, Enter'a bas");
+  apply.mockRejectedValueOnce({ code: "invalid" });
+  await user.type(input, "  Belge  {Enter}");
+  expect(input).toHaveProperty("value", "  Belge  ");
+  await user.keyboard("{Enter}");
+  expect(apply).toHaveBeenCalledTimes(2);
+  expect(apply).toHaveBeenLastCalledWith({ type: "save_task", id: null, priority: "normal",
+    title: "Belge", notes: "", due: null, projects: [{ project_id: 1, note: "" }] });
+  expect(input).toHaveProperty("value", "");
+  expect(document.activeElement).toBe(input);
+  await user.click(screen.getByText("Ayrıntılı ekle"));
+  expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+test("unsaved quick entry follows its own project across panel changes", async () => {
+  const user = await detail();
+  const input = () => screen.getByPlaceholderText("Görev ekle, Enter'a bas");
+  await user.type(input(), "Taslak");
+  await user.click(screen.getByRole("button", { name: /^Yapay Zekâ,/ }));
+  expect(input()).toHaveProperty("value", "");
+  await user.click(screen.getByRole("button", { name: /^Veri Bilimi,/ }));
+  expect(input()).toHaveProperty("value", "Taslak");
+});
+
+test("panel uses the list menu and offers only the completion stage supplied by the core", async () => {
+  snapshot.mockResolvedValue({ ...demo, projects: demo.projects.map(p => p.id === 1 ?
+    { ...p, tasks_done: p.tasks_total, completion_stage: 4 } : p) });
+  const user = await detail();
+  const panel = within(screen.getByLabelText("Proje ayrıntıları"));
+  await user.click(panel.getByRole("button", { name: /Veri Bilimi aşaması/ }));
+  await user.click(screen.getByRole("menuitemradio", { name: "Gönderildi" }));
+  expect(apply).toHaveBeenCalledWith({ type: "move_project", id: 1, stage_id: 3, index: 0 });
+  snapshot.mockResolvedValue(demo);
+  await user.click(panel.getByText("“Sonuçlandı” aşamasına taşı"));
+  expect(apply).toHaveBeenLastCalledWith({ type: "move_project", id: 1, stage_id: 4, index: 0 });
+  expect(panel.queryByText(/aşamasına taşı/)).toBeNull();
+});
+
+test("search sorts tasks after pages and projects and chooses the first active link or first closed link", async () => {
+  snapshot.mockResolvedValue({ ...demo, tasks: demo.tasks.map(t => t.id === 2 ?
+    { ...t, title: "Proje son", project_ids: [8, 7] } : t.id === 3 ?
+    { ...t, title: "Proje ilk", project_ids: [7, 3, 1] } : t) });
+  const user = await home();
+  await user.keyboard("{Control>}k{/Control}");
+  const hits = screen.getAllByRole("option");
+  expect(hits[0]?.textContent).toContain("Sayfa");
+  expect(hits[3]?.textContent).toContain("Veri Bilimi");
+  expect(hits[11]?.textContent).toContain("Görev");
+  await user.keyboard("proje");
+  expect(screen.getAllByRole("option").map(el => el.querySelector("strong")?.textContent))
+    .toEqual(["Projeler", "Proje ilk", "Proje son"]);
+  await user.click(screen.getByRole("option", { name: /Görev · Çevre Mühendisliği, Yapay Zekâ, Veri Bilimi/ }));
+  expect(screen.getByRole("heading", { name: "Yapay Zekâ" })).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Paneli kapat")));
+  await user.keyboard("{Control>}k{/Control}proje son{Enter}");
+  expect(screen.getByRole("heading", { name: "Mimarlık" })).toBeTruthy();
+});
+
+test("search returns to its origin or focuses the chosen page heading", async () => {
+  const user = await home();
+  const trigger = screen.getByRole("button", { name: "Ara" });
+  await user.click(trigger);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  await user.keyboard("{Control>}k{/Control}projeler{Enter}");
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Tüm projeler" })));
+});
+
+test("overlay panel isolates the page, cycles focus and allows search and dialogs", async () => {
+  vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("1150"), addListener() {}, addEventListener() {}, removeEventListener() {} }));
+  const user = await detail();
+  expect(document.querySelectorAll(".rail[inert], main[inert]")).toHaveLength(2);
+  const close = screen.getByText("Paneli kapat");
+  await user.tab({ shift: true });
+  expect(document.activeElement).toBe(screen.getByText("Projeyi sil"));
+  await user.tab();
+  expect(document.activeElement).toBe(close);
+  const input = screen.getByPlaceholderText("Görev ekle, Enter'a bas");
+  await user.click(input);
+  await user.keyboard("{Control>}k{/Control}{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(input));
+  await user.click(screen.getByText("Projeyi düzenle"));
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await user.click(close);
+  expect(document.querySelector("[inert]")).toBeNull();
+  expect(document.activeElement?.classList.contains("project-name")).toBe(true);
+});
+
+test("a project opened from calendar overflow retains panel focus", async () => {
+  snapshot.mockResolvedValue({ ...demo, projects: demo.projects.map(p => p.id !== 2 ? p : {
+    ...p, deadlines: Array.from({ length: 9 }, (_, i) => ({ ...p.deadlines[0]!, id: i + 100, label: "Belge " + i })),
+  }) });
+  const user = await board();
+  await user.click(screen.getByRole("button", { name: /7 Oca 2027 · \+.* daha/ }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Belge 8/ }));
+  await user.click(screen.getByText("Projeyi aç"));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Paneli kapat")));
+});
+
+test("Welcome disables navigation and creates an editable general area", async () => {
+  snapshot.mockResolvedValue({ ...demo, areas: [], projects: [], tasks: [], today: emptyGroups, next_deadline: null });
+  const user = userEvent.setup();
+  render(<App/>);
+  const input = await screen.findByLabelText("Alan adı");
+  expect(input).toHaveProperty("value", "Yüksek Lisans");
+  expect(screen.getByRole("radio", { name: "Başvuru", checked: true })).toBeTruthy();
+  for (const button of within(screen.getByLabelText("Ana menü")).getAllByRole("button")) {
+    expect(button).toHaveProperty("disabled", true);
+    expect(button.hasAttribute("aria-current")).toBe(false);
+  }
+  await user.keyboard("{Control>}k{/Control}");
+  expect(screen.queryByRole("option")).toBeNull();
+  await user.keyboard("{Escape}");
+  await user.clear(input);
+  await user.type(input, "Atölye");
+  await user.click(screen.getByLabelText("Genel"));
+  await user.click(screen.getByText("Atölye alanını oluştur"));
+  expect(apply).toHaveBeenCalledWith({ type: "create_area", name: "Atölye", stages: [
+    { name: "Yapılacak", closed: false }, { name: "Devam ediyor", closed: false }, { name: "Tamamlandı", closed: true },
+  ] });
+});
+
+test("area changes clear unavailable health while keeping hide-done and distinguish empty areas", async () => {
+  const second = { ...demo.areas[0]!, id: 2, name: "Diğer" };
+  snapshot.mockResolvedValue({ ...demo, areas: [...demo.areas, second, { ...second, id: 3, name: "Boş" }],
+    projects: demo.projects.map(p => p.id === 1 ? { ...p, area_id: 2 } : p) });
+  const user = await projectPage();
+  await user.click(screen.getByLabelText("Tamamlananları gizle"));
+  await user.click(screen.getByRole("button", { name: /^Riskli/ }));
+  await user.click(screen.getByRole("button", { name: "Diğer" }));
+  expect(screen.getByRole("button", { name: /^Tümü/, pressed: true })).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "Tamamlananları gizle", checked: true })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Riskli/ }));
+  expect(screen.getByText("Bu filtrelere uygun proje yok.")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Boş" }));
+  for (const name of ["Liste", "Pano", "Takvim", "Çizelge"]) {
+    await user.click(screen.getByRole("button", { name }));
+    expect(screen.getByText("Bu alanda henüz proje yok.")).toBeTruthy();
+    expect(screen.queryByText("Bu filtrelere uygun proje yok.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Yeni proje" })).toBeTruthy();
+  }
+});
+
+test("closed projects omit next steps and late warnings, and nearby markers merge on resize", async () => {
+  let resize = (_width: number) => {};
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private callback: (entries: unknown[]) => void) {}
+    observe(node: Element) {
+      if (node.matches(".weeks-axis")) resize = width => this.callback([{ contentRect: { width } }]);
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  const later = demo.projects[2]!.deadlines[1]!;
+  snapshot.mockResolvedValue({ ...demo, projects: demo.projects.map(p => p.id === 7 ? { ...p, next_task: 1 } :
+    p.id === 3 ? { ...p, deadlines: [...p.deadlines, { ...later, id: 99, label: "Ek", days_left: 13, date: "2027-01-17" }] } : p) });
+  const user = await projectPage();
+  const row = screen.getByRole("button", { name: /^Çevre Mühendisliği,/ }).closest(".project-row")!;
+  expect(row.querySelector(".next-step")?.textContent).toBe("");
+  await user.click(screen.getByRole("button", { name: "Çizelge" }));
+  expect(screen.getByRole("button", { name: /^Çevre Mühendisliği/ }).querySelector(".past")).toBeNull();
+  act(() => resize(420));
+  const marker = screen.getByRole("img", { name: /Referans · .*Ek ·/ });
+  expect(marker.querySelector(".milestone")?.textContent).toBe("2");
+  expect(marker.querySelector(".milestone-label")?.textContent).toBe(marker.title);
+  act(() => resize(1000));
+  expect(screen.queryByRole("img", { name: /Referans · .*Ek ·/ })).toBeNull();
+  expect(screen.getByRole("img", { name: /^Ek ·/ })).toBeTruthy();
+});
+
+test("board lanes can shrink to fit four at desktop width and scroll below their minimum", () => {
+  const css = readFileSync("src/screens/board/board.css", "utf8");
+  expect(css).toMatch(/\.lanes \{[^}]*overflow: auto; gap: 12px/);
+  expect(css).toMatch(/\.lane \{ flex: 0 1 290px; min-width: 250px/);
+  expect(4 * 250 + 3 * 12).toBeLessThan(1400 - 216 - 40);
 });

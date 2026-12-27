@@ -720,3 +720,48 @@ fn area_names_use_turkish_case_and_allow_legacy_duplicates() {
         },
     );
 }
+
+#[test]
+fn completion_target_follows_stage_order_and_wraps_only_for_finished_tasks() {
+    let (mut db, area_id, start) = setup();
+    let p = create(&mut db, project(None, area_id, start, "Example"));
+    let target = |db: &Store| read(db).projects[0].completion_stage;
+    let t = create(&mut db, task(None, "Check", &[p]));
+    edit(&mut db, SetTaskDone { id: t, done: true });
+    assert_eq!(target(&db), None);
+    let closed = |name: &str| SaveStage {
+        id: None,
+        area_id,
+        name: name.into(),
+        closed: true,
+    };
+    let first = create(&mut db, closed("Submitted"));
+    let last = create(&mut db, closed("Accepted"));
+    let order = |stage_ids| ReorderStages { area_id, stage_ids };
+    assert_eq!(target(&db), Some(first));
+    edit(&mut db, order(vec![first, start, last]));
+    assert_eq!(target(&db), Some(last));
+    edit(&mut db, order(vec![first, last, start]));
+    assert_eq!(target(&db), Some(first));
+    edit(
+        &mut db,
+        MoveProject {
+            id: p,
+            stage_id: last,
+            index: 0,
+        },
+    );
+    assert_eq!(target(&db), None);
+    edit(
+        &mut db,
+        MoveProject {
+            id: p,
+            stage_id: start,
+            index: 0,
+        },
+    );
+    edit(&mut db, SetTaskDone { id: t, done: false });
+    assert_eq!(target(&db), None);
+    edit(&mut db, DeleteTask { id: t });
+    assert_eq!(target(&db), None);
+}

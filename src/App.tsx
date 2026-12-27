@@ -2,7 +2,7 @@ import { SettingsProvider, useSettings } from "@/lib/settings";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { Search, pages, pageIds, type Page } from "@/components/Search";
 import { motion, MotionConfig } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Plus, SearchIcon } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
@@ -28,7 +28,28 @@ function Shell() {
   const [search, showSearch] = useState(false);
   const origin = useRef<HTMLElement | null>(null);
   const lastFocus = useRef<HTMLElement | null>(null);
+  const drafts = useRef(new Map<Id, string>());
   const panel = useRef<HTMLElement>(null);
+  const [narrow, setNarrow] = useState(() => matchMedia("(width < 1150px)").matches);
+  const covered = narrow && !!project;
+  const restore = useRef(false);
+  useEffect(() => {
+    const media = matchMedia("(width < 1150px)");
+    const resize = () => setNarrow(media.matches);
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
+  }, []);
+  useLayoutEffect(() => {
+    if (covered && !panel.current?.contains(document.activeElement) && !document.querySelector('[role=dialog], [role=menu], [role=alertdialog]')) {
+      panel.current?.querySelector<HTMLElement>(".close-project")?.focus();
+    }
+    if (!project && restore.current) {
+      restore.current = false;
+      const target = origin.current;
+      if (target?.isConnected && !target.closest("[hidden]")) target.focus({ preventScroll: true });
+      else document.querySelector<HTMLElement>(".rail [aria-current]")?.focus();
+    }
+  }, [covered, project, id]);
   const counts = {
     today: today.starred.length + today.overdue.length + today.due_today.length, projects: projects.length,
     documents: tasks.filter(t => !t.done_at && t.project_ids.length > 1).length,
@@ -37,6 +58,9 @@ function Shell() {
   function navigate(next: Page, selected?: Id) {
     if (!visited.includes(next)) setVisited([...visited, next]);
     setPage(next);
+    if (selected !== areaId && health && !projects.some(p => (selected === undefined || p.area_id === selected) && p.health === health)) {
+      setHealth(null);
+    }
     filter(selected);
     showSearch(false);
     setId(undefined);
@@ -51,10 +75,8 @@ function Shell() {
     }
   }
   function close() {
+    restore.current = true;
     setId(undefined);
-    const target = origin.current;
-    if (target?.isConnected && !target.closest("[hidden]")) target.focus({ preventScroll: true });
-    else document.querySelector<HTMLElement>(".rail [aria-current]")?.focus();
   }
   useEffect(() => {
     if (areaId !== undefined && !area) filter(undefined);
@@ -76,12 +98,12 @@ function Shell() {
   return <div className="shell" onFocusCapture={e => {
     if (e.currentTarget.contains(e.target) && !panel.current?.contains(e.target)) lastFocus.current = e.target;
   }}>
-    <aside className="rail">
+    <aside className="rail" inert={covered}>
       <div className="brand"><span/>Projelerim</div>
       <button aria-label="Ara" aria-keyshortcuts="Control+k" onClick={() => showSearch(true)}><SearchIcon size={16}/>Ara<kbd>Ctrl K</kbd></button>
       <nav aria-label="Ana menü">
         {pageIds.map(key => <button key={key} aria-label={pages[key]} aria-describedby={"count-" + key}
-          aria-current={page === key && !area ? "page" : undefined} onClick={() => navigate(key)}>
+          disabled={!areas.length} aria-current={areas.length && page === key && !area ? "page" : undefined} onClick={() => navigate(key)}>
           {pages[key]}<small id={"count-" + key}>{counts[key]}</small>
         </button>)}
       </nav>
@@ -94,7 +116,7 @@ function Shell() {
       </nav>
       <SettingsDialog/>
     </aside>
-    <main>
+    <main inert={covered}>
       {!areas.length ? <Welcome start={create}/> : visited.map(key =>
         <motion.div className="page" key={key} hidden={page !== key} initial={{ opacity: 0 }} animate={{ opacity: Number(page === key) }}>
           {key === "today" ? <Today showLate={() => { navigate("projects"); setHealth("late"); }} open={open} add={add()}/> : key === "projects" ?
@@ -103,8 +125,17 @@ function Shell() {
         </motion.div>)}
     </main>
     {project && <motion.aside ref={panel} className="project-panel" aria-label="Proje ayrıntıları"
+      onKeyDown={event => {
+        if (!covered || event.key !== "Tab" || !event.currentTarget.contains(event.target as Node)) return;
+        const items = event.currentTarget.querySelectorAll<HTMLElement>('button:enabled:not([tabindex="-1"]), input:enabled:not([type=hidden]), a[href]');
+        const first = items[0], last = items[items.length - 1];
+        if (event.target === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        }
+      }}
       key={project.id} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }}>
-      <Detail project={project} back={close}/>
+      <Detail drafts={drafts.current} project={project} back={close}/>
     </motion.aside>}
     {creating !== undefined && <ProjectForm areaId={creating} close={() => create(undefined)} created={open}/>}
     {search && <Search open={open} navigate={navigate} close={() => showSearch(false)}/>}

@@ -3,12 +3,13 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { groups, useSettings, type Group } from "@/lib/settings";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useState, type ReactNode, type Ref } from "react";
-import { ChevronUp, ChevronDown, CalendarCheck, CalendarPlus, Clock3, GraduationCap, Plus, TriangleAlert, Trophy, Users } from "lucide-react";
+import { ChevronUp, ChevronDown, CalendarCheck, CalendarPlus, Clock3, GraduationCap, TriangleAlert, Trophy, Users } from "lucide-react";
 import { CompletionRing, dateText, TaskStar, TaskDate, Tick, useCelebration } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Id, Task } from "@/lib/model";
-import { defaultApplicationStages } from "@/lib/areas";
+import { AreaNameForm } from "./Areas";
+import { useDiscard } from "@/components/forms/useDiscard";
 import { useApp } from "@/lib/state";
 import { projectFieldValues } from "@/lib/fields";
 import { Timeline } from "../board/Timeline";
@@ -195,14 +196,10 @@ export function Today({ open, add, showLate }: { open: Open; add: ReactNode; sho
 }
 
 export function Welcome({ start }: { start: (id: Id) => void }) {
-  const { loading, apply } = useApp();
-  async function create() {
-    const id = await apply({ type: "create_area", name: "Yüksek Lisans", stages: defaultApplicationStages });
-    if (id != null) start(id);
-  }
+  const discard = useDiscard();
   return <div className="centered">
     <GraduationCap size={46} className="text-primary"/>
-    <h1>Hoş geldin!</h1><p>Yüksek lisans başvurularını tek yerde takip et.</p>
-    <Button size="lg" disabled={loading} onClick={create}><Plus/>Yüksek Lisans alanını oluştur</Button>
+    <h1>Hoş geldin!</h1><p>Projelerini ve görevlerini takip etmek için ilk alanını oluştur.</p>
+    <AreaNameForm {...discard} start={start}/>
   </div>;
 }

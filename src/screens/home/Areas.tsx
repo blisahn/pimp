@@ -8,27 +8,39 @@ import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { defaultApplicationStages } from "@/lib/areas";
+import { defaultApplicationStages, generalStages } from "@/lib/areas";
 import type { Action, Area, Id } from "@/lib/model";
 import { useApp } from "@/lib/state";
 import { Fields } from "./Fields";
 
-function AreaNameForm({ area, close, register, guard }: { area?: Area; close: () => void } & ReturnType<typeof useDiscard>) {
+export function AreaNameForm({ area, close, start, register, guard }: {
+  area?: Area; close?: () => void; start?: (id: Id) => void;
+} & ReturnType<typeof useDiscard>) {
   const { apply, loading } = useApp();
-  const [name, setName] = useState(area?.name ?? "");
-  return <form ref={register} onSubmit={async e => {
+  const [name, setName] = useState(area?.name ?? (start ? "Yüksek Lisans" : ""));
+  const [application, choose] = useState(!!start);
+  return <form className={start ? "grid w-full max-w-sm gap-3" : undefined} ref={register} onSubmit={async e => {
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) return;
     const action: Action = area
       ? { type: "rename_area", id: area.id, name: trimmed }
-      : { type: "create_area", name: trimmed, stages: defaultApplicationStages };
-    if (await apply(action) !== undefined) close();
+      : { type: "create_area", name: trimmed, stages: application ? defaultApplicationStages : generalStages };
+    const id = await apply(action);
+    if (id != null) start?.(id);
+    if (id !== undefined) close?.();
   }}>
     <label>Alan adı<Input name="name" autoFocus required value={name} onChange={e => setName(e.target.value)}/></label>
-    <footer>
-      <Button variant="outline" type="button" disabled={loading} onClick={() => guard(close)}>Vazgeç</Button>
-      <Button type="submit" disabled={loading || !name.trim()}>{area ? "Kaydet" : "Oluştur"}</Button>
+    {!area && <fieldset className="flex gap-4">
+      <legend>Aşamalar</legend>
+      <label className="check"><input type="radio" name="template" value="application" checked={application} onChange={() => choose(true)}/> Başvuru</label>
+      <label className="check"><input type="radio" name="template" value="general" checked={!application} onChange={() => choose(false)}/> Genel</label>
+    </fieldset>}
+    <footer className={start ? "text-center" : undefined}>
+      {close && <Button variant="outline" type="button" disabled={loading} onClick={() => guard(close)}>Vazgeç</Button>}
+      <Button type="submit" className="max-w-full" disabled={loading || !name.trim()}>
+        <span className="truncate">{area ? "Kaydet" : start && name.trim() ? name.trim() + " alanını oluştur" : "Oluştur"}</span>
+      </Button>
     </footer>
   </form>;
 }

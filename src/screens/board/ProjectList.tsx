@@ -8,7 +8,7 @@ import type { Area, Id, Project } from "@/lib/model";
 import { coloredField, projectFieldValues } from "@/lib/fields";
 import { useApp, useRefreshHold } from "@/lib/state";
 
-function StageMenu({ project: p }: { project: Project }) {
+export function StageMenu({ project: p }: { project: Project }) {
   const { snapshot, apply, loading } = useApp();
   const [open, setOpen] = useState(false);
   useRefreshHold(open);
@@ -73,7 +73,7 @@ function ProjectRow({ project: p, area, open, selected }: {
   const { snapshot } = useApp();
   const label = coloredField(area);
   const { subtitle, colorLabel } = projectFieldValues(area, p);
-  const next = snapshot.tasks.find(t => t.id === p.next_task);
+  const next = p.health !== "done" ? snapshot.tasks.find(t => t.id === p.next_task) : undefined;
   const markersId = "markers-" + p.id;
   const [health, Icon] = statuses[p.health];
   return <div role="listitem" className="project-row" onClick={event => {
@@ -94,7 +94,7 @@ function ProjectRow({ project: p, area, open, selected }: {
     </button>
     <span className="row-label">{label && colorLabel && <><span className="sr-only">{label.name}</span><ColorLabel name={colorLabel}/></>}</span>
     <StageMenu project={p}/>
-    <span className="next-step truncate" title={next?.title}>{next?.title ?? "Açık görev yok"}</span>
+    <span className="next-step truncate" title={next?.title}>{p.health !== "done" && (next?.title ?? "Açık görev yok")}</span>
     <Progress project={p}/><Countdown project={p}/>
   </div>;
 }

@@ -4,3 +4,9 @@ export const defaultApplicationStages = [
   { name: "Gönderildi", closed: true },
   { name: "Sonuçlandı", closed: true },
 ];
+
+export const generalStages = [
+  { name: "Yapılacak", closed: false },
+  { name: "Devam ediyor", closed: false },
+  { name: "Tamamlandı", closed: true },
+];

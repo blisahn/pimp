@@ -67,6 +67,7 @@ export interface Project {
   tasks_done: number;
   tasks_total: number;
   next_task: Id | null;
+  completion_stage: Id | null;
   days_left: number | null;
 }
 

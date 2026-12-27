@@ -103,6 +103,7 @@ pub struct Project {
     pub tasks_total: usize,
     /// First open task in `tasks`.
     pub next_task: Option<Id>,
+    pub completion_stage: Option<Id>,
     /// Days until the earliest deadline that has not passed, or else the latest passed one.
     pub days_left: Option<i64>,
 }

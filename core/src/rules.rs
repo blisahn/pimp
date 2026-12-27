@@ -35,12 +35,17 @@ pub(crate) fn derive(snapshot: &mut Snapshot, now: DateTime<Utc>, zone: Tz) {
             task.done_at.is_none() && task.due.is_some_and(|date| date < snapshot.local_date);
     }
     let tasks: HashMap<_, _> = snapshot.tasks.iter().map(|t| (t.id, t)).collect();
-    let stages: HashMap<_, _> = snapshot
-        .areas
-        .iter()
-        .flat_map(|a| &a.stages)
-        .map(|s| (s.id, s.closed))
-        .collect();
+    // Walk backwards so each open stage points to the next closed one, wrapping once.
+    let mut stages = HashMap::new();
+    for area in &snapshot.areas {
+        let mut target = area.stages.iter().find(|s| s.closed).map(|s| s.id);
+        for stage in area.stages.iter().rev() {
+            if stage.closed {
+                target = Some(stage.id);
+            }
+            stages.insert(stage.id, (stage.closed, target));
+        }
+    }
     for p in &mut snapshot.projects {
         for d in &mut p.deadlines {
             deadline(d, now, zone, snapshot.local_date);
@@ -65,7 +70,8 @@ pub(crate) fn derive(snapshot: &mut Snapshot, now: DateTime<Utc>, zone: Tz) {
             .first()
             .filter(|link| tasks[&link.task_id].done_at.is_none())
             .map(|link| link.task_id);
-        p.health = if stages[&p.stage_id] {
+        let (closed, target) = stages[&p.stage_id];
+        p.health = if closed {
             Health::Done
         } else if p.deadlines.iter().any(|d| d.passed) {
             Health::Late
@@ -74,6 +80,8 @@ pub(crate) fn derive(snapshot: &mut Snapshot, now: DateTime<Utc>, zone: Tz) {
         } else {
             Health::OnTrack
         };
+        p.completion_stage =
+            target.filter(|_| !closed && p.tasks_total > 0 && p.tasks_done == p.tasks_total);
     }
     snapshot
         .projects
