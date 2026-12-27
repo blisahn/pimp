@@ -8,7 +8,9 @@ to state/conversation.jsonl, which the tmux panes display.
 import argparse
 import fcntl
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -37,6 +39,8 @@ def prepare(agent, ref, keep):
     if not tree.exists():
         tree.parent.mkdir(exist_ok=True)
         git("worktree", "add", "--detach", str(tree), ref)
+    elif f"worktree {tree}" not in git("worktree", "list", "--porcelain").splitlines():
+        sys.exit(f"{tree} exists but is not a worktree of this repository.")
     elif not keep:
         if git("status", "--porcelain", cwd=tree):
             sys.exit(f"{tree} has uncommitted changes. Integrate or discard them first, "
@@ -52,7 +56,9 @@ def command(agent, prompt, thread, write):
         if thread:
             return ["codex", "exec", "resume", *options, thread, prompt]
         return ["codex", "exec", *options, prompt]
-    options = ["--output-format", "stream-json", "--sandbox", "--mode", "plan"]
+    # Plan mode denies every command when headless. The sandbox allows them, so agy can
+    # write inside its worktree; main() reports any change it leaves there.
+    options = ["--output-format", "stream-json", "--sandbox"]
     if thread:
         options += ["--conversation", thread]
     return ["agy", *options, "-p", prompt]
@@ -99,6 +105,14 @@ def read_agy(event, result):
     return ""
 
 
+def stop(process):
+    """Kill the agent and its children, which could otherwise keep the output open."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("agent", choices=["codex", "agy"])
@@ -137,8 +151,9 @@ def main():
         process = subprocess.Popen(command(args.agent, args.message, thread, args.write),
                                    cwd=tree, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=(STATE / f"{args.agent}.err").open("w"),
-                                   text=True, encoding="utf-8", errors="replace")
-        timer = threading.Timer(args.minutes * 60, process.kill)
+                                   text=True, encoding="utf-8", errors="replace",
+                                   start_new_session=True)
+        timer = threading.Timer(args.minutes * 60, stop, [process])
         timer.start()
         try:
             for line in process.stdout:
@@ -152,18 +167,21 @@ def main():
         finally:
             timer.cancel()
             if process.poll() is None:
-                process.kill()
+                stop(process)
         log.write("\n")
 
     if result["thread"]:
         thread_file.write_text(result["thread"])
-    if process.returncode != 0 or not result["done"]:
+    if process.returncode != 0 or not result["done"] or not result["reply"].strip():
         errors = (STATE / f"{args.agent}.err").read_text(errors="replace")[-1500:]
         problem = f"FAILED (exit {process.returncode}): {result['error'] or errors}"
         record(args.agent, "claude", problem)
         sys.exit(problem)
     record(args.agent, "claude", result["reply"])
     print(result["reply"])
+    changes = git("status", "--porcelain", cwd=tree)
+    if changes:
+        print(f"\nUncommitted changes in {tree}:\n{changes}")
 
 
 if __name__ == "__main__":

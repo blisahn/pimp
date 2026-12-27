@@ -31,9 +31,11 @@ def main():
     LOG.touch()
     print("\033[2mClaude ↔ Codex\033[0m\n", flush=True)
     with LOG.open(encoding="utf-8") as f:
-        for line in f.readlines()[-HISTORY:]:
+        lines = f.readlines()
+        # The last line may still be half written.
+        pending = lines.pop() if lines and not lines[-1].endswith("\n") else ""
+        for line in lines[-HISTORY:]:
             show(json.loads(line))
-        pending = ""
         while True:
             pending += f.readline()
             if pending.endswith("\n"):
