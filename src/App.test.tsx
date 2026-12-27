@@ -901,6 +901,13 @@ test("settings shows backup status and lets the user cancel a dated restore", as
   expect(restoreBackup).not.toHaveBeenCalled();
 });
 
+async function restoreFirstBackup(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  const backups = within(await screen.findByRole("list", { name: "Yedekler" }));
+  await user.click(backups.getAllByRole("button", { name: "Geri yükle" })[0]!);
+  await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Geri yükle" }));
+}
+
 test("restore reloads the data, closes a removed project, and dismisses undo", async () => {
   backupStatus.mockResolvedValue({ backups: sampleBackups, last_failure: false });
   const user = await detail();
@@ -912,11 +919,8 @@ test("restore reloads the data, closes a removed project, and dismisses undo", a
   const undo = completed.mock.calls[0]![1]?.action;
   if (!undo || typeof undo !== "object" || !("onClick" in undo)) throw new Error("Missing undo");
   const id = completed.mock.results[0]!.value;
-  await user.click(screen.getByRole("button", { name: "Ayarlar" }));
-  const backups = within(await screen.findByRole("list", { name: "Yedekler" }));
-  await user.click(backups.getAllByRole("button", { name: "Geri yükle" })[0]!);
   snapshot.mockResolvedValueOnce({ ...demo, projects: demo.projects.filter(project => project.name !== "Veri Bilimi") });
-  await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Geri yükle" }));
+  await restoreFirstBackup(user);
   expect(restoreBackup).toHaveBeenCalledExactlyOnceWith("2030-01-02");
   expect(snapshot).toHaveBeenCalledTimes(3);
   expect(await screen.findByText("Yedek geri yüklendi.")).toBeTruthy();
@@ -1541,6 +1545,10 @@ test("overlay panel isolates the page, cycles focus and allows search and dialog
   await user.click(screen.getByText("Projeyi düzenle"));
   expect(screen.getByRole("dialog")).toBeTruthy();
   await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement?.closest(".project-panel")).toBeTruthy());
+  await user.click(screen.getByText("Ayrıntılı ekle"));
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement?.closest(".project-panel")).toBeTruthy());
   await user.click(close);
   expect(document.querySelector("[inert]")).toBeNull();
   expect(document.activeElement?.classList.contains("project-name")).toBe(true);
@@ -1798,4 +1806,115 @@ test("an untouched first area uses the new language and a typed name survives th
       { name: "To do", closed: false }, { name: "In progress", closed: false }, { name: "Done", closed: true },
     ],
   });
+});
+
+test("failed restore keeps undo usable", async () => {
+  backupStatus.mockResolvedValue({ backups: sampleBackups, last_failure: false });
+  restoreBackup.mockRejectedValueOnce({ code: "backup" });
+  const user = await home();
+  const success = vi.spyOn(toast, "success");
+  const dismissed = vi.spyOn(toast, "dismiss");
+  await user.click(screen.getByRole("checkbox", { name: "Transkripti talep et" }));
+  const action = success.mock.calls[0]![1]?.action;
+  if (!action || typeof action !== "object" || !("onClick" in action)) throw new Error("Missing undo");
+  await restoreFirstBackup(user);
+  expect(dismissed).not.toHaveBeenCalledWith(success.mock.results[0]!.value);
+  await act(async () => action.onClick({} as React.MouseEvent<HTMLButtonElement>));
+  expect(apply).toHaveBeenLastCalledWith({ type: "set_task_done", id: 1, done: false });
+});
+
+test("restore clears all quick drafts and keeps the surviving project open", async () => {
+  backupStatus.mockResolvedValue({ backups: sampleBackups, last_failure: false });
+  const user = await detail();
+  const input = () => screen.getByPlaceholderText("Görev ekle, Enter'a bas");
+  await user.type(input(), "First");
+  await user.click(screen.getByRole("button", { name: /^Yapay Zekâ,/ }));
+  await user.type(input(), "Second");
+  await restoreFirstBackup(user);
+  expect(screen.getByRole("heading", { name: "Yapay Zekâ" })).toBeTruthy();
+  expect(input()).toHaveProperty("value", "");
+  await user.click(screen.getByRole("button", { name: /^Veri Bilimi,/ }));
+  expect(input()).toHaveProperty("value", "");
+});
+
+test("busy undo keeps the toast for a retry", async () => {
+  const user = await home();
+  const success = vi.spyOn(toast, "success");
+  await user.click(screen.getByRole("checkbox", { name: "Transkripti talep et" }));
+  const action = success.mock.calls[0]![1]?.action;
+  if (!action || typeof action !== "object" || !("onClick" in action)) throw new Error("Missing undo");
+  let finish!: () => void;
+  apply.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(null); }));
+  await user.click(screen.getByRole("button", { name: "Bugün için seç Portfolyoyu yükle" }));
+  const preventDefault = vi.fn();
+  action.onClick({ preventDefault } as unknown as React.MouseEvent<HTMLButtonElement>);
+  expect(preventDefault).toHaveBeenCalledOnce();
+  await act(async () => finish());
+  await act(async () => action.onClick({} as React.MouseEvent<HTMLButtonElement>));
+  expect(apply).toHaveBeenLastCalledWith({ type: "set_task_done", id: 1, done: false });
+});
+
+test("quick save clears the reopened panel input", async () => {
+  const user = await detail();
+  let finish!: () => void;
+  apply.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(10); }));
+  const input = () => screen.getByPlaceholderText("Görev ekle, Enter'a bas");
+  await user.type(input(), "Example{Enter}");
+  await user.click(screen.getByText("Paneli kapat"));
+  await user.click(screen.getByRole("button", { name: /^Veri Bilimi,/ }));
+  await act(async () => finish());
+  expect(input()).toHaveProperty("value", "");
+});
+
+test("discard checks drafts in another area", async () => {
+  snapshot.mockResolvedValue({ ...demo, areas: [...demo.areas, {
+    id: 2, name: "Other", fields: [{ id: 3, name: "Label", colored: false }],
+    stages: [{ id: 5, name: "First", closed: false }],
+  }] });
+  const user = await home();
+  await user.click(screen.getByRole("button", { name: "Yeni proje" }));
+  const choose = async (name: string) => {
+    await user.click(screen.getByRole("combobox", { name: "Alan" }));
+    await user.click(screen.getByRole("option", { name }));
+  };
+  await choose("Other");
+  await user.type(screen.getByLabelText("Label"), "Draft");
+  await choose("Yüksek Lisans");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("alertdialog")).toBeTruthy();
+});
+
+test.each(["area", "project"])("saving locks the %s form and failure preserves focus", async kind => {
+  const user = await home();
+  if (kind === "area") {
+    await user.click(screen.getByRole("button", { name: "Alanları yönet" }));
+    await user.click(screen.getByText("Yeni alan"));
+  } else {
+    await user.click(screen.getByRole("button", { name: "Yeni proje" }));
+  }
+  let fail!: () => void;
+  apply.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject({ code: "storage" }); }));
+  const input = screen.getByLabelText(kind === "area" ? "Alan adı" : "Proje adı");
+  await user.type(input, "Draft{Enter}");
+  expect(apply).toHaveBeenCalledTimes(1);
+  await user.keyboard("extra");
+  await act(async () => fail());
+  expect(input).toHaveProperty("value", "Draft");
+  expect(document.activeElement).toBe(input);
+  await user.keyboard("s");
+  expect(input).toHaveProperty("value", "Drafts");
+});
+
+test("a later field deletion dismisses the expired undo", async () => {
+  const user = await detail();
+  const success = vi.spyOn(toast, "success");
+  const dismissed = vi.spyOn(toast, "dismiss");
+  await user.click(screen.getByRole("button", { name: "Transkripti talep et kaydını sil" }));
+  apply.mockResolvedValueOnce(42);
+  await user.click(within(screen.getByRole("alertdialog")).getByText("Sil"));
+  await user.click(screen.getByRole("button", { name: "Alanları yönet" }));
+  await user.click(screen.getByRole("button", { name: "Yüksek Lisans bilgileri" }));
+  await user.click(screen.getByRole("button", { name: "Ülke sil" }));
+  await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Sil" }));
+  expect(dismissed).toHaveBeenCalledWith(success.mock.results[0]!.value);
 });

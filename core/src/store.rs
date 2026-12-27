@@ -57,8 +57,15 @@ impl Store {
             return Ok(None);
         }
         let deletion = crate::undo::Deletion::capture(&tx, &action)?;
+        let expires_undo = matches!(
+            action,
+            Action::DeleteArea { .. } | Action::DeleteStage { .. } | Action::DeleteField { .. }
+        );
         let id = apply(&tx, action, now)?;
         tx.commit()?;
+        if expires_undo {
+            self.deletion = None;
+        }
         if deletion.is_some() {
             self.token = NEXT_UNDO_TOKEN.fetch_add(1, Ordering::Relaxed);
             self.deletion = deletion;

@@ -79,22 +79,7 @@ fn backup_status(db: State<'_, Db>) -> Result<BackupStatus, Error> {
 
 #[tauri::command(async)]
 fn restore_backup(db: State<'_, Db>, day: NaiveDate) -> Result<(), Error> {
-    db.with(|state, path| {
-        let was_open = state.store.is_some();
-        drop(state.store.take());
-        match backup::restore(path, day, Utc::now()) {
-            Ok(store) => {
-                state.store = Some(store);
-                Ok(())
-            }
-            Err(error) => {
-                if was_open {
-                    state.store = Store::open(path).ok();
-                }
-                Err(error)
-            }
-        }
-    })
+    db.with(|state, path| backup::restore_store(&mut state.store, path, day, Utc::now()))
 }
 
 fn main() {

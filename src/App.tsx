@@ -30,7 +30,7 @@ function Shell() {
   const [search, showSearch] = useState(false);
   const origin = useRef<HTMLElement | null>(null);
   const lastFocus = useRef<HTMLElement | null>(null);
-  const drafts = useRef(new Map<Id, string>());
+  const [drafts, setDrafts] = useState<Record<Id, string>>({});
   const panel = useRef<HTMLElement>(null);
   const [narrow, setNarrow] = useState(() => matchMedia("(width < 1150px)").matches);
   const covered = narrow && !!project;
@@ -116,7 +116,7 @@ function Shell() {
           <span className="truncate">{a.name}</span><small id={"area-" + a.id}>{projects.filter(p => p.area_id === a.id).length}</small>
         </button>)}
       </nav>
-      <SettingsDialog/>
+      <SettingsDialog onRestored={() => setDrafts({})}/>
     </aside>
     <main inert={covered}>
       {!areas.length ? <Welcome start={create}/> : visited.map(key =>
@@ -137,7 +137,8 @@ function Shell() {
         }
       }}
       key={project.id} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }}>
-      <Detail drafts={drafts.current} project={project} back={close}/>
+      <Detail project={project} back={close} title={drafts[project.id] ?? ""}
+        updateTitle={value => setDrafts(previous => ({ ...previous, [project.id]: value }))}/>
     </motion.aside>}
     {creating !== undefined && <ProjectForm areaId={creating} close={() => create(undefined)} created={open}/>}
     {search && <Search open={open} navigate={navigate} close={() => showSearch(false)}/>}

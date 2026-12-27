@@ -1,6 +1,6 @@
 use crate::{Error, Result, model::Id, store::insert_field};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
-use std::{collections::BTreeMap, fs::OpenOptions, path::Path};
+use std::{collections::BTreeMap, path::Path};
 
 pub(crate) const VERSION: i64 = 3;
 pub(crate) const INSTITUTION_FIELD: &str = "Üniversite";
@@ -59,7 +59,7 @@ fn backup(path: &Path, version: i64) -> Result<()> {
         let destination = target
             .to_str()
             .ok_or(Error::Invalid("Invalid backup path."))?;
-        match OpenOptions::new().write(true).create_new(true).open(target) {
+        match crate::backup::create_private(target) {
             Ok(file) => drop(file),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 number += 1;

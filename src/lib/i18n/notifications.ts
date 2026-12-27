@@ -7,6 +7,7 @@ type ShowToast = (t: Messages, id?: ToastId) => ToastId;
 
 const notifications = new Map<ToastId, ShowToast>();
 const undoNotifications = new Set<ToastId>();
+let deletionToast: ToastId | undefined;
 
 function activeNotifications() {
   const ids = new Set(toast.getToasts().map(item => item.id));
@@ -34,14 +35,26 @@ export function notifySuccess(message: (t: Messages) => string) {
   return show((t, id) => toast.success(message(t), { id }));
 }
 
-export function notifyWithUndo(message: (t: Messages) => string, onClick: () => void) {
+export function notifyWithUndo(message: (t: Messages) => string, onClick: React.MouseEventHandler<HTMLButtonElement>) {
   const undoId = show((t, id) => toast.success(message(t), {
     id,
     duration: 8000,
-    action: { label: t.undo, onClick: () => { if (undoNotifications.has(undoId)) onClick(); } },
+    action: { label: t.undo, onClick: event => { if (undoNotifications.has(undoId)) onClick(event); } },
   }));
   undoNotifications.add(undoId);
   return undoId;
+}
+
+export function notifyDeletion(name: string, undo: React.MouseEventHandler<HTMLButtonElement>) {
+  deletionToast = notifyWithUndo(t => t.deleted(name), undo);
+}
+
+export function dismissDeletionUndo() {
+  if (deletionToast !== undefined && undoNotifications.delete(deletionToast)) {
+    notifications.delete(deletionToast);
+    toast.dismiss(deletionToast);
+  }
+  deletionToast = undefined;
 }
 
 export function dismissUndoNotifications() {

@@ -6,7 +6,7 @@ import { useApp } from "@/lib/state";
 import { Backups } from "./Backups";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
 
-export function SettingsDialog() {
+export function SettingsDialog({ onRestored }: { onRestored: () => void }) {
   const { t } = useI18n();
   const { settings, update } = useSettings();
   const { snapshot, loading, backupStatus, restoreBackup } = useApp();
@@ -43,7 +43,7 @@ export function SettingsDialog() {
       </fieldset>
       <Backups snapshot={snapshot} loadStatus={backupStatus} busy={loading} restore={async day => {
         const restored = await restoreBackup(day);
-        if (restored) setOpen(false);
+        if (restored) { onRestored(); setOpen(false); }
         return restored;
       }}/>
     </DialogContent>

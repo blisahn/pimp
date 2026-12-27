@@ -104,7 +104,16 @@ fn upgrades_v1_and_keeps_a_versioned_backup() {
         .column_count();
     assert_eq!(columns, 6);
     assert_eq!(fs::read_to_string(existing).unwrap(), "Existing backup");
-    let backup = Connection::open(dir.path().join("sample.db.v1.bak.1")).unwrap();
+    let backup_path = dir.path().join("sample.db.v1.bak.1");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&backup_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let backup = Connection::open(backup_path).unwrap();
     assert_eq!(version(&backup), 1);
     counts(&backup);
     assert_eq!(

@@ -765,3 +765,37 @@ fn completion_target_follows_stage_order_and_wraps_only_for_finished_tasks() {
     edit(&mut db, DeleteTask { id: t });
     assert_eq!(target(&db), None);
 }
+
+#[test]
+fn unrelated_area_stage_and_field_deletions_expire_undo() {
+    let (mut db, a, s) = setup();
+    let other = create(&mut db, area("Other", &["Ready"]));
+    let stage = create(
+        &mut db,
+        SaveStage {
+            id: None,
+            area_id: a,
+            name: "Extra".into(),
+            closed: false,
+        },
+    );
+    let field = create(
+        &mut db,
+        SaveField {
+            id: None,
+            area_id: a,
+            name: "Extra".into(),
+            colored: false,
+        },
+    );
+    for action in [
+        DeleteArea { id: other },
+        DeleteStage { id: stage },
+        DeleteField { id: field },
+    ] {
+        let id = create(&mut db, project(None, a, s, "Sample"));
+        let token = create(&mut db, DeleteProject { id });
+        edit(&mut db, action);
+        reject(&mut db, UndoDelete { token }, "not_found");
+    }
+}

@@ -2,8 +2,7 @@ import { useI18n } from "@/lib/i18n";
 import { useState, type ReactNode } from "react";
 import { X, CalendarDays, ExternalLink, ListChecks, Link2, MessageCircle, Pencil, Plus, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { notifyError, notifyWithUndo } from "@/lib/i18n/notifications";
-import { toast } from "sonner";
+import { notifyError, notifyDeletion } from "@/lib/i18n/notifications";
 import { ColorLabel, CompletionRing, TaskDate, TaskStar, DeadlineText, Progress, Status, Tick, useCelebration } from "@/components/common";
 import { StageMenu } from "../board/ProjectList";
 import { Input } from "@/components/ui/input";
@@ -17,14 +16,11 @@ import { useApp } from "@/lib/state";
 import type { Action, Project } from "@/lib/model";
 import { DeadlineForm, LinkForm, ProjectForm, TaskForm } from "@/components/forms/Forms";
 
-// A fresh toast gets its own full timeout even after two quick deletions.
-let deletionToast: string | number | undefined;
-
 function Remove({ name, description, action, back }: {
   name: string; description: string; action: Action; back?: () => void;
 }) {
   const { t } = useI18n();
-  const { loading, apply } = useApp();
+  const { loading, apply, undo } = useApp();
   const [open, setOpen] = useState(false);
   return <AlertDialog open={open} onOpenChange={setOpen}>
     <AlertDialogTrigger asChild>
@@ -41,11 +37,7 @@ function Remove({ name, description, action, back }: {
         <Button variant="destructive" disabled={loading} onClick={async () => {
           const token = await apply(action);
           if (token !== undefined) {
-            if (token !== null) {
-              if (deletionToast !== undefined) toast.dismiss(deletionToast);
-              deletionToast = notifyWithUndo(t => t.deleted(name),
-                () => { void apply({ type: "undo_delete", token }); });
-            }
+            if (token !== null) notifyDeletion(name, undo({ type: "undo_delete", token }));
             setOpen(false);
             back?.();
           }
@@ -68,19 +60,14 @@ function Row({ children, edit, name, ...remove }: {
 
 interface TaskProps {
   project: Project;
-  drafts: Map<number, string>;
+  title: string;
+  updateTitle: (value: string) => void;
 }
 
-function Tasks({ project: p, drafts }: TaskProps) {
+function Tasks({ project: p, title, updateTitle }: TaskProps) {
   const { t } = useI18n();
   const { snapshot, apply, loading } = useApp();
   const stage = snapshot.areas.find(a => a.id === p.area_id)?.stages.find(s => s.id === p.completion_stage);
-  const [title, setTitle] = useState(() => drafts.get(p.id) ?? "");
-  function updateTitle(value: string) {
-    if (value) drafts.set(p.id, value);
-    else drafts.delete(p.id);
-    setTitle(value);
-  }
   const [id, setId] = useState<number | null>();
   const celebrating = useCelebration(p.tasks_done, p.tasks_total);
   return <section className="panel">
@@ -153,7 +140,7 @@ function DatesAndLinks({ project: p }: { project: Project }) {
   </div>;
 }
 
-export function Detail({ project: p, back, drafts }: TaskProps & { back: () => void }) {
+export function Detail({ project: p, back, title, updateTitle }: TaskProps & { back: () => void }) {
   const { t } = useI18n();
   const { snapshot } = useApp();
   const [editing, setEditing] = useState(false);
@@ -176,7 +163,7 @@ export function Detail({ project: p, back, drafts }: TaskProps & { back: () => v
       </p>}
       {p.notes && <p>{p.notes}</p>}
     </section>
-    <Tasks project={p} drafts={drafts}/><DatesAndLinks project={p}/>
+    <Tasks project={p} title={title} updateTitle={updateTitle}/><DatesAndLinks project={p}/>
     <Remove name={p.name} back={back} action={{ type: "delete_project", id: p.id }}
       description={t.deleteProjectHelp}/>
     {editing && <ProjectForm project={p} areaId={p.area_id} close={() => setEditing(false)}/>}

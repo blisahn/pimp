@@ -1,6 +1,6 @@
 import { useI18n } from "@/lib/i18n";
 import { useDiscard } from "./useDiscard";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { StagePill } from "@/components/common";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
@@ -26,20 +26,37 @@ export function Editor({ title, children, action, close, created, disabled }: Fo
   const { t } = useI18n();
   const { apply, loading } = useApp();
   const { register, guard, confirmation } = useDiscard();
+  const [opener] = useState(() => document.activeElement);
+  const focusBeforeSave = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!loading && focusBeforeSave.current) {
+      focusBeforeSave.current.focus({ preventScroll: true });
+      focusBeforeSave.current = null;
+    }
+  }, [loading]);
   return <Dialog open onOpenChange={open => { if (!open && !loading) guard(close); }}>
-    <DialogContent aria-describedby={undefined} showCloseButton={false} className="editor">
+    <DialogContent aria-describedby={undefined} showCloseButton={false} className="editor" onCloseAutoFocus={event => {
+      const target = opener instanceof HTMLElement && opener.isConnected && opener.closest(".project-panel")
+        ? opener : document.querySelector<HTMLElement>("main[inert] ~ .project-panel .close-project");
+      if (target) {
+        event.preventDefault();
+        target.focus();
+      }
+    }}>
       <DialogTitle>{title}</DialogTitle>
       <form ref={register} onSubmit={async e => {
         e.preventDefault();
+        if (loading) return;
         const next = action(new FormData(e.currentTarget));
         if (!next) return;
+        focusBeforeSave.current = document.activeElement as HTMLElement;
         const id = await apply(next);
         if (id !== undefined) {
           close();
           if (id !== null) created?.(id);
         }
       }}>
-        {children}
+        <fieldset className="contents" disabled={loading} inert={loading}>{children}</fieldset>
         <footer>
           <Button variant="outline" disabled={loading} type="button" onClick={() => guard(close)}>{t.cancel}</Button>
           <Button disabled={loading || disabled} type="submit">{t.save}</Button>
@@ -73,6 +90,7 @@ export function ProjectForm({ project: p, areaId, stageId, ...props }: FormProps
     <SelectField label={t.area} name="area" value={String(area)} disabled={!!p || snapshot.areas.length === 1}
       onValueChange={value => setArea(Number(value))}
       options={snapshot.areas.map(a => ({ value: String(a.id), label: a.name }))}/>
+    <input type="hidden" name="fieldDrafts" value={JSON.stringify(Object.entries(values).filter(([, value]) => value))}/>
     {!!fields.length && <div className="pair">
       {fields.map(({ id, name }) => <label key={id}>{name}<Input name={`field-${id}`} value={values[id] ?? ""}
         onChange={e => setValues({ ...values, [id]: e.target.value })}/></label>)}

@@ -276,9 +276,23 @@ fn stale_wal_is_never_applied_to_the_restored_copy() {
     fs::write(&path, base).unwrap();
     fs::write(&wal, stale_wal).unwrap();
     fs::write(shm, stale_shm).unwrap();
+    // Inspect the inode that was live just before the atomic replacement.
+    let old = dir.path().join("old.db");
+    fs::hard_link(&path, &old).unwrap();
     let restored = backup::restore(&path, day(1), NOW).unwrap();
     assert_eq!(areas(&restored), ["Sample area"]);
     assert_eq!(fs::metadata(wal).unwrap().len(), 0);
+    let old = Connection::open(old).unwrap();
+    assert_eq!(
+        old.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0))
+            .unwrap(),
+        "delete"
+    );
+    assert_eq!(
+        old.query_row("SELECT count(*) FROM areas", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
     let saved = saved(dir.path());
     assert!(areas(&Store::open(&saved[0]).unwrap()).contains(&"Only in the old WAL".to_string()));
 }
@@ -312,5 +326,112 @@ fn an_undo_token_from_before_restore_cannot_undo_a_later_deletion() {
     );
     restored
         .apply(Action::UndoDelete { token: new_token }, NOW)
+        .unwrap();
+}
+
+#[test]
+fn clock_rollback_keeps_the_new_daily_copy() {
+    let (dir, store) = fixture();
+    let path = dir.path().join("pimp.db");
+    for n in (1..=15).rev() {
+        store.backup_daily(&path, day(n)).unwrap();
+    }
+    assert!(daily(dir.path(), 1).exists());
+    assert!(!daily(dir.path(), 2).exists());
+    assert_eq!(
+        DailyBackups::default().status(&path).unwrap().backups.len(),
+        14
+    );
+}
+
+#[test]
+fn clock_rollback_keeps_the_new_before_restore_copy() {
+    let (dir, store) = fixture();
+    let path = dir.path().join("pimp.db");
+    store.backup_daily(&path, day(1)).unwrap();
+    drop(store);
+    for seconds in (0..=5).rev() {
+        backup::restore(&path, day(1), NOW + TimeDelta::seconds(seconds)).unwrap();
+    }
+    assert!(
+        dir.path()
+            .join("backups/before-restore-19700101T000000.000000000Z.db")
+            .exists()
+    );
+    assert_eq!(saved(dir.path()).len(), 5);
+}
+
+#[test]
+fn rejects_foreign_key_violations() {
+    let (dir, store) = fixture();
+    let path = dir.path().join("pimp.db");
+    store.backup_daily(&path, day(1)).unwrap();
+    drop(store);
+    // The snapshot's inner join would silently omit this project.
+    Connection::open(daily(dir.path(), 1))
+        .unwrap()
+        .execute_batch(
+            "PRAGMA foreign_keys=OFF; INSERT INTO projects VALUES(1,99,0,'Example','','');",
+        )
+        .unwrap();
+    assert!(backup::restore(&path, day(1), NOW).is_err());
+    assert!(saved(dir.path()).is_empty());
+}
+
+#[test]
+fn restores_rows_from_the_daily_wal() {
+    let (dir, store) = fixture();
+    let path = dir.path().join("pimp.db");
+    store.backup_daily(&path, day(1)).unwrap();
+    drop(store);
+    let mut source = Store::open(daily(dir.path(), 1)).unwrap();
+    add_area(&mut source, "Only in the daily WAL");
+    let restored = backup::restore(&path, day(1), NOW).unwrap();
+    assert_eq!(areas(&restored), areas(&source));
+}
+
+#[cfg(unix)]
+#[test]
+fn existing_daily_retries_failed_pruning() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, store) = fixture();
+    let path = dir.path().join("pimp.db");
+    store.backup_daily(&path, day(15)).unwrap();
+    for n in 1..15 {
+        fs::write(daily(dir.path(), n), "Old").unwrap();
+    }
+    let folder = dir.path().join("backups");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let mut backups = DailyBackups::default();
+    let mut snapshot = store.snapshot(NOW, chrono_tz::UTC).unwrap();
+    snapshot.local_date = day(15);
+    backups.after_snapshot(&store, &path, &snapshot);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    // Privileged users can prune even in a read-only directory.
+    assert!(backups.status(&path).unwrap().last_failure || !daily(dir.path(), 1).exists());
+    store.backup_daily(&path, day(15)).unwrap();
+    assert!(!daily(dir.path(), 1).exists());
+    assert!(daily(dir.path(), 15).exists());
+}
+
+#[test]
+fn validation_failure_preserves_open_store_and_undo() {
+    let (dir, mut store) = fixture();
+    let path = dir.path().join("pimp.db");
+    store.backup_daily(&path, day(1)).unwrap();
+    fs::write(daily(dir.path(), 1), "Damaged").unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute("INSERT INTO projects VALUES (1,1,0,'Example','','')", [])
+        .unwrap();
+    let token = store
+        .apply(Action::DeleteProject { id: 1 }, NOW)
+        .unwrap()
+        .unwrap();
+    let mut current = Some(store);
+    assert!(backup::restore_store(&mut current, &path, day(1), NOW).is_err());
+    current
+        .unwrap()
+        .apply(Action::UndoDelete { token }, NOW)
         .unwrap();
 }

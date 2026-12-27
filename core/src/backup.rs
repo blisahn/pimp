@@ -137,26 +137,53 @@ fn write_daily(db: &Connection, path: &Path, day: NaiveDate) -> BackupResult<()>
     }
     let destination = folder.join(name);
     match fs::symlink_metadata(&destination) {
-        Ok(metadata) if metadata.is_file() => return Ok(()),
+        Ok(metadata) if metadata.is_file() => {}
         Ok(_) => return Err("Backup destination is occupied.".into()),
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-    }
-    fs::create_dir_all(&folder)?;
-    let temporary = tempfile::NamedTempFile::new_in(&folder)?;
-    vacuum(db, temporary.path())?;
-    match temporary.persist_noclobber(&destination) {
-        Ok(_) => {}
-        Err(error) if error.error.kind() == ErrorKind::AlreadyExists && destination.is_file() => {
-            return Ok(());
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            fs::create_dir_all(&folder)?;
+            let temporary = tempfile::NamedTempFile::new_in(&folder)?;
+            vacuum(db, temporary.path())?;
+            match temporary.persist_noclobber(&destination) {
+                Ok(_) => {}
+                Err(error)
+                    if error.error.kind() == ErrorKind::AlreadyExists && destination.is_file() => {}
+                Err(error) => return Err(error.into()),
+            }
         }
         Err(error) => return Err(error.into()),
     }
-    for (_, old) in matching_files(&folder, daily_day)?
+    sync_dir(&folder)?;
+    prune(&folder, daily_day, DAILY_LIMIT, &destination)
+}
+
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    File::open(dir)?.sync_all()?;
+    #[cfg(test)]
+    tests::ON_SYNC.with_borrow_mut(|hook| hook(dir))?;
+    Ok(())
+}
+
+fn remove_copy(path: &Path) -> io::Result<()> {
+    remove_if_present(path)?;
+    for suffix in SIDECARS {
+        remove_if_present(&sidecar(path, suffix))?;
+    }
+    Ok(())
+}
+
+fn prune<T: Ord>(
+    folder: &Path,
+    parse: impl Fn(&str) -> Option<T>,
+    limit: usize,
+    keep: &Path,
+) -> BackupResult<()> {
+    for (_, old) in matching_files(folder, parse)?
         .into_iter()
-        .skip(DAILY_LIMIT)
+        .filter(|(_, path)| path != keep)
+        .skip(limit - 1)
     {
-        remove_if_present(&old)?;
+        remove_copy(&old)?;
     }
     Ok(())
 }
@@ -174,14 +201,16 @@ fn vacuum(db: &Connection, destination: &Path) -> BackupResult<()> {
 fn check(db: &Connection) -> BackupResult<()> {
     let integrity: String = db.pragma_query_value(None, "integrity_check", |r| r.get(0))?;
     let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if integrity != "ok" || !(1..=migration::VERSION).contains(&version) {
+    if integrity != "ok"
+        || !(1..=migration::VERSION).contains(&version)
+        || db.prepare("PRAGMA foreign_key_check")?.exists([])?
+    {
         return Err("Invalid or unsupported backup database.".into());
     }
     Ok(())
 }
 
-fn copy(source: &Path, destination: &Path) -> io::Result<()> {
-    let mut input = File::open(source)?;
+pub(crate) fn create_private(path: &Path) -> io::Result<File> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -189,7 +218,12 @@ fn copy(source: &Path, destination: &Path) -> io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut output = options.open(destination)?;
+    options.open(path)
+}
+
+fn copy(source: &Path, destination: &Path) -> io::Result<()> {
+    let mut input = File::open(source)?;
+    let mut output = create_private(destination)?;
     io::copy(&mut input, &mut output)?;
     output.sync_all()
 }
@@ -207,9 +241,9 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
     }
 }
 
-fn save_current(path: &Path, now: DateTime<Utc>) -> BackupResult<()> {
+fn save_current(path: &Path, now: DateTime<Utc>) -> BackupResult<Option<PathBuf>> {
     match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
         Ok(metadata) if !metadata.is_file() => return Err("Database path is occupied.".into()),
         Ok(_) => {}
@@ -262,24 +296,62 @@ fn save_current(path: &Path, now: DateTime<Utc>) -> BackupResult<()> {
         }
         return Err(error.into());
     }
-    for (_, old) in matching_files(&folder, restore_timestamp)?
-        .into_iter()
-        .skip(BEFORE_RESTORE_LIMIT)
-    {
-        remove_if_present(&old)?;
-        for suffix in SIDECARS {
-            remove_if_present(&sidecar(&old, suffix))?;
-        }
+    Ok(Some(destination))
+}
+
+fn fold_wal(db: &Connection) -> BackupResult<()> {
+    let checkpoint: (i64, i64, i64) =
+        db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+    // A successful truncate leaves zero frames. Outside WAL mode SQLite returns -1.
+    if !matches!(checkpoint, (0, 0, 0) | (0, -1, -1)) {
+        return Err("Could not checkpoint the database.".into());
+    }
+    let mode: String = db.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
+    if mode != "delete" {
+        return Err("Could not leave WAL mode.".into());
     }
     Ok(())
 }
 
-/// All connections to the live database must be closed until this returns.
-pub fn restore(path: &Path, day: NaiveDate, now: DateTime<Utc>) -> Result<Store> {
-    restore_closed(path, day, now).map_err(Error::BackupOperation)
+fn data_dir(path: &Path) -> &Path {
+    path.parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
 }
 
-fn restore_closed(path: &Path, day: NaiveDate, now: DateTime<Utc>) -> BackupResult<Store> {
+/// All connections to the live database must be closed until this returns.
+pub fn restore(path: &Path, day: NaiveDate, now: DateTime<Utc>) -> Result<Store> {
+    let staging = prepare(path, day, now).map_err(Error::BackupOperation)?;
+    swap(path, staging, now).map_err(Error::BackupOperation)
+}
+
+/// Keep the open store and its undo token until validation has succeeded.
+pub fn restore_store(
+    current: &mut Option<Store>,
+    path: &Path,
+    day: NaiveDate,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let staging = prepare(path, day, now).map_err(Error::BackupOperation)?;
+    let was_open = current.is_some();
+    drop(current.take());
+    match swap(path, staging, now) {
+        Ok(store) => {
+            *current = Some(store);
+            Ok(())
+        }
+        Err(error) => {
+            if was_open {
+                *current = Store::open(path).ok();
+            }
+            Err(Error::BackupOperation(error))
+        }
+    }
+}
+
+fn prepare(path: &Path, day: NaiveDate, now: DateTime<Utc>) -> BackupResult<tempfile::TempDir> {
     let name = daily_name(day);
     if daily_day(&name).is_none() {
         return Err("Invalid backup day.".into());
@@ -288,49 +360,82 @@ fn restore_closed(path: &Path, day: NaiveDate, now: DateTime<Utc>) -> BackupResu
     if !fs::symlink_metadata(&source)?.is_file() {
         return Err("Backup is not a regular file.".into());
     }
-    check(&read_only(&source)?)?;
 
-    let parent = path
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let staging = tempfile::tempdir_in(parent)?;
+    let staging = tempfile::tempdir_in(data_dir(path))?;
     let candidate = staging.path().join("restore.db");
     copy(&source, &candidate)?;
-    check(&read_only(&candidate)?)?;
+    // SQLite rebuilds shared memory from the copied WAL.
+    for suffix in ["-wal", "-journal"] {
+        let file = sidecar(&source, suffix);
+        match fs::symlink_metadata(&file) {
+            Ok(metadata) if metadata.is_file() => copy(&file, &sidecar(&candidate, suffix))?,
+            Ok(_) => return Err("Invalid backup sidecar.".into()),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let db = Connection::open(&candidate)?;
+    fold_wal(&db)?;
+    check(&db)?;
+    drop(db);
     // Run the normal migration and verify the app can read the staged database
     // before touching the live database.
     let store = Store::open(&candidate)?;
     store.snapshot(now, chrono_tz::UTC)?;
-    let journal: String = store
-        .db
-        .query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
-    if journal != "delete" {
-        return Err("Could not close the staged database journal.".into());
-    }
+    fold_wal(&store.db)?;
     drop(store);
     File::open(&candidate)?.sync_all()?;
+    Ok(staging)
+}
 
-    save_current(path, now)?;
+// Only corruption permits moving sidecars separately. A lock or I/O error
+// must abort the swap while the original database is still in place.
+fn consolidate_current(path: &Path) -> BackupResult<bool> {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    let opened =
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE).and_then(|db| {
+            db.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
+            Ok(db)
+        });
+    match opened {
+        Ok(db) => {
+            fold_wal(&db)?;
+            Ok(true)
+        }
+        Err(e) if matches!(e.sqlite_error_code(), Some(DatabaseCorrupt | NotADatabase)) => {
+            Ok(false)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn swap(path: &Path, staging: tempfile::TempDir, now: DateTime<Utc>) -> BackupResult<Store> {
+    let candidate = staging.path().join("restore.db");
     let previous = staging.path().join("previous.db");
-    let had_database = match copy(path, &previous) {
-        Ok(()) => true,
-        Err(error) if error.kind() == ErrorKind::NotFound => false,
-        Err(error) => return Err(error.into()),
-    };
+    let saved = save_current(path, now)?;
     let mut moved = Vec::new();
     let mut replaced = false;
     let result = (|| -> BackupResult<Store> {
-        // Rename sidecars out of SQLite's search path before installing the copy.
-        for suffix in SIDECARS {
-            match fs::rename(sidecar(path, suffix), sidecar(&previous, suffix)) {
-                Ok(()) => moved.push(suffix),
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
+        let consolidated = if saved.is_some() {
+            sync_dir(&folder(path))?;
+            let consolidated = consolidate_current(path)?;
+            copy(path, &previous)?;
+            consolidated
+        } else {
+            false
+        };
+        if !consolidated {
+            for suffix in SIDECARS {
+                match fs::rename(sidecar(path, suffix), sidecar(&previous, suffix)) {
+                    Ok(()) => moved.push(suffix),
+                    Err(error) if error.kind() == ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
             }
         }
         fs::rename(&candidate, path)?;
         replaced = true;
+        sync_dir(data_dir(path))?;
         Ok(Store::open(path)?)
     })();
     if result.is_err() {
@@ -339,14 +444,18 @@ fn restore_closed(path: &Path, day: NaiveDate, now: DateTime<Utc>) -> BackupResu
                 for suffix in SIDECARS {
                     remove_if_present(&sidecar(path, suffix))?;
                 }
-                if had_database {
+                if saved.is_some() {
                     fs::rename(&previous, path)?;
                 } else {
                     fs::remove_file(path)?;
                 }
             }
+            let changed = replaced || !moved.is_empty();
             for suffix in moved {
                 fs::rename(sidecar(&previous, suffix), sidecar(path, suffix))?;
+            }
+            if changed {
+                sync_dir(data_dir(path))?;
             }
             Ok(())
         })();
@@ -355,6 +464,19 @@ fn restore_closed(path: &Path, day: NaiveDate, now: DateTime<Utc>) -> BackupResu
             let _ = staging.keep();
             return Err(error.into());
         }
+        if let Some(saved) = saved
+            && path.is_file()
+        {
+            remove_copy(&saved)?;
+        }
+    } else if let Some(saved) = saved {
+        // The replacement is committed. A cleanup error cannot undo it.
+        let _ = prune(
+            &folder(path),
+            restore_timestamp,
+            BEFORE_RESTORE_LIMIT,
+            &saved,
+        );
     }
     result
 }
@@ -362,6 +484,101 @@ fn restore_closed(path: &Path, day: NaiveDate, now: DateTime<Utc>) -> BackupResu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    type SyncHook = Box<dyn FnMut(&Path) -> io::Result<()>>;
+    thread_local! {
+        pub(super) static ON_SYNC: std::cell::RefCell<SyncHook> =
+            std::cell::RefCell::new(Box::new(|_| Ok(())));
+    }
+
+    fn sync_fixture() -> (tempfile::TempDir, PathBuf, NaiveDate) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pimp.db");
+        let day = DateTime::UNIX_EPOCH.date_naive();
+        let store = Store::open(&path).unwrap();
+        store
+            .db
+            .execute_batch("INSERT INTO areas VALUES(1,'First')")
+            .unwrap();
+        store.backup_daily(&path, day).unwrap();
+        store
+            .db
+            .execute_batch("INSERT INTO areas VALUES(2,'Second')")
+            .unwrap();
+        (dir, path, day)
+    }
+
+    #[test]
+    fn syncs_directories_in_publication_order() {
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let recorded = events.clone();
+        ON_SYNC.set(Box::new(move |dir| {
+            let data = if dir.ends_with("backups") {
+                dir.parent().unwrap()
+            } else {
+                dir
+            };
+            let path = data.join("pimp.db");
+            assert!(
+                folder(&path)
+                    .join(daily_name(DateTime::UNIX_EPOCH.date_naive()))
+                    .is_file()
+            );
+            let saved = matching_files(&folder(&path), restore_timestamp)?.len();
+            let rows = read_only(&path)
+                .unwrap()
+                .query_row("SELECT count(*) FROM areas", [], |r| r.get::<_, i64>(0))
+                .unwrap();
+            recorded.borrow_mut().push((dir.to_owned(), saved, rows));
+            Ok(())
+        }));
+        let (dir, path, day) = sync_fixture();
+        restore(&path, day, DateTime::UNIX_EPOCH).unwrap();
+        assert_eq!(
+            events.take(),
+            [
+                (folder(&path), 0, 1),
+                (folder(&path), 1, 2),
+                (dir.path().to_owned(), 1, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_swaps_leave_only_the_original_five_copies() {
+        let (dir, path, day) = sync_fixture();
+        let backups = folder(&path);
+        let saved = || matching_files(&backups, restore_timestamp).unwrap();
+        for n in 0..5 {
+            fs::write(
+                backups.join(format!("before-restore-19690101T00000{n}.000000000Z.db")),
+                "Existing",
+            )
+            .unwrap();
+        }
+        let original = saved();
+        for target in [backups.clone(), dir.path().to_owned()] {
+            let mut failed = false;
+            ON_SYNC.set(Box::new(move |dir| {
+                if !failed && dir == target {
+                    failed = true;
+                    return Err(io::Error::other("Simulated sync failure"));
+                }
+                Ok(())
+            }));
+            assert!(restore(&path, day, DateTime::UNIX_EPOCH).is_err());
+            assert_eq!(saved(), original);
+            assert_eq!(
+                Store::open(&path)
+                    .unwrap()
+                    .snapshot(DateTime::UNIX_EPOCH, chrono_tz::UTC)
+                    .unwrap()
+                    .areas
+                    .len(),
+                2
+            );
+        }
+    }
 
     #[test]
     fn daily_failures_are_retried_at_ten_minutes_and_cleared_on_success() {

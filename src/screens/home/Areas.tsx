@@ -33,8 +33,8 @@ export function AreaNameForm({ area, close, start, register, guard }: {
     if (id != null) start?.(id);
     if (id !== undefined) close?.();
   }}>
-    <label>{t.areaName}<Input name="name" autoFocus required value={name} onChange={e => setName(e.target.value)}/></label>
-    {!area && <fieldset className="flex gap-4">
+    <label>{t.areaName}<Input readOnly={loading} name="name" autoFocus required value={name} onChange={e => setName(e.target.value)}/></label>
+    {!area && <fieldset disabled={loading} className="flex gap-4">
       <legend>{t.stages}</legend>
       <label className="check"><input type="radio" name="template" value="application" checked={application} onChange={() => choose(true)}/> {t.application}</label>
       <label className="check"><input type="radio" name="template" value="general" checked={!application} onChange={() => choose(false)}/> {t.general}</label>
@@ -70,7 +70,7 @@ function DeleteArea({ area, deleted }: { area: Area; deleted: (id: Id) => void }
         </AlertDialogDescription>
       </AlertDialogHeader>
       <label className="grid gap-2 text-sm">{t.confirmAreaName(area.name)}
-        <Input value={confirmation} onChange={e => confirm(e.target.value)}/>
+        <Input readOnly={loading} value={confirmation} onChange={e => confirm(e.target.value)}/>
       </label>
       <AlertDialogFooter>
         <AlertDialogCancel disabled={loading}>{t.cancel}</AlertDialogCancel>

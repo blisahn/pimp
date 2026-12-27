@@ -84,14 +84,14 @@ export function TaskStar({ task }: { task: Task }) {
 }
 
 export function Tick({ task }: { task: Task }) {
-  const { apply, loading } = useApp();
+  const { apply, loading, undo } = useApp();
   return <Checkbox aria-label={task.title} checked={!!task.done_at} disabled={loading}
     onCheckedChange={async value => {
       const saved = await apply({ type: "set_task_done", id: task.id, done: value === true });
       const count = task.project_ids.length;
       if (saved !== undefined && value === true) {
         notifyWithUndo(t => count > 1 ? t.completedSharedTask(count) : t.completedTask(task.title),
-          () => { void apply({ type: "set_task_done", id: task.id, done: false }); });
+          undo({ type: "set_task_done", id: task.id, done: false }));
       }
     }}/>;
 }

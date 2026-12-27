@@ -2,7 +2,7 @@ import { useI18n } from "@/lib/i18n";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { loadApi, type Api } from "./api";
 import type { Action, ApiError, BackupStatus, DateString, Id, Snapshot } from "./model";
-import { dismissUndoNotifications, notifyError, notifySuccess } from "./i18n/notifications";
+import { dismissDeletionUndo, dismissUndoNotifications, notifyError, notifySuccess } from "./i18n/notifications";
 import { Backups } from "@/components/Backups";
 import { Button } from "@/components/ui/button";
 
@@ -19,6 +19,7 @@ interface State {
   holdRefresh: () => () => void;
   backupStatus: () => Promise<BackupStatus>;
   restoreBackup: (day: DateString) => Promise<boolean>;
+  undo: (action: Action) => React.MouseEventHandler<HTMLButtonElement>;
   // Undefined means the write failed. Creates return ids, undoable deletes return tokens and other writes return null.
   apply: (action: Action) => Promise<Id | null | undefined>;
 }
@@ -126,9 +127,9 @@ export function Provider({ children }: { children: ReactNode }) {
     writing.current = true;
     generation.current++;
     setRestoring(true);
-    dismissUndoNotifications();
     try {
       await client.restoreBackup(day);
+      dismissUndoNotifications();
       setFinishedId(undefined);
       try {
         setSnapshot(await client.snapshot());
@@ -149,6 +150,12 @@ export function Provider({ children }: { children: ReactNode }) {
     }
   }
 
+  const undo = (action: Action): React.MouseEventHandler<HTMLButtonElement> => event => {
+    // Sonner leaves the action available when the click is cancelled.
+    if (writing.current) event.preventDefault();
+    else void apply(action);
+  };
+
   async function apply(action: Action) {
     const client = api.current;
     if (!client || !ready || writing.current) return;
@@ -158,6 +165,7 @@ export function Provider({ children }: { children: ReactNode }) {
     setLoading(true);
     try {
       const id = await client.apply(action);
+      if (action.type.startsWith("delete_")) dismissDeletionUndo();
       // Do not offer to resubmit an already committed write if the read fails.
       try {
         setSnapshot(await client.snapshot());
@@ -185,5 +193,5 @@ export function Provider({ children }: { children: ReactNode }) {
     </>}
   </div>;
   return <Context.Provider value={{ snapshot, loading: loading || restoring, writeRevision, finishedId,
-    holdRefresh, apply, backupStatus, restoreBackup }}>{children}</Context.Provider>;
+    holdRefresh, apply, undo, backupStatus, restoreBackup }}>{children}</Context.Provider>;
 }
