@@ -1,4 +1,5 @@
 import type { Project, Snapshot } from "./model";
+import { defaultApplicationStages } from "./areas";
 
 // Fictional snapshot for 4 January 2027, viewed from Istanbul.
 const completed = "2026-12-21T08:00:00Z";
@@ -65,10 +66,9 @@ const projects: Project[] = [
 const task = { notes: "", due: null, done_at: null, priority: "normal" } as const;
 export const demo: Snapshot = {
   today: "2027-01-04",
-  areas: [{ id: 1, name: "Yüksek Lisans", stages: [
-    { id: 1, name: "Araştırılıyor", closed: false }, { id: 2, name: "Hazırlanıyor", closed: false },
-    { id: 3, name: "Gönderildi", closed: true }, { id: 4, name: "Sonuçlandı", closed: true },
-  ] }],
+  areas: [{ id: 1, name: "Yüksek Lisans", stages: defaultApplicationStages.map((stage, index) => ({
+    ...stage, id: index + 1,
+  })) }],
   projects,
   tasks: [
     { ...task, id: 1, title: "Transkripti talep et", priority: "high", due: "2027-01-04", project_ids: [1, 2, 3, 5] },

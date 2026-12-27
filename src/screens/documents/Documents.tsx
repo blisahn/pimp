@@ -7,16 +7,19 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Id, Project, Task } from "@/lib/model";
 import { useApp } from "@/lib/state";
-import { deadlines, eventDay } from "../board/events";
+import { deadlineDay } from "@/lib/deadlines";
+import { deadlines } from "../board/events";
 import "./documents.css";
 
 type Open = (id: Id) => void;
 
-function DocumentRow({ task, projects, open }: { task: Task; projects: Project[]; open: Open }) {
+function DocumentRow({ task, projects, open, layoutKey }: {
+  task: Task; projects: Project[]; open: Open; layoutKey: string;
+}) {
   const [expanded, expand] = useState(false);
   const [editing, edit] = useState(false);
   const first = deadlines(projects).find(e => !e.deadline.passed);
-  return <motion.article layout="position" className="panel document">
+  return <motion.article layout="position" layoutDependency={layoutKey} className="panel document">
     <header>
       <Tick task={task}/>
       <button className="document-toggle" aria-expanded={expanded} onClick={() => expand(!expanded)}>
@@ -25,7 +28,7 @@ function DocumentRow({ task, projects, open }: { task: Task; projects: Project[]
           <small>{priorities[task.priority]} öncelik · {task.due ? dateText(task.due) : "Bitiş tarihi yok"}</small>
         </span>
         <span className="document-count">{projects.length} proje</span>
-        <span className="first-date">{first && <small>En yakın son tarih</small>}{first ? dateText(eventDay(first.deadline)) : "Yaklaşan tarih yok"}
+        <span className="first-date">{first && <small>En yakın son tarih</small>}{first ? dateText(deadlineDay(first.deadline)) : "Yaklaşan tarih yok"}
           {first && <small>{first.project.name} · {first.deadline.label}</small>}
         </span>
         <ChevronDown size={16}/>
@@ -45,7 +48,7 @@ function DocumentRow({ task, projects, open }: { task: Task; projects: Project[]
 }
 
 export function Documents({ open }: { open: Open }) {
-  const { snapshot } = useApp();
+  const { snapshot, writeRevision } = useApp();
   const [query, search] = useState("");
   const [completed, show] = useState(false);
   const shared = snapshot.tasks.filter(t => t.project_ids.length > 1);
@@ -60,7 +63,7 @@ export function Documents({ open }: { open: Open }) {
   const done = rows.filter(row => row.task.done_at);
   function group(finished: boolean) {
     return rows.filter(row => !!row.task.done_at === finished).map(row =>
-      <DocumentRow key={row.task.id} {...row} open={open}/>);
+      <DocumentRow key={row.task.id} {...row} open={open} layoutKey={`${writeRevision}:${query}:${completed}`}/>);
   }
   return <section className="documents">
     <header className="page-header">

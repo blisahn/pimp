@@ -52,7 +52,7 @@ export function ProjectForm({ project: p, areaId, stageId, ...props }: FormProps
   return <Editor {...props} title={p ? "Projeyi düzenle" : "Yeni proje"} action={data => ({
     type: "save_project", id: p?.id ?? null, area_id: area, stage_id: Number(field(data, "stage")),
     name: field(data, "name"), institution: field(data, "institution"), country: field(data, "country"),
-    notes: field(data, "notes"), waiting: field(data, "waiting"),
+    notes: field(data, "notes"), waiting: String(data.get("waiting") ?? ""),
   })}>
     <label>Program adı<Input name="name" required defaultValue={p?.name}/></label>
     <div className="pair">
@@ -66,7 +66,7 @@ export function ProjectForm({ project: p, areaId, stageId, ...props }: FormProps
       defaultValue={String(p?.stage_id ?? (area === areaId ? stageId : undefined) ?? stages[0]!.id)}
       options={stages.map(s => ({ value: String(s.id), label: s.name,
         content: <StagePill stages={stages} id={s.id}/> }))}/>
-    <label>Beklenen yanıt<Input name="waiting" defaultValue={p?.waiting}/></label>
+    <label>Beklenen yanıt<Textarea name="waiting" defaultValue={p?.waiting}/></label>
     <label>Notlar<Textarea name="notes" defaultValue={p?.notes}/></label>
   </Editor>;
 }

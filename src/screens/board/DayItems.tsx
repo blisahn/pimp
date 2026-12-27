@@ -3,7 +3,7 @@ import { ListChecks } from "lucide-react";
 import { Country, countryColor, dateText, DeadlineText, Progress, StagePill, Status, statuses } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useApp } from "@/lib/state";
+import { useApp, useRefreshHold } from "@/lib/state";
 import type { Id } from "@/lib/model";
 import { eventTime, type DayItem, type Entry } from "./events";
 
@@ -18,6 +18,7 @@ type Lines = 1 | 2 | 3;
 function EventButton({ entry, selected, open, lines }: Options & { entry: Entry; lines: Lines }) {
   const { snapshot } = useApp();
   const [shown, show] = useState(false);
+  useRefreshHold(shown);
   const { project: p, deadline: d } = entry;
   const stages = snapshot.areas.find(a => a.id === p.area_id)!.stages;
   const stage = stages.find(s => s.id === p.stage_id);
@@ -54,6 +55,7 @@ export function DayItems({ items, height, day, selected, open }: Options & {
   items: DayItem[]; height: number; day: string;
 }) {
   const [expanded, expand] = useState(false);
+  useRefreshHold(expanded);
   const capacity = Math.max(0, Math.floor(height / 24));
   const count = items.length <= capacity ? items.length : Math.max(0, Math.floor((height - 22) / 24));
   const lines: Lines = items.length * 60 <= height ? 3 : items.length * 42 <= height ? 2 : 1;

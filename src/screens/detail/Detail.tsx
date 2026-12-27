@@ -116,7 +116,9 @@ export function Detail({ project: p, back, origin }: { project: Project; origin:
         <div className="identity">{p.institution}<Country name={p.country}/></div>
       </div><Button variant="outline" onClick={() => setEditing(true)}><Pencil/>Projeyi düzenle</Button></header>
       <div className="identity"><Status health={p.health}/>{area.name} <StagePill stages={area.stages} id={p.stage_id}/></div>
-      {p.waiting && <p className="waiting"><MessageCircle size={16}/>Yanıt bekleniyor · {p.waiting}</p>}
+      {p.waiting && <p className="waiting"><MessageCircle size={16}/>Yanıt bekleniyor
+        <span className="whitespace-pre-wrap">{p.waiting}</span>
+      </p>}
       {p.notes && <p>{p.notes}</p>}
     </section>
     <div className="columns"><Tasks project={p}/><DatesAndLinks project={p}/></div>

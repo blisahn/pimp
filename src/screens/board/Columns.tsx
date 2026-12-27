@@ -9,7 +9,7 @@ import { Countdown, countryColor, Markers, Progress, StagePill, Status } from "@
 import { Button } from "@/components/ui/button";
 import { ProjectForm } from "@/components/forms/Forms";
 import type { Area, Id, Project } from "@/lib/model";
-import { useApp } from "@/lib/state";
+import { useApp, useRefreshHold } from "@/lib/state";
 import { ordered, planMove } from "./moves";
 import { Stages } from "./Stages";
 
@@ -58,6 +58,7 @@ export function Columns({ projects, area, hide, open }: Props) {
   const { apply } = useApp();
   const [pending, setPending] = useState<Project[]>();
   const [active, setActive] = useState<Project>();
+  useRefreshHold(active !== undefined);
   const [creating, create] = useState<Id>();
   const lanes = useRef<HTMLDivElement>(null);
   const keyboard = useRef<string | undefined>(undefined);

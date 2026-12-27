@@ -3,6 +3,7 @@ import { CalendarClock, MessageCircle, CircleAlert, CircleCheck, CircleDashed, T
 import { Checkbox } from "./ui/checkbox";
 import type { Deadline, Health, Project, Task, Stage } from "@/lib/model";
 import { useApp } from "@/lib/state";
+import { deadlineDay } from "@/lib/deadlines";
 
 export const statuses = {
   late: ["Gecikmiş", CircleAlert],
@@ -86,11 +87,12 @@ export function Countdown({ project: p }: { project: Project }) {
   const days = p.days_left;
   if (days === null) return <span className="countdown">Son tarih yok</span>;
   const matching = p.deadlines.filter(d => d.days_left === days);
+  const deadline = matching.find(d => !d.passed) ?? matching.at(-1);
   return <span className="countdown" title={matching.map(d => d.label).join(" · ")}>
     {p.health !== "done" && <strong className={p.health}>
       {days === 0 ? "Bugün" : days < 0 ? `${-days} gün geçti` : `${days} gün kaldı`}
     </strong>}
-    {matching[0] && dateText(matching[0].date)}
+    {deadline && dateText(deadlineDay(deadline))}
   </span>;
 }
 

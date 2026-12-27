@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { countryColor, dateText } from "@/components/common";
 import { useApp } from "@/lib/state";
 import type { Id, Project } from "@/lib/model";
-import { deadlines, eventDay, eventTime, monthDays, shift, type DayItem } from "./events";
+import { deadlineDay } from "@/lib/deadlines";
+import { deadlines, eventTime, monthDays, shift, type DayItem } from "./events";
 import { DayItems } from "./DayItems";
 
 const monthName = new Intl.DateTimeFormat("tr-TR", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -32,7 +33,7 @@ export function Calendar({ projects, open }: { projects: Project[]; open: (id: I
     items.push(item);
     byDay.set(day, items);
   }
-  entries.forEach(item => add(eventDay(item.deadline), item));
+  entries.forEach(item => add(deadlineDay(item.deadline), item));
   const ids = new Set(projects.map(p => p.id));
   tasks.forEach(t => {
     if (!t.done_at && t.due && t.project_ids.some(id => ids.has(id))) add(t.due, t);
@@ -108,12 +109,12 @@ export function Calendar({ projects, open }: { projects: Project[]; open: (id: I
       {!upcoming.length && <p>Yaklaşan son tarih yok.</p>}
       {upcoming.map(({ project: p, deadline: d }) => <button key={d.id} aria-pressed={selected === d.id}
         onClick={() => {
-          if (selected === d.id && month === eventDay(d).slice(0, 7)) {
+          if (selected === d.id && month === deadlineDay(d).slice(0, 7)) {
             grid.current?.querySelector<HTMLButtonElement>('[data-selected=true]')?.focus();
-          } else go(eventDay(d), d.id);
+          } else go(deadlineDay(d), d.id);
         }} style={{ borderLeftColor: countryColor(p.country) }}>
         <strong>{p.name}</strong><span>{d.label}</span>
-        <span>{dateText(eventDay(d))} {eventTime(d).slice(0, 5)} · {d.days_left ? d.days_left + " gün kaldı" : "Bugün"}</span>
+        <span>{dateText(deadlineDay(d))} {eventTime(d).slice(0, 5)} · {d.days_left ? d.days_left + " gün kaldı" : "Bugün"}</span>
       </button>)}
     </aside>
   </div>;

@@ -14,9 +14,10 @@ export function Board({ open }: { open: (id: Id) => void }) {
   const [columns, setColumns] = useState(false);
   const [areaId, setArea] = useState<Id>();
   const [hide, setHide] = useState(false);
-  const area = snapshot.areas.find(a => a.id === areaId) ?? snapshot.areas[0];
+  const selected = snapshot.areas.find(a => a.id === areaId);
+  const area = selected ?? snapshot.areas[0];
   if (!area) return <p>Başlamak için Genel durum ekranından bir alan oluştur.</p>;
-  const filter = columns ? area.id : areaId;
+  const filter = columns ? area.id : selected?.id;
   const projects = snapshot.projects.filter(p => (!filter || p.area_id === filter) && (!hide || p.health !== "done"));
   return <div className="board">
     <header className="page-header">

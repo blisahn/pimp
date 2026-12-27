@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { loadApi, type Api } from "./api";
 import type { Action, ApiError, Id, Snapshot } from "./model";
@@ -16,13 +16,14 @@ function report(error: unknown) {
   const code = (error as ApiError | null)?.code;
   const message = (code && messages[code]) || "İşlem gerçekleştirilemedi.";
   toast.error(message);
-  return message;
 }
 
 interface State {
   snapshot: Snapshot;
   loading: boolean;
-  error: string | null;
+  writeRevision: number;
+  background: boolean;
+  holdRefresh: () => () => void;
   // Undefined means the write failed. Null is a successful update or deletion.
   apply: (action: Action) => Promise<Id | null | undefined>;
 }
@@ -34,12 +35,31 @@ export function useApp() {
   return state;
 }
 
+export function useRefreshHold(active: boolean) {
+  const { holdRefresh } = useApp();
+  useLayoutEffect(() => {
+    // Keep the rendered snapshot stable while a drag or anchored popup is active.
+    if (active) return holdRefresh();
+  }, [active, holdRefresh]);
+}
+
 export function Provider({ children }: { children: ReactNode }) {
   const api = useRef<Api | null>(null);
+  const writing = useRef(false);
+  const generation = useRef(0);
+  const refreshHolds = useRef(0);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [writeRevision, setWriteRevision] = useState(0);
+  const [background, setBackground] = useState(false);
+  const [writeReadFailed, setWriteReadFailed] = useState(false);
+  const ready = snapshot !== undefined;
+
+  const holdRefresh = useCallback(() => {
+    refreshHolds.current++;
+    return () => { refreshHolds.current--; };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -48,40 +68,89 @@ export function Provider({ children }: { children: ReactNode }) {
       if (active) {
         api.current = client;
         setSnapshot(data);
+        setBackground(false);
+        setWriteReadFailed(false);
       }
-    }).catch(e => {
-      if (active) setError(report(e));
+    }).catch(() => {
+      if (active) setSnapshot(undefined);
     }).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; };
   }, [attempt]);
 
+  useEffect(() => {
+    const client = api.current;
+    if (!ready || !client) return;
+    let active = true;
+    let inFlight: number | undefined;
+    let reported = false;
+    const refresh = async () => {
+      const version = generation.current;
+      if (document.visibilityState !== "visible" || writing.current || inFlight === version) return;
+      inFlight = version;
+      const current = () => active && generation.current === version;
+      try {
+        const data = await client.snapshot();
+        if (!current()) return;
+        reported = false;
+        if (!refreshHolds.current) {
+          setBackground(true);
+          setSnapshot(data);
+        }
+      } catch {
+        if (current() && !reported) {
+          reported = true;
+          toast.error("Güncel veriler alınamadı.");
+        }
+      } finally {
+        if (inFlight === version) inFlight = undefined;
+      }
+    };
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [ready]);
+
   async function apply(action: Action) {
-    if (!api.current || loading) return;
+    const client = api.current;
+    if (!client || !ready || writing.current) return;
+    writing.current = true;
+    // Invalidate background reads before the write starts, even if it fails.
+    generation.current++;
     setLoading(true);
-    setError(null);
     try {
-      const id = await api.current.apply(action);
+      const id = await client.apply(action);
       // Do not offer to resubmit an already committed write if the read fails.
       try {
-        setSnapshot(await api.current.snapshot());
+        setSnapshot(await client.snapshot());
+        setBackground(false);
+        setWriteRevision(n => n + 1);
       } catch (e) {
+        setWriteReadFailed(true);
         setSnapshot(undefined);
-        setError(report(e));
+        report(e);
       }
       return id;
     } catch (e) {
-      setError(report(e));
+      report(e);
     } finally {
+      writing.current = false;
       setLoading(false);
     }
   }
 
-  if (!snapshot) return <div className="centered" role="status">
-    {loading ? "Yükleniyor…" : <>{error}
+  if (!snapshot) return <div className="centered load-screen">
+    {loading ? <p role="status">Yükleniyor…</p> : <>
+      <p role="alert">{writeReadFailed ? "İşlem kaydedildi ancak güncel veriler açılamadı." : "Veriler açılamadı. Hiçbir veri silinmedi."}</p>
       <Button onClick={() => { setLoading(true); setAttempt(n => n + 1); }}>Tekrar dene</Button>
     </>}
   </div>;
-  return <Context.Provider value={{ snapshot, loading, error, apply }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ snapshot, loading, writeRevision, background, holdRefresh, apply }}>{children}</Context.Provider>;
 }
