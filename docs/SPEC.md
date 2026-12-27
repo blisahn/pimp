@@ -37,14 +37,16 @@ A stage can be marked closed (Submitted, Decided). Project health, first match w
 
 ## Version 1
 
-1. **Overview (home).** Every project with its stage, progress, next step, days left
-   and health, most urgent first.
-2. **Board.** Projects by stage: Researching, Preparing, Submitted, Decided. Drag to move.
-   Waiting and unverified markers are visible.
-3. **Calendar.** Month view with deadlines colored by country, plus a side panel with
-   today's work and upcoming deadlines.
-4. **Shared documents.** Each task linked to several projects, its state, and who needs it.
-5. **Project detail.** Edit tasks, deadlines, links, notes and the waiting note.
+1. **Overview (home).** Today's tasks, then every project as a compact row: program,
+   institution, country, stage, health, deadline, progress and next step. Most urgent first.
+2. **Board.** Two views of the same projects, as tabs:
+   - **Calendar** (default): a month grid like Google Calendar. Deadlines are events that show
+     the program, stage, health and progress, colored by country. Dated tasks appear more
+     quietly. A side panel lists upcoming deadlines. Events are not draggable, because
+     deadlines are set by the institution.
+   - **Columns:** projects by stage; drag to move.
+3. **Shared documents.** Each task linked to several projects, its state, and who needs it.
+4. **Project detail.** Edit tasks, deadlines, links, notes and the waiting note.
 
 Users can create, edit and delete areas, projects, tasks and deadlines. Stages can be
 added, renamed, reordered and removed. Data persists locally and works offline.
@@ -52,9 +54,12 @@ The user's existing notes are imported locally; they never enter the repository.
 
 ## Look and feel
 
-Friendly and visual, inspired by Huntr's board and Notion Calendar. Color, cards
-and progress indicators are welcome. Avoid Linear's density and jargon, and avoid
-a plain-document look like Things.
+Colorful and energetic, with compact rows and clear colored status pills. Color carries
+meaning: country, stage and health each have their own consistent treatment, always with
+text or an icon. Avoid jargon and a plain-document look.
+
+Motion makes the app feel fluid: it shows where things come from and go to, and confirms
+actions. It stays short, never delays input, and respects reduced-motion settings.
 
 ## Deferred
 
