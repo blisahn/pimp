@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { X, CalendarDays, ExternalLink, ListChecks, Link2, MessageCircle, Pencil, Plus, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
-import { ColorLabel, dateText, DeadlineText, Progress, StagePill, Status, Tick } from "@/components/common";
+import { ColorLabel, CompletionRing, dateText, DeadlineText, Progress, StagePill, Status, Tick, useCelebration } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -54,11 +54,15 @@ function Row({ children, edit, name, ...remove }: {
 function Tasks({ project: p }: { project: Project }) {
   const { snapshot } = useApp();
   const [id, setId] = useState<number | null>();
+  const celebrating = useCelebration(p.tasks_done, p.tasks_total);
   return <section className="panel">
     <header><h2><ListChecks/>Görevler</h2>
       <Button variant="outline" onClick={() => setId(null)}><Plus/>Görev ekle</Button>
     </header>
-    <Progress project={p}/>
+    {p.tasks_total > 0 && p.tasks_done === p.tasks_total ? <div className="tasks-complete">
+      <CompletionRing done={p.tasks_done} total={p.tasks_total} label="Tamamlanan görevler" celebrating={celebrating}/>
+      <strong>Bu projenin tüm görevleri tamam!</strong>
+    </div> : <Progress project={p}/>}
     {p.tasks.map(link => {
       const t = snapshot.tasks.find(t => t.id === link.task_id)!;
       const count = t.project_ids.length;

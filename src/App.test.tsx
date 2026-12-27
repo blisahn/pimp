@@ -244,7 +244,7 @@ test("searching in a task preserves notes for hidden projects", async () => {
 });
 
 test("empty database creates the area and opens the first project form", async () => {
-  const empty: Snapshot = { today: demo.today, areas: [], projects: [], tasks: [], focus: [] };
+  const empty: Snapshot = { ...demo, next_deadline: null, areas: [], projects: [], tasks: [], focus: [] };
   snapshot.mockResolvedValueOnce(empty).mockResolvedValue({ ...empty, areas: demo.areas.map(area => ({ ...area, fields: [] })) });
   apply.mockResolvedValueOnce(1);
   const user = userEvent.setup();
@@ -433,11 +433,17 @@ test("shared documents prioritize reach, compare notes and keep search and expan
   expect(screen.getAllByRole("article")).toHaveLength(3);
   await user.type(screen.getByRole("searchbox"), "trans");
   const entry = within(screen.getByRole("article"));
+  expect(screen.getByRole("img", { name: "Tamamlanan belgeler 1/3" })).toBeTruthy();
+  expect(screen.getByText("3 belge, 13 proje ihtiyacını karşılıyor")).toBeTruthy();
+  expect(screen.getByText("Şimdiye kadar 7 ihtiyaç karşılandı.")).toBeTruthy();
+  expect(entry.getByText(/7 Oca 2027 · 3 gün kaldı/)).toBeTruthy();
   await user.click(entry.getByRole("button", { name: /^Transkripti.*4 proje/ }));
   expect(entry.getByText("İngilizce ve onaylı kopya")).toBeTruthy();
   expect(entry.getByText("Ders içerikleri eklenmeli")).toBeTruthy();
   await user.click(entry.getByRole("button", { name: /Veri Bilimi/ }));
   await user.click(screen.getByRole("button", { name: "Paneli kapat" }));
+  await user.click(screen.getByRole("button", { name: "Bugün" }));
+  await user.click(screen.getByRole("button", { name: "Ortak belgeler" }));
   expect(screen.getByRole("searchbox")).toHaveProperty("value", "trans");
   expect(entry.getByRole("button", { name: /Yapay Zekâ/ })).toBeTruthy();
 });
@@ -825,7 +831,7 @@ test("sidebar creates, renames, and confirms deletion of areas until welcome ret
 test("today expands beyond five tasks and shows the linked programs", async () => {
   snapshot.mockResolvedValue({ ...demo, focus: [...demo.focus, 7] });
   const user = await home();
-  const today = within(screen.getByRole("heading", { name: "Bugün", level: 2 }).closest("section")!);
+  const today = within(screen.getByRole("heading", { name: "Yapılacaklar", level: 2 }).closest("section")!);
   expect(today.getAllByRole("checkbox")).toHaveLength(5);
   expect(today.getByText("Etkileşim Tasarımı")).toBeTruthy();
   await user.hover(today.getByText("4 proje"));
@@ -1025,4 +1031,96 @@ test("switching views keeps the project panel and the health filter", async () =
     expect(screen.queryByRole("button", { name: /Veri Bilimi/ })).toBeNull();
     expect(screen.getByRole("button", { name: /Riskli 3/, pressed: true })).toBeTruthy();
   }
+});
+
+test("Today keeps the late project visible alongside the next deadline and active timeline", async () => {
+  const user = await home();
+  const next = screen.getByRole("button", { name: /Etkileşim Tasarımı.*Noorderlicht.*Başvuru.*Doğrulanmadı.*3 gün kaldı.*1\/3 görev tamam/ });
+  expect(screen.getByRole("heading", { name: "Önümüzdeki 12 hafta" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Mimarlık/ })).toBeNull();
+  expect(screen.getByRole("img", { name: "Bugün tamamlanan görevler 0/5" })).toBeTruthy();
+  await user.click(next);
+  expect(screen.getByRole("heading", { name: "Etkileşim Tasarımı" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /Gecikmiş proje · Veri Bilimi/ }));
+  expect(screen.getByRole("heading", { name: "Veri Bilimi" })).toBeTruthy();
+});
+
+test("Today handles an area with no projects and offers creation", async () => {
+  snapshot.mockResolvedValue({ ...demo, projects: [], tasks: [], next_deadline: null, focus: [] });
+  const user = await home();
+  expect(screen.getByText(/İlk projeni eklemek/)).toBeTruthy();
+  expect(screen.getByText("Bugün için öncelikli görev yok.")).toBeTruthy();
+  expect(screen.getAllByRole("img", { name: / · 0 görev$/ })).toHaveLength(7);
+  await user.click(screen.getByRole("button", { name: "Yeni proje" }));
+  expect(screen.getByRole("dialog", { name: "Yeni proje" })).toBeTruthy();
+});
+
+test("Today's final tick updates both tiles and can be undone", async () => {
+  const start: Snapshot = { ...demo, focus: [4], next_deadline: null };
+  snapshot.mockResolvedValue(start);
+  const user = await home();
+  expect(screen.getByText("Yaklaşan son tarih yok")).toBeTruthy();
+  const name = "Portfolyoyu yükle";
+  snapshot.mockResolvedValue({ ...start, focus: [], done_today: [4], done_by_day: [2, 0, 0, 1, 0, 0, 1],
+    tasks: demo.tasks.map(t => t.id === 4 ? { ...t, done_at: "2027-01-04T10:00:00Z" } : t) });
+  await user.click(screen.getByRole("checkbox", { name }));
+  expect(screen.getByRole("heading", { name: "Bugün tamam, eline sağlık" })).toBeTruthy();
+  expect(screen.getByRole("img", { name: "Bugün tamamlanan görevler 1/1" })).toBeTruthy();
+  const week = within(screen.getByRole("heading", { name: "Son 7 günde biten" }).closest("section")!);
+  expect(week.getByText("4")).toBeTruthy();
+  expect(week.getByRole("img", { name: "4 Oca 2027 · 1 görev" }).textContent).toBe("Pzt");
+  snapshot.mockResolvedValue(start);
+  await user.click(screen.getByRole("checkbox", { name, checked: true }));
+  expect(apply).toHaveBeenLastCalledWith({ type: "set_task_done", id: 4, done: false });
+  expect(screen.getByRole("checkbox", { name, checked: false })).toBeTruthy();
+  expect(week.getByText("0")).toBeTruthy();
+});
+
+test("finished tasks initially show only the three most recent completions", async () => {
+  snapshot.mockResolvedValue({ ...demo, focus: [6], done_today: [5, 4, 3, 1], done_by_day: [0, 0, 0, 0, 0, 0, 4],
+    tasks: demo.tasks.map(t => [5, 4, 3, 1].includes(t.id) ? { ...t, done_at: "2027-01-04T10:00:00Z" } : t) });
+  const user = await home();
+  expect(screen.getByText("Bugün biten (4)")).toBeTruthy();
+  expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(3);
+  expect(screen.queryByRole("checkbox", { name: "Transkripti talep et" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Tüm bitenleri göster" }));
+  expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(4);
+});
+
+test("the countdown says today when the deadline falls on the current local date", async () => {
+  snapshot.mockResolvedValue({ ...demo, projects: demo.projects.map(p => p.id !== 2 ? p : {
+    ...p, days_left: 0, deadlines: [{ ...p.deadlines[0]!, date: demo.today, days_left: 0 }],
+  }) });
+  await home();
+  const next = screen.getByRole("button", { name: /Etkileşim Tasarımı.*Doğrulanmadı.*Bugün/ });
+  expect(next.textContent).not.toContain("0 gün kaldı");
+});
+
+test("finishing the last shared document celebrates once, not on load, refresh or return", async () => {
+  const with_ = (open: number[]): Snapshot => ({ ...demo, tasks: demo.tasks.map(t =>
+    ({ ...t, done_at: open.includes(t.id) ? null : "2027-01-04T10:00:00Z" })) });
+  const last = demo.tasks.find(t => t.project_ids.length > 1)!;
+  const band = () => document.querySelector(".document-summary")!;
+  snapshot.mockResolvedValue(with_([]));
+  const user = await home();
+  await user.click(screen.getByRole("button", { name: "Ortak belgeler" }));
+  expect(screen.getByRole("heading", { name: "Tüm ortak belgeler hazır!" })).toBeTruthy();
+  expect(band().hasAttribute("data-celebrating")).toBe(false);
+
+  snapshot.mockResolvedValue(with_([last.id]));
+  window.dispatchEvent(new Event("focus"));
+  const box = await screen.findByRole("checkbox", { name: last.title, checked: false });
+  snapshot.mockResolvedValue(with_([]));
+  await user.click(box);
+  expect(await screen.findByText(`${last.project_ids.length} projenin ihtiyacı tek seferde tamam`)).toBeTruthy();
+  expect(band().hasAttribute("data-celebrating")).toBe(true);
+  await waitFor(() => expect(band().hasAttribute("data-celebrating")).toBe(false), { timeout: 2000 });
+
+  snapshot.mockResolvedValue(with_([last.id]));
+  window.dispatchEvent(new Event("focus"));
+  await screen.findByRole("checkbox", { name: last.title, checked: false });
+  snapshot.mockResolvedValue(with_([]));
+  window.dispatchEvent(new Event("focus"));
+  await screen.findByRole("heading", { name: "Tüm ortak belgeler hazır!" });
+  expect(band().hasAttribute("data-celebrating")).toBe(false);
 });

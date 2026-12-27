@@ -17,6 +17,14 @@ export interface Snapshot {
   tasks: Task[];
   /** Open tasks worth doing today, most urgent first. */
   focus: Id[];
+  next_deadline: NextDeadline | null;
+  done_today: Id[];
+  done_by_day: [number, number, number, number, number, number, number];
+}
+
+export interface NextDeadline {
+  project_id: Id;
+  deadline_id: Id;
 }
 
 export interface Area {

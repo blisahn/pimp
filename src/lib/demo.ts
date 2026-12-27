@@ -79,5 +79,8 @@ export const demo: Snapshot = {
     { ...task, id: 6, title: "Tasarım dosyasını hazırla", project_ids: [4] },
     { ...task, id: 7, title: "Dil koşullarını incele", project_ids: [6] },
   ],
+  next_deadline: { project_id: 2, deadline_id: 2 },
+  done_today: [],
+  done_by_day: [0, 0, 0, 0, 0, 0, 0],
   focus: [4, 1, 3, 5, 6],
 };

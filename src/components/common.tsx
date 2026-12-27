@@ -1,5 +1,7 @@
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { motion } from "motion/react";
-import { CalendarClock, MessageCircle, CircleAlert, CircleCheck, CircleDashed, TriangleAlert } from "lucide-react";
+import { toast } from "sonner";
+import { CalendarClock, Check, MessageCircle, CircleAlert, CircleCheck, CircleDashed, TriangleAlert } from "lucide-react";
 import { Checkbox } from "./ui/checkbox";
 import type { Deadline, Health, Project, Task, Stage } from "@/lib/model";
 import { useApp } from "@/lib/state";
@@ -70,7 +72,11 @@ export function StagePill({ stages, id }: { stages: Stage[]; id: number }) {
 export function Tick({ task }: { task: Task }) {
   const { apply, loading } = useApp();
   return <Checkbox aria-label={task.title} checked={!!task.done_at} disabled={loading}
-    onCheckedChange={value => void apply({ type: "set_task_done", id: task.id, done: value === true })}/>;
+    onCheckedChange={async value => {
+      const saved = await apply({ type: "set_task_done", id: task.id, done: value === true });
+      const count = task.project_ids.length;
+      if (saved !== undefined && value === true && count > 1) toast.success(`${count} projenin ihtiyacı tek seferde tamam`);
+    }}/>;
 }
 
 export function Progress({ project: p }: { project: Project }) {
@@ -104,5 +110,45 @@ export function Markers({ project: p, id }: { project: Project; id?: string }) {
     {!!unverified.length && <span title={unverified.join(" · ")}><CalendarClock size={15}/>
       {unverified.map((text, index) => <span className="sr-only" key={index}>{text}</span>)}
     </span>}
+  </span>;
+}
+
+/** True for a moment after the user finishes the last open item; never on load, refresh or deletion. */
+export function useCelebration(done: number, total: number) {
+  const { background } = useApp();
+  const [celebrating, celebrate] = useState(false);
+  const previous = useRef({ done, total });
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = { done, total };
+    if (done < total) celebrate(false);
+    else if (!background && before.done < before.total && done > before.done) celebrate(true);
+  }, [done, total, background]);
+  useEffect(() => {
+    if (!celebrating) return;
+    const timer = window.setTimeout(() => celebrate(false), 1200);
+    return () => window.clearTimeout(timer);
+  }, [celebrating]);
+  return celebrating;
+}
+
+const confetti = ["var(--mint)", "var(--today-stripe)", "var(--label-4)", "var(--label-3)"];
+
+export function CompletionRing({ done, total, label, celebrating }: {
+  done: number; total: number; label: string; celebrating: boolean;
+}) {
+  const fraction = done / (total || 1);
+  if (total && done === total) return <span className="completion-ring full" role="img" data-celebrating={celebrating || undefined}
+    aria-label={label + " " + done + "/" + total}>
+    <Check strokeWidth={3.5}/>
+    {celebrating && <span className="confetti">
+      {Array.from({ length: 16 }, (_, i) => <i key={i} style={{ background: confetti[i % 4],
+        "--angle": i * 22.5 + "deg", "--distance": 60 + i % 3 * 24 + "px" } as CSSProperties}/>)}
+    </span>}
+  </span>;
+  return <span className="completion-ring" role="img" aria-label={label + " " + done + "/" + total}
+    style={{ backgroundImage: `radial-gradient(closest-side, var(--surface) 76%, transparent 78%),
+      conic-gradient(var(--fill) ${fraction * 100}%, var(--rest) 0)` }}>
+    {done}/{total}
   </span>;
 }

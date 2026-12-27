@@ -15,6 +15,10 @@ fn deadline(d: &mut Deadline, now: DateTime<Utc>, zone: Tz, today: NaiveDate) {
     d.passed = d.local.map_or(date < today, |local| local < now);
 }
 
+fn deadline_order(d: &Deadline) -> (i64, bool, Option<DateTime<Tz>>, Id) {
+    (d.days_left, d.local.is_none(), d.local, d.id)
+}
+
 fn task_order(t: &Task) -> (bool, Priority, bool, Option<NaiveDate>, Id) {
     (
         t.done_at.is_some(),
@@ -38,8 +42,7 @@ pub(crate) fn derive(snapshot: &mut Snapshot, now: DateTime<Utc>, zone: Tz) {
             deadline(d, now, zone, snapshot.today);
         }
         // Date-only deadlines remain open through the entire local day.
-        p.deadlines
-            .sort_by_key(|d| (d.days_left, d.local.is_none(), d.local, d.id));
+        p.deadlines.sort_by_key(deadline_order);
         p.days_left = p
             .deadlines
             .iter()
@@ -71,6 +74,35 @@ pub(crate) fn derive(snapshot: &mut Snapshot, now: DateTime<Utc>, zone: Tz) {
     snapshot
         .projects
         .sort_by_key(|p| (p.health, p.days_left.is_none(), p.days_left, p.id));
+
+    snapshot.next_deadline = snapshot
+        .projects
+        .iter()
+        .filter(|p| p.health != Health::Done)
+        .filter_map(|p| p.deadlines.iter().find(|d| !d.passed).map(|d| (p.id, d)))
+        .min_by_key(|(_, d)| deadline_order(d))
+        .map(|(project_id, d)| NextDeadline {
+            project_id,
+            deadline_id: d.id,
+        });
+
+    snapshot.done_by_day = [0; 7];
+    snapshot.done_today.clear();
+    for task in &snapshot.tasks {
+        let Some(at) = task.done_at.filter(|at| *at <= now) else {
+            continue;
+        };
+        let age = (snapshot.today - at.with_timezone(&zone).date_naive()).num_days();
+        if (0..7).contains(&age) {
+            snapshot.done_by_day[6 - age as usize] += 1;
+        }
+        if age == 0 {
+            snapshot.done_today.push(task.id);
+        }
+    }
+    snapshot
+        .done_today
+        .sort_by_key(|id| std::cmp::Reverse(tasks[id].done_at));
 
     let urgent: HashMap<_, _> = snapshot
         .projects

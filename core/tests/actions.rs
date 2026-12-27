@@ -477,3 +477,82 @@ fn area_fields_and_project_values() {
         [second, new]
     );
 }
+
+#[test]
+fn next_deadline_skips_closed_and_elapsed_but_keeps_late_projects() {
+    let (mut db, a, s) = setup();
+    let closed = create(
+        &mut db,
+        SaveStage {
+            id: None,
+            area_id: a,
+            name: "Closed".into(),
+            closed: true,
+        },
+    );
+    let archived = create(&mut db, project(None, a, closed, "Archived"));
+    let p = create(&mut db, project(None, a, s, "First"));
+    let q = create(&mut db, project(None, a, s, "Second"));
+    let timed = |project_id, hour| SaveDeadline {
+        id: None,
+        project_id,
+        label: "Review".into(),
+        date: now().date_naive(),
+        time: chrono::NaiveTime::from_hms_opt(hour, 0, 0),
+        zone: Some(chrono_tz::UTC),
+        verified: true,
+    };
+    create(&mut db, timed(archived, 11));
+    create(&mut db, timed(p, 9));
+    assert_eq!(read(&db).next_deadline, None);
+    let date_only = create(&mut db, deadline(None, q, "Date only"));
+    create(&mut db, timed(q, 14));
+    let first = create(&mut db, timed(p, 13));
+    create(&mut db, timed(q, 13));
+    assert_eq!(
+        read(&db).next_deadline,
+        Some(NextDeadline {
+            project_id: p,
+            deadline_id: first
+        })
+    );
+    let west = db.snapshot(now(), chrono_tz::Pacific::Pago_Pago).unwrap();
+    assert_eq!(west.next_deadline.unwrap().deadline_id, first);
+    // In Auckland the timed deadlines fall tomorrow, after the date-only deadline.
+    let east = db.snapshot(now(), chrono_tz::Pacific::Auckland).unwrap();
+    assert_eq!(east.next_deadline.unwrap().deadline_id, date_only);
+}
+
+#[test]
+fn completed_tasks_follow_local_midnight_and_ignore_future_timestamps() {
+    for zone in [chrono_tz::Asia::Tokyo, chrono_tz::America::New_York] {
+        let (mut db, a, s) = setup();
+        let p = create(&mut db, project(None, a, s, "Test"));
+        let midnight = now()
+            .date_naive()
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+            .and_local_timezone(zone)
+            .unwrap()
+            .to_utc();
+        let mut finish = |seconds| {
+            let id = create(&mut db, task(None, "Task", &[p]));
+            db.apply(
+                SetTaskDone { id, done: true },
+                midnight + Duration::seconds(seconds),
+            )
+            .unwrap();
+            id
+        };
+        finish(-6 * 86400 - 1);
+        finish(-6 * 86400);
+        finish(-1);
+        let first = finish(0);
+        let last = finish(60);
+        finish(61);
+        finish(86400);
+        let snapshot = db.snapshot(midnight + Duration::seconds(60), zone).unwrap();
+        assert_eq!(snapshot.done_by_day, [1, 0, 0, 0, 0, 1, 2]);
+        assert_eq!(snapshot.done_today, [last, first]);
+    }
+}

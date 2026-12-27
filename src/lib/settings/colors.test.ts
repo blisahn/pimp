@@ -39,6 +39,9 @@ test.each([":root", ".dark"])("project text and controls have sufficient contras
     for (const control of ["input", "card-hover", "drag-handle"]) check(control, surface, 3);
   }
   check("primary-foreground", "primary");
+  check("hero-text", "hero");
+  check("mint", "hero", 3);
+  if (selector === ".dark") check("primary", "hero", 3);
   for (const stage of ["blue", "purple", "teal", "pink", "green"]) {
     check("stage-" + stage + "-text", "stage-" + stage);
   }

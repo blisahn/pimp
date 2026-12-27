@@ -96,9 +96,7 @@ function Shell() {
     <main>
       {!areas.length ? <Welcome start={create}/> : visited.map(key =>
         <motion.div className="page" key={key} hidden={page !== key} initial={{ opacity: 0 }} animate={{ opacity: Number(page === key) }}>
-          {key === "today" ? <>
-            <header className="page-header"><h1>Bugün</h1>{add()}</header><Today/>
-          </> : key === "projects" ?
+          {key === "today" ? <Today open={open} add={add()}/> : key === "projects" ?
             <Projects area={area} clear={() => filter(undefined)} add={add(area?.id)} open={open} selected={project?.id}/> :
             <Documents open={open}/>}
         </motion.div>)}

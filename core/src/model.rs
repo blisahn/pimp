@@ -20,6 +20,17 @@ pub struct Snapshot {
     /// Open tasks worth doing today, most urgent first: due today or earlier, or linked to
     /// a late or at-risk project.
     pub focus: Vec<Id>,
+    pub next_deadline: Option<NextDeadline>,
+    /// Most recent completion first.
+    pub done_today: Vec<Id>,
+    /// Local calendar days, ending today.
+    pub done_by_day: [usize; 7],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NextDeadline {
+    pub project_id: Id,
+    pub deadline_id: Id,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

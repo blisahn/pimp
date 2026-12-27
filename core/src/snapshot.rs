@@ -208,6 +208,9 @@ impl Store {
             projects: projects.into_values().collect(),
             tasks: tasks.into_values().collect(),
             focus: vec![],
+            next_deadline: None,
+            done_today: vec![],
+            done_by_day: [0; 7],
         };
         rules::derive(&mut snapshot, now, zone);
         Ok(snapshot)

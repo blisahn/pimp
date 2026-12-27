@@ -1,13 +1,58 @@
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useState, type Ref } from "react";
-import { Clock3, GraduationCap, Plus, Sun, Users } from "lucide-react";
-import { dateText, Tick } from "@/components/common";
+import { useState, type ReactNode, type Ref } from "react";
+import { Clock3, GraduationCap, Plus, TriangleAlert, Users } from "lucide-react";
+import { CompletionRing, dateText, Tick, useCelebration } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Id, Task } from "@/lib/model";
 import { defaultApplicationStages } from "@/lib/areas";
 import { useApp } from "@/lib/state";
+import { projectFieldValues } from "@/lib/fields";
+import { Timeline } from "../board/Timeline";
+import { shift } from "../board/events";
+import "./today.css";
+
+type Open = (id: Id) => void;
+
+function NextDeadline({ open }: { open: Open }) {
+  const { snapshot: { next_deadline: next, projects, areas } } = useApp();
+  const project = projects.find(p => p.id === next?.project_id);
+  const deadline = project?.deadlines.find(d => d.id === next?.deadline_id);
+  if (!project || !deadline) return <div className="next-deadline">
+    <h2>{projects.length ? "Yaklaşan son tarih yok" : "İlk projeni eklemek için “Yeni proje” düğmesini kullan."}</h2>
+  </div>;
+
+  const { subtitle } = projectFieldValues(areas.find(a => a.id === project.area_id)!, project);
+  return <button className="next-deadline" onClick={() => open(project.id)}>
+    <span><strong>{project.name}</strong>{subtitle}</span>
+    <span>{deadline.label}{!deadline.verified && " · Doğrulanmadı"}</span>
+    <span className="days-left">{deadline.days_left === 0 ? <b>Bugün</b> : <><b>{deadline.days_left}</b> gün kaldı</>}</span>
+    <span className="track"><span style={{ width: 100 * project.tasks_done / (project.tasks_total || 1) + "%" }}/></span>
+    <span>{project.tasks_done}/{project.tasks_total} görev tamam</span>
+  </button>;
+}
+
+const weekday = new Intl.DateTimeFormat("tr-TR", { weekday: "short", timeZone: "UTC" });
+
+function Week() {
+  const { snapshot: { done_by_day: counts, today } } = useApp();
+  const max = Math.max(1, ...counts);
+  return <section className="panel week">
+    <h2>Son 7 günde biten</h2>
+    <b>{counts.reduce((sum, count) => sum + count, 0)}</b>
+    <div className="week-bars">
+      {counts.map((count, index) => {
+        const day = shift(today, index - 6);
+        const label = dateText(day) + " · " + count + " görev";
+        return <span key={day} role="img" aria-label={label} title={label}>
+          <i style={{ height: count ? 18 + 58 * count / max : 5, background: count ? "var(--primary)" : "var(--border)" }}/>
+          {weekday.format(new Date(day))}
+        </span>;
+      })}
+    </div>
+  </section>;
+}
 
 function FocusTask({ task, ref, layoutKey }: { task: Task; ref?: Ref<HTMLDivElement>; layoutKey: string }) {
   const { snapshot } = useApp();
@@ -17,7 +62,8 @@ function FocusTask({ task, ref, layoutKey }: { task: Task; ref?: Ref<HTMLDivElem
     const project = snapshot.projects.find(p => p.id === id);
     return project ? [project.name] : [];
   });
-  return <motion.div ref={ref} layout="position" layoutDependency={layoutKey} className="today-task" aria-hidden={!present} inert={!present}
+  return <motion.div ref={ref} layout="position" layoutDependency={layoutKey}
+    className={task.done_at ? "today-task finished" : "today-task"} aria-hidden={!present} inert={!present}
     transition={{ layout: { duration: reduced ? 0 : 0.24, ease: [0.7, 0, 0.35, 1] } }}
     variants={{ exit: (background: boolean) => background ? { opacity: 0, transition: { duration: 0 } } :
       { opacity: [1, 1, 0], x: [0, 0, 12], transition: { duration: reduced ? 0 : 0.22, times: [0, 0.52, 1] } } }}
@@ -25,7 +71,7 @@ function FocusTask({ task, ref, layoutKey }: { task: Task; ref?: Ref<HTMLDivElem
     {present ? <Tick task={task}/> : <Checkbox checked tabIndex={-1}/>}
     <span className="truncate" title={task.title}>{task.title}</span>
     {task.due && <small><Clock3 size={14}/>{dateText(task.due)}</small>}
-    <small className="max-w-[35%]">
+    <small>
       <Users size={14} className="shrink-0"/>
       {programs.length === 1 ? <span className="truncate" title={programs[0]}>{programs[0]}</span> :
         <Tooltip>
@@ -36,24 +82,61 @@ function FocusTask({ task, ref, layoutKey }: { task: Task; ref?: Ref<HTMLDivElem
   </motion.div>;
 }
 
-export function Today() {
+function Tasks() {
   const { snapshot, writeRevision, background } = useApp();
   const [expanded, expand] = useState(false);
+  const [allDone, showDone] = useState(false);
+  const finished = snapshot.done_today;
   const count = snapshot.focus.length;
+  const celebrating = useCelebration(finished.length, count + finished.length);
   const ids = expanded ? snapshot.focus : snapshot.focus.slice(0, 5);
   return <section className="panel today">
-    <header><h2><Sun size={20}/>Bugün</h2><span>{dateText(snapshot.today)}</span></header>
-    {!snapshot.focus.length && <p>Bugün için öncelikli görev yok.</p>}
+    <header>
+      <h2>{!count && finished.length ? "Bugün tamam, eline sağlık" : "Yapılacaklar"}</h2>
+      <CompletionRing done={finished.length} total={count + finished.length} label="Bugün tamamlanan görevler" celebrating={celebrating}/>
+    </header>
+    {!count && !finished.length && <p>Bugün için öncelikli görev yok.</p>}
     <TooltipProvider>
       <AnimatePresence mode="popLayout" initial={false} custom={background}>
         {ids.map(id => <FocusTask key={id} task={snapshot.tasks.find(t => t.id === id)!}
           layoutKey={`${writeRevision}:${expanded}`}/>)}
       </AnimatePresence>
+      {count > 5 && <Button variant="ghost" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+        {expanded ? "Daha az göster" : `Tümünü göster (${count})`}
+      </Button>}
+      {!!finished.length && <>
+        <div className="finished-count">Bugün biten ({finished.length})</div>
+        {(allDone ? finished : finished.slice(0, 3)).map(id =>
+          <FocusTask key={id} task={snapshot.tasks.find(t => t.id === id)!} layoutKey={String(writeRevision)}/>)}
+        {finished.length > 3 && <Button variant="ghost" aria-expanded={allDone} onClick={() => showDone(!allDone)}>
+          {allDone ? "Daha az göster" : "Tüm bitenleri göster"}
+        </Button>}
+      </>}
     </TooltipProvider>
-    {count > 5 && <Button variant="ghost" aria-expanded={expanded} onClick={() => expand(!expanded)}>
-      {expanded ? "Daha az göster" : `Tümünü göster (${count})`}
-    </Button>}
   </section>;
+}
+
+export function Today({ open, add }: { open: Open; add: ReactNode }) {
+  const { snapshot: { projects, today } } = useApp();
+  const late = projects.find(p => p.health === "late");
+  const active = projects.filter(p => p.health !== "done");
+  return <>
+    <header className="page-header">
+      <h1>Bugün</h1><time className="mr-auto text-muted-foreground" dateTime={today}>{dateText(today)}</time>{add}
+    </header>
+    {late && <button className="late-notice late" onClick={() => open(late.id)}>
+      <TriangleAlert size={17}/>Gecikmiş proje · {late.name}
+    </button>}
+    <div className="today-tiles">
+      <NextDeadline open={open}/>
+      <Tasks/>
+      <Week/>
+    </div>
+    {!!active.length && <>
+      <h2 className="mb-2">Önümüzdeki 12 hafta</h2>
+      <div className="today-timeline"><Timeline projects={active} open={open}/></div>
+    </>}
+  </>;
 }
 
 export function Welcome({ start }: { start: (id: Id) => void }) {
