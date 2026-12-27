@@ -6,7 +6,7 @@ import { useApp, useRefreshHold } from "@/lib/state";
 import { matcher } from "@/lib/text";
 import type { Id } from "@/lib/model";
 
-export const pageIds = ["today", "projects", "documents"] as const;
+export const pageIds = ["today", "projects", "documents", "assistants"] as const;
 export type Page = typeof pageIds[number];
 
 export function Search({ navigate, open, close }: {

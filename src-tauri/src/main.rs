@@ -9,6 +9,7 @@ use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
 use pimp_core::backup::{self, BackupStatus, DailyBackups};
 use pimp_core::error::Error;
+use pimp_core::history::Change;
 use pimp_core::model::{Action, Id, Snapshot};
 use pimp_core::store::Store;
 use tauri::{Manager, State};
@@ -82,6 +83,16 @@ fn restore_backup(db: State<'_, Db>, day: NaiveDate) -> Result<(), Error> {
     db.with(|state, path| backup::restore_store(&mut state.store, path, day, Utc::now()))
 }
 
+#[tauri::command(async)]
+fn history(db: State<'_, Db>, limit: usize, before: Option<Id>) -> Result<Vec<Change>, Error> {
+    db.with(|state, path| state.open(&db.folder, path)?.history(limit, before))
+}
+
+#[tauri::command(async)]
+fn data_version(db: State<'_, Db>) -> Result<i64, Error> {
+    db.with(|state, path| state.open(&db.folder, path)?.data_version())
+}
+
 fn main() {
     tauri::Builder::default()
         // Two windows could overwrite each other's edits. This plugin must come first.
@@ -104,7 +115,9 @@ fn main() {
             snapshot,
             apply,
             backup_status,
-            restore_backup
+            restore_backup,
+            history,
+            data_version
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the app");

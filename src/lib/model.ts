@@ -118,6 +118,7 @@ export type Action =
   | { type: "delete_project"; id: Id }
   | ({ type: "save_task"; id: Id | null } & TaskFields)
   | { type: "undo_delete"; token: Id }
+  | { type: "undo_change"; id: Id }
   | { type: "set_task_starred"; id: Id; starred: boolean }
   | { type: "set_task_done"; id: Id; done: boolean }
   | { type: "delete_task"; id: Id }
@@ -143,4 +144,28 @@ export interface ApiError {
 export interface BackupStatus {
   backups: { day: DateString; size: number }[];
   last_failure: boolean;
+}
+
+export type HistoryItem = "project" | "task" | "deadline" | "link";
+export type ChangeValue = string | number | boolean | null;
+
+export interface FieldChange {
+  field: string;
+  name: string | null;
+  old: ChangeValue;
+  new: ChangeValue;
+}
+
+export interface Change {
+  id: Id;
+  at: string;
+  agent: string;
+  item: HistoryItem;
+  item_id: Id;
+  title: string;
+  projects: string[];
+  created: boolean;
+  fields: FieldChange[];
+  undone: boolean;
+  can_undo: boolean;
 }

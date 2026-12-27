@@ -9,6 +9,12 @@ function formatters(locale: string) {
     );
   }
 
+  const timeFormatter = new Intl.DateTimeFormat(locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+
   return {
     date: format({ day: "numeric", month: "short", year: "numeric" }),
     dayMonth: format({ day: "numeric", month: "short" }),
@@ -16,6 +22,7 @@ function formatters(locale: string) {
     fullDate: format({ dateStyle: "full" }),
     weekday: format({ weekday: "long" }),
     shortWeekday: format({ weekday: "short" }),
+    time: (value: string | Date) => timeFormatter.format(typeof value === "string" ? new Date(value) : value),
     fileSize: (bytes: number) => {
       const large = bytes >= 1_000_000;
       return new Intl.NumberFormat(locale, {

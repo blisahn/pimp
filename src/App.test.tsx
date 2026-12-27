@@ -6,8 +6,8 @@ import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import App from "./App";
 import { loadApi, type Api } from "./lib/api";
-import { demo } from "./lib/demo";
-import type { Snapshot } from "./lib/model";
+import { demo, demoHistory } from "./lib/demo";
+import type { Change, Snapshot } from "./lib/model";
 
 vi.mock("./lib/api", () => ({ loadApi: vi.fn() }));
 
@@ -16,6 +16,8 @@ const apply = vi.fn<Api["apply"]>();
 const snapshot = vi.fn<Api["snapshot"]>();
 const backupStatus = vi.fn<Api["backupStatus"]>();
 const restoreBackup = vi.fn<Api["restoreBackup"]>();
+const history = vi.fn<Api["history"]>();
+const dataVersion = vi.fn<Api["dataVersion"]>();
 
 beforeEach(() => {
   vi.stubGlobal("scrollTo", vi.fn());
@@ -27,7 +29,9 @@ beforeEach(() => {
   snapshot.mockReset().mockResolvedValue(demo);
   backupStatus.mockReset().mockResolvedValue({ backups: [], last_failure: false });
   restoreBackup.mockReset().mockResolvedValue(undefined);
-  vi.mocked(loadApi).mockResolvedValue({ apply, snapshot, backupStatus, restoreBackup });
+  history.mockReset().mockResolvedValue([]);
+  dataVersion.mockReset().mockResolvedValue(1);
+  vi.mocked(loadApi).mockResolvedValue({ apply, snapshot, backupStatus, restoreBackup, history, dataVersion });
 });
 afterEach(() => {
   localStorage.removeItem("pimp.settings");
@@ -1507,8 +1511,8 @@ test("search sorts tasks after pages and projects and chooses the first active l
   await user.keyboard("{Control>}k{/Control}");
   const hits = screen.getAllByRole("option");
   expect(hits[0]?.textContent).toContain("Sayfa");
-  expect(hits[3]?.textContent).toContain("Veri Bilimi");
-  expect(hits[11]?.textContent).toContain("Görev");
+  expect(hits[4]?.textContent).toContain("Veri Bilimi");
+  expect(hits[12]?.textContent).toContain("Görev");
   await user.keyboard("proje");
   expect(screen.getAllByRole("option").map(el => el.querySelector("strong")?.textContent))
     .toEqual(["Projeler", "Proje ilk", "Proje son"]);
@@ -1917,4 +1921,158 @@ test("a later field deletion dismisses the expired undo", async () => {
   await user.click(screen.getByRole("button", { name: "Ülke sil" }));
   await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Sil" }));
   expect(dismissed).toHaveBeenCalledWith(success.mock.results[0]!.value);
+});
+
+const editedProject = (changes: Partial<Snapshot["projects"][number]>): Snapshot =>
+  ({ ...demo, projects: demo.projects.map(p => p.id === 1 ? { ...p, ...changes } : p) });
+
+async function editProject() {
+  const user = await detail();
+  await user.click(screen.getByRole("button", { name: "Projeyi düzenle" }));
+  return user;
+}
+
+async function assistants(entries: Change[] = demoHistory) {
+  history.mockImplementation(async (limit, before) => entries.filter(c => !before || c.id < before).slice(0, limit));
+  const user = await home();
+  await user.click(screen.getByRole("button", { name: "Yapay zekâ" }));
+  return user;
+}
+
+test("a save keeps an assistant's changes to fields the user did not touch", async () => {
+  const user = await editProject();
+  snapshot.mockResolvedValue(editedProject({ notes: "Codex notu", waiting: "Yanıt" }));
+  const name = screen.getByLabelText("Proje adı");
+  await user.clear(name);
+  await user.type(name, "Yeni ad");
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({
+    type: "save_project", id: 1, name: "Yeni ad", notes: "Codex notu", waiting: "Yanıt",
+  }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a field changed on both sides asks first, and keeping mine checks once more", async () => {
+  const user = await editProject();
+  snapshot.mockResolvedValue(editedProject({ notes: "Codex notu" }));
+  const notes = screen.getByLabelText("Notlar");
+  await user.clear(notes);
+  await user.type(notes, "Benim notum");
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(apply).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain("Codex notu");
+
+  // A second change arrives while the question is open.
+  snapshot.mockResolvedValue(editedProject({ notes: "Daha yeni", waiting: "Yanıt" }));
+  await user.click(screen.getByRole("button", { name: "Benimkini kaydet" }));
+  expect(apply).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain("Daha yeni");
+  await user.click(screen.getByRole("button", { name: "Benimkini kaydet" }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ notes: "Benim notum", waiting: "Yanıt" }));
+});
+
+test("taking the newer value fills the form and saves without asking again", async () => {
+  const user = await editProject();
+  snapshot.mockResolvedValue(editedProject({ notes: "Codex notu" }));
+  await user.type(screen.getByLabelText("Notlar"), " ek");
+  await user.type(screen.getByLabelText("Proje adı"), " 2");
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  await user.click(screen.getByRole("button", { name: "Yeni hâlini al" }));
+  expect(screen.getByLabelText("Notlar")).toHaveProperty("value", "Codex notu");
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ name: "Veri Bilimi 2", notes: "Codex notu" }));
+});
+
+test("saving a removed item keeps the typed text", async () => {
+  const user = await editProject();
+  snapshot.mockResolvedValue({ ...demo, projects: demo.projects.filter(p => p.id !== 1) });
+  await user.type(screen.getByLabelText("Notlar"), " ek");
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(screen.getByRole("alert").textContent).toContain("artık mevcut değil");
+  expect(screen.getByLabelText("Notlar")).toHaveProperty("value", expect.stringContaining(" ek"));
+  expect(apply).not.toHaveBeenCalled();
+});
+
+test("a task save keeps a project link an assistant added", async () => {
+  const task = demo.tasks.find(t => t.id === 4)!;
+  const other = demo.projects.find(p => !task.project_ids.includes(p.id))!;
+  const user = await detail(demo.projects.find(p => p.id === task.project_ids[0])!.name);
+  await user.click(screen.getByRole("button", { name: `${task.title} kaydını düzenle` }));
+  snapshot.mockResolvedValue({
+    ...demo, tasks: demo.tasks.map(t => t.id === 4 ? { ...t, project_ids: [...t.project_ids, other.id] } : t),
+    projects: demo.projects.map(p => p.id === other.id ? { ...p, tasks: [...p.tasks, { task_id: 4, note: "PDF" }] } : p),
+  });
+  await user.type(screen.getByLabelText("Görev adı"), " 2");
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  const action = apply.mock.calls[0]?.[0];
+  expect(action).toMatchObject({ type: "save_task", id: 4, title: `${task.title} 2` });
+  expect(action && "projects" in action && action.projects).toContainEqual({ project_id: other.id, note: "PDF" });
+});
+
+test("another program's write refreshes within seconds and announces new entries once", async () => {
+  history.mockResolvedValue(demoHistory.slice(1));
+  const info = vi.spyOn(toast, "info");
+  await timedApp();
+  await act(() => vi.advanceTimersByTimeAsync(4_000));
+  expect(snapshot).toHaveBeenCalledTimes(1);
+  history.mockResolvedValue(demoHistory);
+  dataVersion.mockResolvedValue(2);
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(snapshot).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(snapshot).toHaveBeenCalledTimes(2);
+  expect(info).toHaveBeenCalledTimes(1);
+  expect(info.mock.calls[0]?.[0]).toBe("Codex 1 değişiklik yaptı");
+});
+
+test("a write made while a form is open appears after it closes", async () => {
+  await timedApp();
+  fireEvent.click(screen.getByRole("button", { name: "Ara" }));
+  dataVersion.mockResolvedValue(2);
+  await act(() => vi.advanceTimersByTimeAsync(6_000));
+  expect(snapshot).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(snapshot).toHaveBeenCalledTimes(2);
+});
+
+test("the assistants page words each change and offers undo only when possible", async () => {
+  const user = await assistants();
+  const rows = (await screen.findByRole("heading", { name: "Yapay zekâ" })).closest("section")!;
+  const [task, deadline, project, link] = within(rows).getAllByRole("listitem").map(el => el.textContent ?? "");
+  expect(task).toContain("Codex “Transkripti talep et” görevini değiştirdi");
+  expect(task).toContain("Yüksek");
+  expect(deadline).toContain("Claude Code “Referans” son tarihini ekledi");
+  expect(deadline).not.toContain("Hayır");
+  expect(project).toContain("Sonradan değişti");
+  expect(link).toContain("Geri alındı");
+  const undo = within(rows).getAllByRole("button", { name: "Geri al" });
+  expect(undo).toHaveLength(2);
+
+  apply.mockRejectedValueOnce({ code: "changed_since" });
+  const reads = history.mock.calls.length;
+  await user.click(undo[0]!);
+  expect(apply).toHaveBeenCalledWith({ type: "undo_change", id: 4 });
+  expect(await screen.findByText("Bu kayıt sonradan değişti, geri alınamaz.")).toBeTruthy();
+  await waitFor(() => expect(history.mock.calls.length).toBeGreaterThan(reads));
+
+  await user.click(within(rows).getByRole("button", { name: "Veri Bilimi" }));
+  expect(screen.getByRole("heading", { name: "Veri Bilimi" })).toBeTruthy();
+});
+
+test("the assistants page keeps older entries shown after a reload", async () => {
+  const entries = Array.from({ length: 70 }, (_, i) => ({ ...demoHistory[0]!, id: 70 - i }));
+  const user = await assistants(entries);
+  const count = () => screen.getAllByRole("button", { name: "Geri al" }).length;
+  await waitFor(() => expect(count()).toBe(50));
+  await user.click(screen.getByRole("button", { name: "Daha fazla göster" }));
+  await waitFor(() => expect(count()).toBe(70));
+  await act(async () => { fireEvent.focus(window); });
+  await waitFor(() => expect(history).toHaveBeenCalledWith(100, null));
+  expect(count()).toBe(70);
+});
+
+test("the assistants page explains itself while empty", async () => {
+  await assistants([]);
+  expect(await screen.findByText("Henüz yapay zekâ değişikliği yok")).toBeTruthy();
 });

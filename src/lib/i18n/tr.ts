@@ -1,4 +1,5 @@
-import { createElement, Fragment } from "react";
+import { createElement, Fragment, type ReactNode } from "react";
+import type { HistoryItem } from "../model";
 
 export const tr = {
   add: "Ekle",
@@ -184,6 +185,41 @@ export const tr = {
     today: "Bugün",
     projects: "Projeler",
     documents: "Ortak belgeler",
+    assistants: "Yapay zekâ",
+  },
+  yesterday: "Dün",
+  show: "Göster",
+  showMore: "Daha fazla göster",
+  showFullText: "Tamamını göster",
+  yes: "Evet",
+  no: "Hayır",
+  emptyValue: "boş",
+  linked: "Bağlandı",
+  unlinked: "Bağlantı kaldırıldı",
+  undone: "Geri alındı",
+  changedSinceNote: "Sonradan değişti",
+  noAssistantChanges: "Henüz yapay zekâ değişikliği yok",
+  assistantsEmptyHelp: "Codex, Claude Code veya ChatGPT’nin yaptığı değişiklikler burada görünür ve geri alınabilir.",
+  historyLoadFailed: "Değişiklik geçmişi yüklenemedi.",
+  field: "Bilgi",
+  completedField: "Tamamlandı",
+  starredField: "Bugün için seçili",
+  changedTo: "yeni değeri",
+  conflictTitle: "Sen yazarken bunlar değişti. Yeni hâli:",
+  saveMine: "Benimkini kaydet",
+  takeNewVersion: "Yeni hâlini al",
+  itemNoLongerExists: "Bu kayıt artık mevcut değil. Yazdıkların korundu.",
+  projectLinkField: (name: string) => `${name} notu`,
+  assistantChangesToast: (agent: string | null, count: number) =>
+    agent ? `${agent} ${count} değişiklik yaptı` : `Yapay zekâlar ${count} değişiklik yaptı`,
+  assistantSentence: (agent: string, item: HistoryItem, created: boolean, title: ReactNode) => {
+    const noun = {
+      project: "projesini",
+      task: "görevini",
+      deadline: "son tarihini",
+      link: "bağlantısını",
+    }[item];
+    return createElement(Fragment, null, agent, " “", title, "” ", noun, created ? " ekledi" : " değiştirdi");
   },
   views: {
     list: "Liste",

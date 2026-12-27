@@ -1,4 +1,4 @@
-import type { Project, Snapshot } from "./model";
+import type { Change, Project, Snapshot } from "./model";
 import { areaStages } from "./areas";
 import { tr } from "./i18n/tr";
 
@@ -86,3 +86,69 @@ export const demo: Snapshot = {
   today: { starred: [], overdue: [4], due_today: [1], upcoming: [3, 5, 6, 7] },
   starred_done_today: 0,
 };
+
+export const demoHistory: Change[] = [
+  {
+    id: 4,
+    at: "2027-01-04T09:15:00Z",
+    agent: "Codex",
+    item: "task",
+    item_id: 1,
+    title: "Transkripti talep et",
+    projects: ["Veri Bilimi", "Etkileşim Tasarımı", "Yapay Zekâ", "Bilişsel Bilimler"],
+    created: false,
+    fields: [
+      { field: "priority", name: null, old: "normal", new: "high" },
+      { field: "project", name: "Yapay Zekâ", old: "", new: "Ders içerikleri eklenmeli" },
+    ],
+    undone: false,
+    can_undo: true,
+  },
+  {
+    id: 3,
+    at: "2027-01-03T11:30:00Z",
+    agent: "Claude Code",
+    item: "deadline",
+    item_id: 4,
+    title: "Referans",
+    projects: ["Yapay Zekâ"],
+    created: true,
+    fields: [
+      { field: "label", name: null, old: null, new: "Referans" },
+      { field: "date", name: null, old: null, new: "2027-01-15" },
+      { field: "verified", name: null, old: null, new: false },
+    ],
+    undone: false,
+    can_undo: true,
+  },
+  {
+    id: 2,
+    at: "2027-01-03T08:40:00Z",
+    agent: "ChatGPT",
+    item: "project",
+    item_id: 1,
+    title: "Veri Bilimi",
+    projects: [],
+    created: false,
+    fields: [
+      { field: "notes", name: null, old: "", new: "Niyet mektubunda araştırma projesine yer ver." },
+    ],
+    undone: false,
+    can_undo: false,
+  },
+  {
+    id: 1,
+    at: "2027-01-02T13:20:00Z",
+    agent: "Codex",
+    item: "link",
+    item_id: 1,
+    title: "Program sayfası",
+    projects: ["Veri Bilimi"],
+    created: false,
+    fields: [
+      { field: "url", name: null, old: "https://example.org", new: "https://example.org/data" },
+    ],
+    undone: true,
+    can_undo: false,
+  },
+];

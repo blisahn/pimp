@@ -14,11 +14,12 @@ import { Today, Welcome } from "@/screens/home/Today";
 import { Areas } from "@/screens/home/Areas";
 import { Projects } from "@/screens/board/Projects";
 import { Documents } from "@/screens/documents/Documents";
+import { Assistants } from "@/screens/assistants/Assistants";
 import { Detail } from "@/screens/detail/Detail";
 
 function Shell() {
   const { t } = useI18n();
-  const { snapshot: { areas, projects, tasks, today } } = useApp();
+  const { snapshot: { areas, projects, tasks, today }, onShowAssistants } = useApp();
   const [page, setPage] = useState<Page>("today");
   const [visited, setVisited] = useState<Page[]>(["today"]);
   const [health, setHealth] = useState<Health | null>(null);
@@ -52,13 +53,13 @@ function Shell() {
       else document.querySelector<HTMLElement>(".rail [aria-current]")?.focus();
     }
   }, [covered, project, id]);
-  const counts = {
+  const counts: Partial<Record<Page, number>> = {
     today: today.starred.length + today.overdue.length + today.due_today.length, projects: projects.length,
     documents: tasks.filter(t => !t.done_at && t.project_ids.length > 1).length,
   };
 
   function navigate(next: Page, selected?: Id) {
-    if (!visited.includes(next)) setVisited([...visited, next]);
+    setVisited(prev => prev.includes(next) ? prev : [...prev, next]);
     setPage(next);
     if (selected !== areaId && health && !projects.some(p => (selected === undefined || p.area_id === selected) && p.health === health)) {
       setHealth(null);
@@ -67,6 +68,9 @@ function Shell() {
     showSearch(false);
     setId(undefined);
   }
+  const navigateToAssistants = useRef(() => {});
+  navigateToAssistants.current = () => navigate("assistants");
+  useEffect(() => onShowAssistants(() => navigateToAssistants.current()), [onShowAssistants]);
   function open(next: Id, preview = false) {
     showSearch(false);
     origin.current = document.querySelector<HTMLElement>(".month-grid [aria-expanded=true]") ?? lastFocus.current;
@@ -104,9 +108,10 @@ function Shell() {
       <div className="brand"><span/>{t.brand}</div>
       <button aria-label={t.search} aria-keyshortcuts="Control+k" onClick={() => showSearch(true)}><SearchIcon size={16}/>{t.search}<kbd>Ctrl K</kbd></button>
       <nav aria-label={t.mainMenu}>
-        {pageIds.map(key => <button key={key} aria-label={t.pages[key]} aria-describedby={"count-" + key}
+        {pageIds.map(key => <button key={key} aria-label={t.pages[key]}
+          aria-describedby={counts[key] !== undefined ? "count-" + key : undefined}
           disabled={!areas.length} aria-current={areas.length && page === key && !area ? "page" : undefined} onClick={() => navigate(key)}>
-          {t.pages[key]}<small id={"count-" + key}>{counts[key]}</small>
+          {t.pages[key]}{counts[key] !== undefined && <small id={"count-" + key}>{counts[key]}</small>}
         </button>)}
       </nav>
       <header>{t.areas}<Areas key={Number(!areas.length)} deleted={removed => { if (areaId === removed) filter(undefined); }}/></header>
@@ -123,7 +128,7 @@ function Shell() {
         <motion.div className="page" key={key} hidden={page !== key} initial={{ opacity: 0 }} animate={{ opacity: Number(page === key) }}>
           {key === "today" ? <Today showLate={() => { navigate("projects"); setHealth("late"); }} open={open} add={add()}/> : key === "projects" ?
             <Projects health={health} setHealth={setHealth} area={area} clear={() => filter(undefined)} add={add(area?.id)} open={open} selected={project?.id}/> :
-            <Documents open={open}/>}
+            key === "documents" ? <Documents open={open}/> : <Assistants open={open} active={page === "assistants"}/>}
         </motion.div>)}
     </main>
     {project && <motion.aside ref={panel} className="project-panel" aria-label={t.projectDetails}

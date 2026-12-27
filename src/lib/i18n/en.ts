@@ -1,4 +1,5 @@
-import { createElement, Fragment } from "react";
+import { createElement, Fragment, type ReactNode } from "react";
+import type { HistoryItem } from "../model";
 import type { Messages } from "./tr";
 
 export const en = {
@@ -185,6 +186,41 @@ export const en = {
     today: "Today",
     projects: "Projects",
     documents: "Shared documents",
+    assistants: "Assistants",
+  },
+  yesterday: "Yesterday",
+  show: "Show",
+  showMore: "Show more",
+  showFullText: "Show full text",
+  yes: "Yes",
+  no: "No",
+  emptyValue: "empty",
+  linked: "Linked",
+  unlinked: "Unlinked",
+  undone: "Undone",
+  changedSinceNote: "Changed since",
+  noAssistantChanges: "No assistant changes yet",
+  assistantsEmptyHelp: "Changes made by Codex, Claude Code or ChatGPT will appear here and can be undone.",
+  historyLoadFailed: "Could not load the change history.",
+  field: "Field",
+  completedField: "Completed",
+  starredField: "Starred",
+  changedTo: "changed to",
+  conflictTitle: "Some fields changed while you were editing:",
+  saveMine: "Save mine",
+  takeNewVersion: "Take new version",
+  itemNoLongerExists: "This item no longer exists. Your changes were kept.",
+  projectLinkField: (name: string) => `${name} note`,
+  assistantChangesToast: (agent: string | null, count: number) =>
+    agent ? `${agent} made ${count} ${count === 1 ? "change" : "changes"}` : `Assistants made ${count} changes`,
+  assistantSentence: (agent: string, item: HistoryItem, created: boolean, title: ReactNode) => {
+    const noun = {
+      project: "project",
+      task: "task",
+      deadline: "deadline",
+      link: "link",
+    }[item];
+    return createElement(Fragment, null, agent, created ? " added " : " updated ", noun, " “", title, "”");
   },
   views: {
     list: "List",

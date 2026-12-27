@@ -49,6 +49,14 @@ export function notifyDeletion(name: string, undo: React.MouseEventHandler<HTMLB
   deletionToast = notifyWithUndo(t => t.deleted(name), undo);
 }
 
+export function notifyAssistantChanges(agent: string | null, count: number, onShow: () => void) {
+  return show((t, id) => toast.info(t.assistantChangesToast(agent, count), {
+    id,
+    duration: 8000,
+    action: { label: t.show, onClick: () => onShow() },
+  }));
+}
+
 export function dismissDeletionUndo() {
   if (deletionToast !== undefined && undoNotifications.delete(deletionToast)) {
     notifications.delete(deletionToast);

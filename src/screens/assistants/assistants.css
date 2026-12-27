@@ -1,0 +1,170 @@
+.assistants {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.history-day {
+  display: grid;
+  gap: 10px;
+}
+
+.history-day h2 {
+  font-size: 16px;
+  color: var(--muted-foreground);
+  padding-top: 4px;
+}
+
+.history-list {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.history-entry {
+  display: grid;
+  gap: 10px;
+}
+
+.history-entry[data-undone="true"] {
+  opacity: 0.68;
+}
+
+.history-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.history-summary {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.history-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+.history-meta time {
+  font-variant-numeric: tabular-nums;
+}
+
+.history-sentence {
+  font-weight: 560;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.history-title-link {
+  display: inline;
+  font-weight: 680;
+  color: var(--requirement-link);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.history-title-link:hover {
+  color: var(--primary-hover);
+}
+
+.history-projects {
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+.history-action {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+
+.history-status {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  font-weight: 520;
+}
+
+.history-status.undone {
+  border-radius: 999px;
+  padding: 2px 9px;
+  background: var(--muted);
+}
+
+.history-fields {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.history-field {
+  display: grid;
+  grid-template-columns: minmax(110px, 160px) minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: start;
+  font-size: 13px;
+}
+
+.history-field dt {
+  font-weight: 600;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.history-field dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.history-diff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.history-old {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+
+.history-arrow {
+  color: var(--muted-foreground);
+}
+
+.history-text-block {
+  display: inline-grid;
+  gap: 4px;
+  justify-items: start;
+  max-width: 100%;
+}
+
+.history-expand {
+  color: var(--requirement-link);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.history-expand:hover {
+  text-decoration: underline;
+}
+
+@container (width < 560px) {
+  .history-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

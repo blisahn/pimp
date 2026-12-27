@@ -60,6 +60,13 @@ impl Store {
         })
     }
 
+    /// Changes only when another connection writes to the database.
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self
+            .db
+            .pragma_query_value(None, "data_version", |r| r.get(0))?)
+    }
+
     /// Returns the created id, a one-use deletion token, or None for other writes.
     pub fn apply(&mut self, action: Action, now: DateTime<Utc>) -> Result<Option<Id>> {
         let tx = self

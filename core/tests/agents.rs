@@ -496,3 +496,24 @@ fn the_app_and_an_assistant_write_at_the_same_time() {
     let positions: Vec<_> = f.positions().iter().map(|p| p.1).collect();
     assert_eq!(positions, (0..102).collect::<Vec<_>>());
 }
+
+#[test]
+fn data_version_changes_only_when_another_connection_writes() {
+    let mut f = fixture();
+    let initial = f.app.data_version().unwrap();
+    f.user(SetTaskStarred {
+        id: 1,
+        starred: true,
+    });
+    assert_eq!(f.app.data_version().unwrap(), initial);
+
+    f.agent(json!({"type":"save_project","id":1,"notes":"Updated"}));
+    let after_agent = f.app.data_version().unwrap();
+    assert_ne!(after_agent, initial);
+
+    f.user(SetTaskStarred {
+        id: 1,
+        starred: false,
+    });
+    assert_eq!(f.app.data_version().unwrap(), after_agent);
+}
