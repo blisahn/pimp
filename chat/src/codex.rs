@@ -242,6 +242,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
     } else {
         server.call("thread/start", params)?
     };
+    turn.answered_by(&result["model"]);
     let id = uuid(&result["thread"]["id"])?;
     turn.session(id, resume)?;
     if result["sandbox"]["type"] != "readOnly"

@@ -1,0 +1,465 @@
+mod http;
+mod mcp;
+mod stream;
+#[cfg(test)]
+mod tests;
+
+use super::*;
+use http::Http;
+use mcp::Mcp;
+use std::{collections::HashSet, sync::atomic::Ordering};
+use stream::{Call, Next, Reply, Stream};
+
+const REQUEST_LIMIT: usize = 30;
+const INTERRUPTED: &str = "interrupted, outcome unknown, read the data again";
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Provider {
+    OpenAi,
+    Anthropic,
+}
+
+impl Provider {
+    pub fn from_backend(backend: Backend) -> Option<Self> {
+        match backend {
+            Backend::OpenAiApi => Some(Self::OpenAi),
+            Backend::AnthropicApi => Some(Self::Anthropic),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OpenAi => "openai",
+            Self::Anthropic => "anthropic",
+        }
+    }
+
+    pub fn model(self, chosen: &str) -> &str {
+        if !chosen.is_empty() {
+            return chosen;
+        }
+        match self {
+            Self::OpenAi => "gpt-6.3-astra",
+            Self::Anthropic => "claude-opus-5-6",
+        }
+    }
+
+    fn base(self) -> &'static str {
+        match self {
+            Self::OpenAi => "https://api.openai.com/v1",
+            Self::Anthropic => "https://api.anthropic.com/v1",
+        }
+    }
+
+    fn endpoint(self) -> &'static str {
+        match self {
+            Self::OpenAi => "responses",
+            Self::Anthropic => "messages",
+        }
+    }
+
+    fn result(self, id: &str, content: &str, failed: bool) -> Value {
+        match self {
+            Self::OpenAi => json!({"type":"function_call_output","call_id":id,"output":content}),
+            Self::Anthropic => {
+                json!({"type":"tool_result","tool_use_id":id,"content":content,"is_error":failed})
+            }
+        }
+    }
+
+    fn error_result(self, id: &str, message: &str) -> Value {
+        self.result(
+            id,
+            &json!({"isError":true,"content":[{"type":"text","text":message}]}).to_string(),
+            true,
+        )
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Session {
+    provider: Provider,
+    model: String,
+    system: String,
+    tools: Vec<Value>,
+    items: Vec<Value>,
+    pending: Vec<String>,
+    /// Display message count at the last raw user item.
+    seen: usize,
+    /// Display bytes already represented by complete provider replies.
+    visible: usize,
+    /// Index of the current, still unsent Anthropic tool-result batch.
+    results: Option<usize>,
+}
+
+impl Session {
+    pub fn valid(&self, messages: &[Message]) -> bool {
+        self.seen > 0
+            && self.seen.is_multiple_of(2)
+            && messages.get(self.seen - 1).is_some_and(|m| {
+                Provider::from_backend(m.backend.unwrap_or(Backend::Codex)) == Some(self.provider)
+                    && m.text.is_char_boundary(self.visible)
+            })
+            && self.results.is_none_or(|index| {
+                Some(index) == self.items.len().checked_sub(1)
+                    && self.provider == Provider::Anthropic
+                    && self
+                        .items
+                        .get(index)
+                        .is_some_and(|item| item["content"].is_array())
+            })
+    }
+
+    fn request(&self) -> Value {
+        match self.provider {
+            Provider::OpenAi => json!({
+                "model": self.model,
+                "instructions": self.system,
+                "tools": self.tools,
+                "input": self.items,
+                "stream": true,
+                "store": false,
+                "include": ["reasoning.encrypted_content"],
+                "reasoning": {"effort":"medium"},
+                "context_management": [{"type":"compaction","compact_threshold":100000}]
+            }),
+            Provider::Anthropic => json!({
+                "model": self.model,
+                "system": self.system,
+                "tools": self.tools,
+                "messages": self.items,
+                "stream": true,
+                "max_tokens": 32000,
+                "cache_control": {"type":"ephemeral"},
+                "thinking": {"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}},
+                "output_config": {"effort":"medium"},
+                "context_management": {"edits":[{"type":"compact_20260112"}]}
+            }),
+        }
+    }
+
+    fn add_result(&mut self, value: Value) {
+        self.pending.remove(0);
+        if self.provider == Provider::OpenAi {
+            self.items.push(value);
+        } else if let Some(index) = self.results {
+            self.items[index]["content"]
+                .as_array_mut()
+                .unwrap()
+                .push(value);
+        } else {
+            self.results = Some(self.items.len());
+            self.items.push(json!({"role":"user","content":[value]}));
+        }
+    }
+
+    fn append_reply(&mut self, mut items: Vec<Value>) -> bool {
+        let compacted = match self.provider {
+            Provider::OpenAi => {
+                if let Some(index) = items.iter().rposition(|v| v["type"] == "compaction") {
+                    if !items[..index]
+                        .iter()
+                        .any(|item| item["type"] == "function_call")
+                    {
+                        self.items.clear();
+                        items.drain(..index);
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+            Provider::Anthropic => {
+                let blocks = items[0]["content"].as_array_mut().unwrap();
+                let mut searches = HashSet::new();
+                let mut compacted = false;
+                let mut keep_from = None;
+                let mut client_call = false;
+                for (index, block) in blocks.iter().enumerate() {
+                    match block["type"].as_str() {
+                        Some("tool_use") => client_call = true,
+                        Some("server_tool_use") => {
+                            searches.insert(&block["id"]);
+                        }
+                        Some("web_search_tool_result") => {
+                            searches.remove(&block["tool_use_id"]);
+                        }
+                        Some("compaction")
+                            if block["content"].is_string()
+                                || block["encrypted_content"].is_string() =>
+                        {
+                            compacted = true;
+                            if !client_call && searches.is_empty() {
+                                keep_from = Some(index);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(index) = keep_from {
+                    // A paused server tool in the prior prefix may still need its original call.
+                    let mut earlier = HashSet::new();
+                    for block in self
+                        .items
+                        .iter()
+                        .filter_map(|v| v["content"].as_array())
+                        .flatten()
+                    {
+                        match block["type"].as_str() {
+                            Some("server_tool_use") => {
+                                earlier.insert(&block["id"]);
+                            }
+                            Some("web_search_tool_result") => {
+                                earlier.remove(&block["tool_use_id"]);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if earlier.is_empty() {
+                        self.items.clear();
+                        blocks.drain(..index);
+                    }
+                }
+                compacted
+            }
+        };
+        self.items.extend(items);
+        compacted
+    }
+}
+
+pub(super) fn status(provider: Provider) -> Result<Status> {
+    let http = match Http::new(provider) {
+        Err(Failure::NoKey) => return Ok(Status::NoKey),
+        other => other?,
+    };
+    for attempt in 0.. {
+        match http.open(None, &NEVER) {
+            Ok(_) => return Ok(Status::ApiReady),
+            Err(e) if e.failure == Failure::KeyRejected => return Ok(Status::KeyRejected),
+            Err(e) => match e.retry {
+                Some(delay) if attempt < 2 => http.delay(backoff(delay, attempt), &NEVER)?,
+                _ => return Err(e.failure),
+            },
+        }
+    }
+    unreachable!()
+}
+
+pub(super) fn run(turn: &mut Turn<'_>, provider: Provider) -> Result<()> {
+    let http = Http::new(provider)?;
+    let mut mcp = Mcp::start(turn.programs, turn.cancel)?;
+    let mut tools = mcp.provider_tools(provider);
+    tools.push(match provider {
+        Provider::OpenAi => json!({"type":"web_search"}),
+        Provider::Anthropic => json!({
+            "type":"web_search_20260318", "name":"web_search",
+            "allowed_callers":["direct"], "max_uses":8
+        }),
+    });
+    let model = provider.model(turn.model).to_string();
+    prepare(turn, provider, &model, &tools, false)?;
+    let mut remaining = REQUEST_LIMIT;
+    let mut ran_tools = false;
+    let mut restarted = false;
+    loop {
+        turn.new_paragraph = true;
+        let start = turn.answer().text.len();
+        let mut reply = match request(&http, turn, &mut remaining) {
+            Err(Failure::EncryptedReasoningRejected)
+                if provider == Provider::OpenAi && !ran_tools && !restarted =>
+            {
+                restarted = true;
+                prepare(turn, provider, &model, &tools, true)?;
+                continue;
+            }
+            other => other?,
+        };
+        let next = checkpoint(turn, start, &mut reply)?;
+        match next {
+            Next::Done => return Ok(()),
+            Next::Continue => {}
+            Next::Tools => {
+                if remaining == 0 {
+                    return Err(Failure::TooManySteps);
+                }
+                for call in &reply.calls {
+                    if turn.cancel.load(Ordering::Relaxed) {
+                        return Err(Failure::Cancelled);
+                    }
+                    turn.start(&call.id, &call.name)?;
+                    let (value, failed, ran) = mcp.call(provider, call)?;
+                    ran_tools |= ran;
+                    turn.c.api.as_mut().unwrap().add_result(value);
+                    // The result is durable before the next call can start.
+                    turn.finish(&call.id, failed)?;
+                }
+            }
+        }
+    }
+}
+
+fn prepare(
+    turn: &mut Turn<'_>,
+    provider: Provider,
+    model: &str,
+    tools: &[Value],
+    restart: bool,
+) -> Result<()> {
+    let past = turn.c.messages.len() - 2;
+    let mut notice = false;
+    let resume = !restart
+        && turn.c.api.as_ref().is_some_and(|session| {
+            let same_backend = turn.c.messages[session.seen..past]
+                .iter()
+                .filter_map(|message| message.backend)
+                .all(|backend| Provider::from_backend(backend) == Some(provider));
+            let same_config =
+                session.model == model && session.system == SYSTEM && session.tools == tools;
+            notice = same_backend && session.provider == provider && !same_config;
+            same_backend && session.provider == provider && same_config
+        });
+
+    let mut prompt = turn.prompt(!resume);
+    if resume {
+        let session = turn.c.api.as_mut().unwrap();
+        let previous = &turn.c.messages[session.seen - 1];
+        let fragment = &previous.text[session.visible..];
+        let mut prefix = String::new();
+        if !fragment.is_empty() {
+            prefix.push_str(&format!(
+                "Quoted partial reply shown to the user: {}\n",
+                json!(fragment)
+            ));
+        }
+        for pair in turn.c.messages[session.seen..past].as_chunks::<2>().0 {
+            prefix.push_str(&format!("Quoted unsubmitted turn: {}\n", json!(pair)));
+        }
+        prompt.insert_str(0, &prefix);
+        while let Some(id) = session.pending.first() {
+            let value = provider.error_result(id, INTERRUPTED);
+            session.add_result(value);
+        }
+    } else {
+        turn.c.api = Some(Session {
+            provider,
+            model: model.into(),
+            system: SYSTEM.into(),
+            tools: tools.into(),
+            items: vec![],
+            pending: vec![],
+            seen: 0,
+            visible: 0,
+            results: None,
+        });
+    }
+
+    let seen = turn.c.messages.len();
+    let session = turn.c.api.as_mut().unwrap();
+    session.items.push(json!({"role":"user","content":prompt}));
+    session.seen = seen;
+    session.visible = 0;
+    session.results = None;
+    turn.save()?;
+    if restart || notice {
+        (turn.on_event)(Event::Notice(Notice::ApiSessionRestarted));
+    }
+    Ok(())
+}
+
+fn backoff(server: Duration, attempt: u32) -> Duration {
+    server.max(Duration::from_millis(250 * (1 << attempt)))
+}
+
+fn request(http: &Http, turn: &mut Turn<'_>, remaining: &mut usize) -> Result<Reply> {
+    let body = turn.c.api.as_ref().unwrap().request();
+    for attempt in 0.. {
+        if *remaining == 0 {
+            return Err(Failure::TooManySteps);
+        }
+        *remaining -= 1;
+        let answer = http
+            .open(Some(&body), turn.cancel)
+            .and_then(|response| http.receive(response, turn));
+        match answer {
+            Ok(reply) => return Ok(reply),
+            Err(error) => match error.retry {
+                Some(delay) if attempt < 2 && *remaining > 0 => {
+                    (turn.on_event)(Event::Notice(Notice::Retrying));
+                    http.delay(backoff(delay, attempt), turn.cancel)?;
+                }
+                _ => return Err(error.failure),
+            },
+        }
+    }
+    unreachable!()
+}
+
+fn checkpoint(turn: &mut Turn<'_>, start: usize, reply: &mut Reply) -> Result<Next> {
+    let correction = if let Some(display) = &reply.display {
+        let text = &mut turn.answer().text;
+        let separator = if start > 0 && !display.is_empty() {
+            "\n\n"
+        } else {
+            ""
+        };
+        let corrected = format!("{}{separator}{display}", &text[..start]);
+        if corrected != *text {
+            *text = corrected.clone();
+            Some(corrected)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let visible = turn.answer().text.len();
+    let session = turn.c.api.as_mut().unwrap();
+    let mut ids = HashSet::new();
+    let has_calls = match session.provider {
+        Provider::OpenAi => reply
+            .items
+            .iter()
+            .any(|item| item["type"] == "function_call"),
+        Provider::Anthropic => reply.items[0]["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|block| block["type"] == "tool_use"),
+    };
+    // The provider rejects an empty reply in later requests, which would block the conversation.
+    let empty = match session.provider {
+        Provider::OpenAi => reply.items.is_empty(),
+        Provider::Anthropic => reply.items[0]["content"].as_array().unwrap().is_empty(),
+    };
+    let keep = !empty && reply.end.is_ok() && (!has_calls || reply.end == Ok(Next::Tools));
+    let mut compacted = false;
+    if keep {
+        if reply
+            .calls
+            .iter()
+            .any(|call| call.id.is_empty() || !ids.insert(&call.id))
+        {
+            return Err(Failure::Protocol);
+        }
+        session.pending = reply.calls.iter().map(|call| call.id.clone()).collect();
+        session.results = None;
+        compacted = session.append_reply(std::mem::take(&mut reply.items));
+        session.visible = visible;
+        if compacted {
+            turn.answer().notices.push(Notice::Compacted);
+        }
+    }
+    turn.save()?;
+    if let Some(text) = correction {
+        (turn.on_event)(Event::TextReplaced(text));
+    }
+    if compacted {
+        (turn.on_event)(Event::Notice(Notice::Compacted));
+    }
+    if has_calls && matches!(reply.end, Ok(Next::Continue | Next::Done)) {
+        return Err(Failure::Protocol);
+    }
+    reply.end
+}

@@ -149,6 +149,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
         value => value?,
     };
     validate(&init)?;
+    turn.answered_by(&init["model"]);
     turn.session(uuid(&init["session_id"])?, resume)?;
     p.begin_turn();
     let mut streamed = String::new();
@@ -173,6 +174,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
                 }
             }
             "assistant" => {
+                turn.answered_by(&v["message"]["model"]);
                 let mut full = String::new();
                 for block in v["message"]["content"]
                     .as_array()

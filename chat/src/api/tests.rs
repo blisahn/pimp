@@ -1,0 +1,1030 @@
+use super::*;
+use std::{
+    cell::RefCell,
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::Path,
+    sync::mpsc,
+    thread,
+};
+
+const KEY: &str = "fictional-secret-for-local-http";
+thread_local! {
+    static CONNECTION: RefCell<Option<(String, Option<String>)>> = const { RefCell::new(None) };
+}
+
+pub(super) fn connection_override() -> Option<(String, Option<String>)> {
+    CONNECTION.with(|value| value.borrow().clone())
+}
+
+struct Server {
+    listener: TcpListener,
+    base: String,
+}
+
+impl Server {
+    fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        CONNECTION.with(|value| *value.borrow_mut() = Some((base.clone(), Some(KEY.into()))));
+        listener.set_nonblocking(true).unwrap();
+        Self { listener, base }
+    }
+
+    fn accept(&self, provider: Provider, endpoint: &str) -> (TcpStream, Value) {
+        let start = Instant::now();
+        let mut stream = loop {
+            match self.listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e)
+                    if e.kind() == io::ErrorKind::WouldBlock
+                        && start.elapsed() < Duration::from_secs(8) =>
+                {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => panic!("HTTP accept failed. {e}"),
+            }
+        };
+        stream
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        let mut reader = BufReader::new(&mut stream);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert!(reader.read_line(&mut headers).unwrap() > 0);
+        }
+        let verb = if endpoint == "models" { "GET" } else { "POST" };
+        assert!(headers.starts_with(&format!("{verb} /v1/{endpoint} ")));
+        match provider {
+            Provider::OpenAi => assert!(headers.contains(&format!("authorization: Bearer {KEY}"))),
+            Provider::Anthropic => {
+                assert!(headers.contains(&format!("x-api-key: {KEY}")));
+                assert!(headers.contains("anthropic-version: 2026-10-21"));
+                if verb == "POST" {
+                    assert!(
+                        headers.contains("compact-2026-01-12,thinking-binding-controls-2026-08-01")
+                    );
+                }
+            }
+        }
+        let size = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: "))
+            .map_or(0, |size| size.parse().unwrap());
+        let mut body = vec![0; size];
+        reader.read_exact(&mut body).unwrap();
+        let value = if size == 0 {
+            Value::Null
+        } else {
+            serde_json::from_slice(&body).unwrap()
+        };
+        assert!(!value.to_string().contains(KEY));
+        (stream, value)
+    }
+}
+
+fn chat(root: &Path) -> Conversations {
+    let programs = Programs {
+        work: root.join("work"),
+        mcp: root.join("mcp"),
+        database: root.join("fixture"),
+        codex: "/missing-codex".into(),
+        claude: "/missing-claude".into(),
+    };
+    if !programs.work.exists() {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&programs.work)
+            .unwrap();
+        fs::create_dir(&programs.database).unwrap();
+        fs::write(programs.database.join("description"), "Read fictional data").unwrap();
+        fs::write(&programs.mcp, include_str!("../../tests/mcp.py")).unwrap();
+        fs::set_permissions(&programs.mcp, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    Conversations::new(root.join("chats"), programs).unwrap()
+}
+
+fn backend(provider: Provider) -> Backend {
+    match provider {
+        Provider::OpenAi => Backend::OpenAiApi,
+        Provider::Anthropic => Backend::AnthropicApi,
+    }
+}
+
+fn input(provider: Provider, body: &Value) -> &[Value] {
+    body[if provider == Provider::OpenAi {
+        "input"
+    } else {
+        "messages"
+    }]
+    .as_array()
+    .unwrap()
+}
+
+fn response(mut stream: TcpStream, status: u16, extra: &str, body: &str) {
+    write!(
+        stream,
+        "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+}
+
+fn events(events: Vec<Value>) -> String {
+    events
+        .iter()
+        .map(|event| {
+            format!(
+                "event: {}\r\ndata: {}\r\n\r\n",
+                event["type"].as_str().unwrap(),
+                event
+            )
+        })
+        .collect()
+}
+
+fn text(text: &str) -> Value {
+    json!({"type":"text","text":text,"citations":null})
+}
+
+fn openai_text(text: &str, annotations: Value) -> Value {
+    json!({"type":"message","id":"msg_reply","role":"assistant","phase":"final_answer","status":"completed",
+        "content":[{"type":"output_text","text":text,"annotations":annotations}]})
+}
+
+fn call(provider: Provider, id: &str, name: &str) -> Value {
+    match provider {
+        Provider::OpenAi => {
+            json!({"type":"function_call","call_id":id,"name":name,"arguments":"{}","status":"completed"})
+        }
+        Provider::Anthropic => json!({"type":"tool_use","id":id,"name":name,"input":{}}),
+    }
+}
+
+fn reply(provider: Provider, stop: &str, blocks: Vec<Value>) -> String {
+    match provider {
+        Provider::OpenAi => events(vec![json!({
+            "type": if stop == "max_tokens" {"response.incomplete"} else {"response.completed"},
+            "response":{"output":blocks,"model":"fixture-model"}
+        })]),
+        Provider::Anthropic => {
+            let mut sequence = vec![
+                json!({"type":"message_start","message":{"model":"fixture-model","content":[]}}),
+            ];
+            for (i, block) in blocks.iter().enumerate() {
+                sequence
+                    .push(json!({"type":"content_block_start","index":i,"content_block":block}));
+                sequence.push(json!({"type":"content_block_stop","index":i}));
+            }
+            sequence.push(json!({"type":"message_delta","delta":{"stop_reason":stop}}));
+            sequence.push(json!({"type":"message_stop"}));
+            events(sequence)
+        }
+    }
+}
+
+fn answer(provider: Provider, message: &str) -> String {
+    let block = match provider {
+        Provider::OpenAi => openai_text(message, json!([])),
+        Provider::Anthropic => text(message),
+    };
+    reply(provider, "end_turn", vec![block])
+}
+
+fn send(
+    chat: &Conversations,
+    id: Uuid,
+    provider: Provider,
+    model: &str,
+    event: impl FnMut(Event),
+    cancel: &AtomicBool,
+) -> Conversation {
+    chat.send(
+        id,
+        backend(provider),
+        model,
+        "Fictional question",
+        Some("Orchid"),
+        event,
+        cancel,
+    )
+    .unwrap()
+}
+
+fn last(conversation: &Conversation) -> &Message {
+    conversation.messages.last().unwrap()
+}
+
+#[test]
+fn tools_search_and_byte_identical_reopen() {
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let root = tempfile::tempdir().unwrap();
+        let conversations = chat(root.path());
+        let id = conversations.create().unwrap().id;
+        let server = Server::new();
+        let raw = match provider {
+            Provider::OpenAi => vec![
+                json!({"type":"reasoning","encrypted_content":"opaque","id":"rs_1","summary":[]}),
+                openai_text("Working.", json!([])),
+                call(provider, "call_1", "read"),
+                call(provider, "call_2", "write"),
+            ],
+            Provider::Anthropic => vec![
+                json!({"type":"thinking","thinking":"opaque thought","signature":"opaque-signature"}),
+                text("Working."),
+                call(provider, "call_1", "read"),
+                call(provider, "call_2", "write"),
+            ],
+        };
+        thread::scope(|scope| {
+            let server = &server;
+            let raw = &raw;
+            scope.spawn(move || {
+                let (stream, first) = server.accept(provider, provider.endpoint());
+                assert_eq!(first["model"], provider.model(""));
+                assert_eq!(first["tools"][0]["name"], "read");
+                assert_eq!(first["tools"][1]["name"], "write");
+                assert!(input(provider, &first)[0]["content"].as_str().unwrap().contains("Local date:"));
+                assert!(input(provider, &first)[0]["content"].as_str().unwrap().contains("Orchid"));
+                if provider == Provider::OpenAi {
+                    assert_eq!(first["store"], false);
+                    assert_eq!(first["include"], json!(["reasoning.encrypted_content"]));
+                    assert_eq!(first["reasoning"]["effort"], "medium");
+                    assert_eq!(first["tools"][0]["strict"], false);
+                } else {
+                    assert_eq!(first["thinking"]["block_binding"]["prefix_mismatch_behavior"], "drop_block");
+                    assert_eq!(first["output_config"]["effort"], "medium");
+                    assert_eq!(first["tools"][2]["allowed_callers"], json!(["direct"]));
+                    assert_eq!(first["tools"][2]["max_uses"], 8);
+                }
+                response(stream, 200, "", &reply(provider, "tool_use", raw.clone()));
+                let (stream, second) = server.accept(provider, provider.endpoint());
+                let items = input(provider, &second);
+                let results: Vec<_> = if provider == Provider::OpenAi {
+                    assert_eq!(&items[1..5], raw);
+                    items[5..].iter().map(|r| &r["output"]).collect()
+                } else {
+                    assert_eq!(items[1]["content"], json!(raw));
+                    items[2]["content"].as_array().unwrap().iter().map(|r| &r["content"]).collect()
+                };
+                assert_eq!(results.len(), 2);
+                for (i, result) in results.iter().enumerate() {
+                    let content: Value = serde_json::from_str(result.as_str().unwrap()).unwrap();
+                    assert_eq!(content["structuredContent"]["calls"], i + 1);
+                    assert_eq!(content["isError"], false);
+                }
+                let final_items = match provider {
+                    Provider::OpenAi => vec![
+                        json!({"type":"web_search_call","id":"ws_1","status":"completed"}),
+                        openai_text("Örnek bilgi.", json!([
+                            {"type":"url_citation","end_index":11,"url":"https://example.test/a(b)","title":"Example](evil)"},
+                            {"type":"url_citation","end_index":11,"url":"javascript:alert(1)","title":"Bad"}
+                        ])),
+                    ],
+                    Provider::Anthropic => vec![
+                        json!({"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"orchid"}}),
+                        json!({"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[{"type":"web_search_result","encrypted_content":"opaque-result","url":"https://example.test"}]}),
+                        json!({"type":"text","text":"Örnek bilgi.","citations":[{"type":"web_search_result_location","encrypted_index":"opaque-citation","url":"https://example.test/a(b)","title":"Example](evil)"}]}),
+                        json!({"type":"future_block","data":{"opaque":true}}),
+                    ],
+                };
+                response(stream, 200, "", &reply(provider, "end_turn", final_items.clone()));
+                let (stream, third) = server.accept(provider, provider.endpoint());
+                let replay = input(provider, &third);
+                let earlier: Vec<_> = if provider == Provider::OpenAi {
+                    final_items
+                } else {
+                    vec![json!({"role":"assistant","content":final_items})]
+                };
+                let boundary = items.len();
+                assert_eq!(serde_json::to_vec(items).unwrap(), serde_json::to_vec(&replay[..boundary]).unwrap());
+                assert_eq!(&replay[boundary..replay.len() - 1], earlier);
+                response(stream, 200, "", &answer(provider, "Reopened."));
+            });
+            let mut rendered = String::new();
+            let saved = send(
+                &conversations,
+                id,
+                provider,
+                "",
+                |event| match event {
+                    Event::Text(text) => rendered.push_str(&text),
+                    Event::TextReplaced(text) => rendered = text,
+                    _ => {}
+                },
+                &NEVER,
+            );
+            assert_eq!(last(&saved).error, None);
+            assert_eq!(last(&saved).model.as_deref(), Some("fixture-model"));
+            assert_eq!(last(&saved).steps.len(), 3);
+            assert_eq!(last(&saved).text, rendered);
+            {
+                assert!(
+                    rendered.contains("[Example\\]\\(evil\\)](<https://example.test/a%28b%29>)")
+                );
+                assert!(!rendered.contains("javascript:"));
+            }
+            let public = serde_json::to_string(&saved).unwrap();
+            for private in ["opaque", "pending", "claude_dir", "sessions"] {
+                assert!(!public.contains(private));
+            }
+            let reopened = chat(root.path());
+            assert_eq!(reopened.open(id).unwrap().messages.len(), 2);
+            assert_eq!(
+                last(&send(&reopened, id, provider, "", |_| {}, &NEVER)).text,
+                "Reopened."
+            );
+            assert!(reopened.delete(id).unwrap().is_empty());
+        });
+    }
+}
+
+#[test]
+fn cancelled_stream_and_stalled_headers_resume() {
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        for stalled in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let conversations = chat(root.path());
+            let id = conversations.create().unwrap().id;
+            let server = Server::new();
+            let cancel = AtomicBool::new(false);
+            let (connected, ready) = mpsc::channel();
+            let (released, release) = mpsc::channel();
+            thread::scope(|scope| {
+                let server = &server;
+                scope.spawn(move || {
+                    let (mut stream, first) = server.accept(provider, provider.endpoint());
+                    if !stalled {
+                        write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
+                        let deltas = match provider {
+                            Provider::OpenAi => vec![json!({"type":"response.output_text.delta","delta":"Visible fragment"})],
+                            Provider::Anthropic => vec![
+                                json!({"type":"message_start","message":{}}),
+                                json!({"type":"content_block_start","index":0,"content_block":text("")}),
+                                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Visible fragment"}}),
+                            ],
+                        };
+                        stream.write_all(events(deltas).as_bytes()).unwrap();
+                    }
+                    connected.send(()).unwrap();
+                    release.recv_timeout(Duration::from_secs(8)).unwrap();
+                    drop(stream);
+                    let (stream, second) = server.accept(provider, provider.endpoint());
+                    let replay = input(provider, &second);
+                    assert_eq!(replay.len(), 2);
+                    assert_eq!(replay[0], input(provider, &first)[0]);
+                    let user = replay[1]["content"].as_str().unwrap();
+                    assert_eq!(user.contains("Quoted partial reply shown to the user"), !stalled);
+                    assert_eq!(user.contains("Visible fragment"), !stalled);
+                    response(stream, 200, "", &answer(provider, "Resumed."));
+                });
+                let cancel_ref = &cancel;
+                scope.spawn(move || {
+                    ready.recv_timeout(Duration::from_secs(8)).unwrap();
+                    if stalled {
+                        cancel_ref.store(true, Ordering::Relaxed);
+                    }
+                });
+                let start = Instant::now();
+                let saved = send(
+                    &conversations,
+                    id,
+                    provider,
+                    "",
+                    |event| {
+                        if let Event::Text(_) = event {
+                            cancel.store(true, Ordering::Relaxed);
+                        }
+                    },
+                    &cancel,
+                );
+                released.send(()).unwrap();
+                assert!(start.elapsed() < Duration::from_secs(2));
+                assert_eq!(last(&saved).error, Some(Failure::Cancelled));
+                let saved = send(&chat(root.path()), id, provider, "", |_| {}, &NEVER);
+                assert_eq!(last(&saved).text, "Resumed.");
+            });
+        }
+    }
+}
+
+#[test]
+fn crash_between_two_tool_results() {
+    const CHILD: &str = "PIMP_CHAT_CRASH_FIXTURE";
+    if let Ok(fixture) = std::env::var(CHILD) {
+        let (root, base, id, provider): (String, String, Uuid, Provider) =
+            serde_json::from_str(&fixture).unwrap();
+        CONNECTION.with(|value| *value.borrow_mut() = Some((base, Some(KEY.into()))));
+        let root = Path::new(&root);
+        let marker = root.join("fixture/calls");
+        thread::spawn(move || {
+            while !fs::read_to_string(&marker).is_ok_and(|text| text.ends_with("write\n")) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            std::process::exit(77);
+        });
+        send(&chat(root), id, provider, "", |_| {}, &NEVER);
+        panic!("expected to crash before the second result");
+    }
+
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let root = tempfile::tempdir().unwrap();
+        let conversations = chat(root.path());
+        let id = conversations.create().unwrap().id;
+        fs::write(root.path().join("fixture/stall-write"), "").unwrap();
+        let server = Server::new();
+        let mut process = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "api::tests::crash_between_two_tool_results"])
+            .env(
+                CHILD,
+                json!([root.path(), server.base, id, provider]).to_string(),
+            )
+            .spawn()
+            .unwrap();
+        let (stream, _) = server.accept(provider, provider.endpoint());
+        response(
+            stream,
+            200,
+            "",
+            &reply(
+                provider,
+                "tool_use",
+                vec![
+                    call(provider, "call_1", "read"),
+                    call(provider, "call_2", "write"),
+                ],
+            ),
+        );
+        assert_eq!(process.wait().unwrap().code(), Some(77));
+        assert_eq!(
+            last(&conversations.open(id).unwrap()).error,
+            Some(Failure::Interrupted)
+        );
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let (stream, request) = server.accept(provider, provider.endpoint());
+                let items = input(provider, &request);
+                let replay = if provider == Provider::OpenAi {
+                    assert!(
+                        items[3]["output"]
+                            .as_str()
+                            .unwrap()
+                            .contains("fictional data")
+                    );
+                    &items[4]["output"]
+                } else {
+                    assert_eq!(items[2]["content"][0]["is_error"], false);
+                    assert_eq!(items[2]["content"][1]["is_error"], true);
+                    &items[2]["content"][1]["content"]
+                };
+                assert!(replay.as_str().unwrap().contains(INTERRUPTED));
+                response(stream, 200, "", &answer(provider, "Recovered."));
+            });
+            assert_eq!(
+                last(&send(&conversations, id, provider, "", |_| {}, &NEVER)).error,
+                None
+            );
+        });
+        assert_eq!(
+            fs::read_to_string(root.path().join("fixture/calls")).unwrap(),
+            "read\nwrite\n"
+        );
+    }
+}
+
+#[test]
+fn compaction_and_configuration_changes() {
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let root = tempfile::tempdir().unwrap();
+        let conversations = chat(root.path());
+        let id = conversations.create().unwrap().id;
+        let server = Server::new();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let (stream, _) = server.accept(provider, provider.endpoint());
+                let compact = match provider {
+                    Provider::OpenAi => {
+                        json!({"type":"compaction","encrypted_content":"private-summary"})
+                    }
+                    Provider::Anthropic => json!({"type":"compaction","content":"private-summary"}),
+                };
+                let visible = match provider {
+                    Provider::OpenAi => openai_text("Compacted.", json!([])),
+                    Provider::Anthropic => text("Compacted."),
+                };
+                response(
+                    stream,
+                    200,
+                    "",
+                    &reply(provider, "end_turn", vec![compact.clone(), visible.clone()]),
+                );
+                let (stream, second) = server.accept(provider, provider.endpoint());
+                let items = input(provider, &second);
+                if provider == Provider::OpenAi {
+                    assert_eq!(items, &[compact, visible, items[2].clone()]);
+                } else {
+                    assert_eq!(items.len(), 2);
+                    assert_eq!(items[0]["content"], json!([compact, visible]));
+                }
+                response(stream, 200, "", &answer(provider, "Before changes."));
+                for (model, description) in [
+                    ("", "Changed tool description"),
+                    ("another-model", "Changed tool description"),
+                ] {
+                    let (stream, request) = server.accept(provider, provider.endpoint());
+                    let items = input(provider, &request);
+                    assert_eq!(items.len(), 1);
+                    assert!(
+                        items[0]["content"]
+                            .as_str()
+                            .unwrap()
+                            .contains("Quoted history")
+                    );
+                    assert_eq!(request["model"], provider.model(model));
+                    assert_eq!(request["tools"][0]["description"], description);
+                    response(stream, 200, "", &answer(provider, "New session."));
+                }
+            });
+            let mut compacted = false;
+            let c = send(
+                &conversations,
+                id,
+                provider,
+                "",
+                |event| {
+                    compacted |= matches!(event, Event::Notice(Notice::Compacted));
+                },
+                &NEVER,
+            );
+            assert!(compacted);
+            assert_eq!(last(&c).text, "Compacted.");
+            assert!(
+                !serde_json::to_string(&c)
+                    .unwrap()
+                    .contains("private-summary")
+            );
+            assert_eq!(
+                last(&conversations.open(id).unwrap()).notices,
+                [Notice::Compacted]
+            );
+            assert_eq!(
+                last(&send(&conversations, id, provider, "", |_| {}, &NEVER)).error,
+                None
+            );
+            fs::write(
+                root.path().join("fixture/description"),
+                "Changed tool description",
+            )
+            .unwrap();
+            for model in ["", "another-model"] {
+                let mut reset = false;
+                let c = send(
+                    &conversations,
+                    id,
+                    provider,
+                    model,
+                    |event| {
+                        reset |= matches!(event, Event::Notice(Notice::ApiSessionRestarted));
+                    },
+                    &NEVER,
+                );
+                assert!(reset);
+                assert_eq!(last(&c).error, None);
+            }
+        });
+    }
+}
+
+#[test]
+fn status_retry_failed_turn_and_safe_errors() {
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let root = tempfile::tempdir().unwrap();
+        let conversations = chat(root.path());
+        let id = conversations.create().unwrap().id;
+        let server = Server::new();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let (stream, _) = server.accept(provider, "models");
+                response(stream, 401, "", &json!({"error":{"message":KEY}}).to_string());
+                let (stream, _) = server.accept(provider, "models");
+                response(stream, 200, "", r#"{"data":[]}"#);
+                let (stream, failed) = server.accept(provider, provider.endpoint());
+                let (status, error) = match provider {
+                    Provider::OpenAi => (429, json!({"code":"insufficient_quota","message":KEY})),
+                    Provider::Anthropic => (400, json!({"type":"invalid_request_error","message":format!("Your credit balance is too low. {KEY}")})),
+                };
+                response(stream, status, "", &json!({"error":error}).to_string());
+                let (stream, retry) = server.accept(provider, provider.endpoint());
+                assert_eq!(input(provider, &retry).len(), 2);
+                assert_eq!(input(provider, &failed)[0], input(provider, &retry)[0]);
+                response(stream, 429, "Retry-After: 0\r\n", &json!({"error":{"message":KEY}}).to_string());
+                let (stream, next) = server.accept(provider, provider.endpoint());
+                assert_eq!(next, retry);
+                response(stream, 200, "", &answer(provider, "Success."));
+            });
+            let programs = &conversations.programs;
+            assert_eq!(programs.status(backend(provider)), Ok(Status::KeyRejected));
+            assert_eq!(programs.status(backend(provider)), Ok(Status::ApiReady));
+            let failed = send(&conversations, id, provider, "", |_| {}, &NEVER);
+            assert_eq!(last(&failed).error, Some(Failure::NoCredit));
+            let mut notices = 0;
+            let recovered = send(
+                &conversations,
+                id,
+                provider,
+                "",
+                |event| {
+                    notices += usize::from(matches!(event, Event::Notice(Notice::Retrying)));
+                },
+                &NEVER,
+            );
+            assert_eq!(notices, 1);
+            assert_eq!(last(&recovered).text, "Success.");
+        });
+        fn assert_no_key(path: &Path) {
+            for item in fs::read_dir(path).unwrap() {
+                let path = item.unwrap().path();
+                if path.is_dir() {
+                    assert_no_key(&path);
+                } else {
+                    let data = fs::read(path).unwrap();
+                    assert!(!data.windows(KEY.len()).any(|bytes| bytes == KEY.as_bytes()));
+                }
+            }
+        }
+        assert_no_key(root.path());
+    }
+}
+
+#[test]
+fn truncated_refused_and_cut_off_calls() {
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let root = tempfile::tempdir().unwrap();
+        let conversations = chat(root.path());
+        let id = conversations.create().unwrap().id;
+        let server = Server::new();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let (stream, _) = server.accept(provider, provider.endpoint());
+                response(stream, 200, "", "data: {\"type\":\"unfinished");
+                let (stream, _) = server.accept(provider, provider.endpoint());
+                let refusal = match provider {
+                    Provider::OpenAi => json!({"type":"message","content":[{"type":"refusal","refusal":"Declined."}]}),
+                    Provider::Anthropic => text("Declined."),
+                };
+                response(stream, 200, "", &reply(provider, "refusal", vec![refusal]));
+                // A refused or empty reply must not become a turn that the provider rejects later.
+                let (stream, body) = server.accept(provider, provider.endpoint());
+                assert!(input(provider, &body).iter().all(|item| item["role"] == "user"));
+                assert!(input(provider, &body).last().unwrap()["content"].as_str().unwrap().contains("Declined."));
+                let blank = if provider == Provider::Anthropic { vec![text("")] } else { vec![] };
+                response(stream, 200, "", &reply(provider, "end_turn", blank));
+                let (stream, body) = server.accept(provider, provider.endpoint());
+                assert!(input(provider, &body).iter().all(|item| item["role"] == "user"));
+                response(stream, 200, "", &reply(provider, "max_tokens", vec![call(provider, "call_1", "write")]));
+                let (stream, final_request) = server.accept(provider, provider.endpoint());
+                assert!(!final_request.to_string().contains("call_1"));
+                response(stream, 200, "", &answer(provider, "Ok."));
+            });
+            for error in [
+                Some(Failure::Protocol),
+                Some(Failure::Refused),
+                None,
+                Some(Failure::AnswerCutOff),
+            ] {
+                assert_eq!(
+                    last(&send(&conversations, id, provider, "", |_| {}, &NEVER)).error,
+                    error
+                );
+            }
+            assert_eq!(
+                last(&send(&conversations, id, provider, "", |_| {}, &NEVER)).error,
+                None
+            );
+        });
+        assert!(!root.path().join("fixture/calls").exists());
+    }
+}
+
+#[test]
+fn rejects_redirect_without_sending_credentials_to_target() {
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let target = TcpListener::bind("127.0.0.1:0").unwrap();
+        target.set_nonblocking(true).unwrap();
+        let server = Server::new();
+        let root = tempfile::tempdir().unwrap();
+        let conversations = chat(root.path());
+        let id = conversations.create().unwrap().id;
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let (stream, _) = server.accept(provider, provider.endpoint());
+                response(
+                    stream,
+                    307,
+                    &format!(
+                        "Location: http://{}/elsewhere\r\n",
+                        target.local_addr().unwrap()
+                    ),
+                    "",
+                );
+            });
+            assert_eq!(
+                last(&send(&conversations, id, provider, "", |_| {}, &NEVER)).error,
+                Some(Failure::Protocol)
+            );
+        });
+        assert_eq!(
+            target.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+    }
+}
+
+#[test]
+#[ignore = "sends a billable request with the OpenAI key from Secret Service"]
+fn real_openai() {
+    real(Provider::OpenAi);
+}
+
+#[test]
+#[ignore = "sends a billable request with the Anthropic key from Secret Service"]
+fn real_anthropic() {
+    real(Provider::Anthropic);
+}
+
+#[test]
+#[ignore = "contacts both providers with a made-up key; free"]
+fn real_providers_reject_a_wrong_key() {
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        CONNECTION.with(|value| {
+            *value.borrow_mut() = Some((provider.base().into(), Some("made-up-key".into())));
+        });
+        assert_eq!(api::status(provider), Ok(Status::KeyRejected));
+    }
+}
+
+fn real(provider: Provider) {
+    let root = tempfile::tempdir().unwrap();
+    let chat = chat(root.path());
+    assert_eq!(
+        chat.programs.status(backend(provider)),
+        Ok(Status::ApiReady)
+    );
+    let id = chat.create().unwrap().id;
+    let answer = chat
+        .send(
+            id,
+            backend(provider),
+            "",
+            "Read the fictional data with the read tool and summarize it in one sentence.",
+            None,
+            |_| {},
+            &NEVER,
+        )
+        .unwrap();
+    assert_eq!(last(&answer).error, None);
+    assert!(
+        last(&answer)
+            .steps
+            .iter()
+            .any(|step| step.tool == "read" && step.state == State::Finished)
+    );
+    assert!(!last(&answer).text.is_empty());
+}
+
+#[test]
+fn alternate_openai_key_restarts_once() {
+    let provider = Provider::OpenAi;
+    let root = tempfile::tempdir().unwrap();
+    let conversations = chat(root.path());
+    let id = conversations.create().unwrap().id;
+    let server = Server::new();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let (stream, _) = server.accept(provider, provider.endpoint());
+            response(
+                stream,
+                200,
+                "",
+                &reply(
+                    provider,
+                    "end_turn",
+                    vec![
+                        json!({"type":"reasoning","encrypted_content":"first-account","id":"rs_1"}),
+                        openai_text("Previous answer.", json!([])),
+                    ],
+                ),
+            );
+            let (stream, request) = server.accept(provider, provider.endpoint());
+            assert!(request.to_string().contains("first-account"));
+            response(
+                stream,
+                400,
+                "",
+                r#"{"error":{"code":"invalid_encrypted_content"}}"#,
+            );
+            let (stream, restarted) = server.accept(provider, provider.endpoint());
+            let items = input(provider, &restarted);
+            assert_eq!(items.len(), 1);
+            let prompt = items[0]["content"].as_str().unwrap();
+            assert!(prompt.contains("Previous answer."));
+            assert!(!prompt.contains("first-account"));
+            response(stream, 200, "", &answer(provider, "Restarted."));
+        });
+        assert_eq!(
+            last(&send(&conversations, id, provider, "", |_| {}, &NEVER)).error,
+            None
+        );
+        let mut count = 0;
+        let c = send(
+            &conversations,
+            id,
+            provider,
+            "",
+            |event| {
+                count += usize::from(matches!(event, Event::Notice(Notice::ApiSessionRestarted)));
+            },
+            &NEVER,
+        );
+        assert_eq!(count, 1);
+        assert_eq!(last(&c).text, "Restarted.");
+    });
+}
+
+#[test]
+fn mcp_reports_unknown_tools_and_bad_arguments_without_running_them() {
+    let root = tempfile::tempdir().unwrap();
+    let chat = chat(root.path());
+    let mut process = Mcp::start(&chat.programs, &NEVER).unwrap();
+    for (name, arguments) in [("unknown", Some(json!({}))), ("read", None)] {
+        let call = Call {
+            id: "call_1".into(),
+            name: name.into(),
+            arguments,
+        };
+        let (result, failed, ran) = process.call(Provider::Anthropic, &call).unwrap();
+        assert!(failed && !ran);
+        assert_eq!(result["is_error"], true);
+    }
+    assert!(!root.path().join("fixture/calls").exists());
+    let read = Call {
+        id: "call_2".into(),
+        name: "read".into(),
+        arguments: Some(json!({})),
+    };
+    let write = Call {
+        id: "call_3".into(),
+        name: "write".into(),
+        arguments: Some(json!({})),
+    };
+    for call in [&read, &write] {
+        let (_, failed, ran) = process.call(Provider::OpenAi, call).unwrap();
+        assert!(!failed && ran);
+    }
+    assert_eq!(
+        fs::read_to_string(root.path().join("fixture/calls")).unwrap(),
+        "read\nwrite\n"
+    );
+}
+
+#[test]
+fn checkpoints_round_trip_private_json_and_interrupted_batch_without_http() {
+    let root = tempfile::tempdir().unwrap();
+    let conversations = chat(root.path());
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let id = conversations.create().unwrap().id;
+        let (mut c, mut file) = conversations.load(id).unwrap();
+        let tools = Vec::new();
+        let mut on_event = |_| {};
+        let push_turn = |c: &mut Conversation| {
+            for role in [Role::User, Role::Assistant] {
+                c.messages.push(Message {
+                    role,
+                    text: if role == Role::User {
+                        "fictional question".into()
+                    } else {
+                        String::new()
+                    },
+                    context: None,
+                    steps: vec![],
+                    error: None,
+                    model: None,
+                    backend: (role == Role::Assistant).then(|| backend(provider)),
+                    notices: vec![],
+                });
+            }
+        };
+        push_turn(&mut c);
+        let mut turn = Turn {
+            programs: &conversations.programs,
+            c: &mut c,
+            file: &mut file,
+            on_event: &mut on_event,
+            cancel: &NEVER,
+            active: HashMap::new(),
+            backend: backend(provider),
+            model: "",
+            new_paragraph: false,
+            text_saved: None,
+        };
+        prepare(&mut turn, provider, "fixture", &tools, false).unwrap();
+        let pair = vec![
+            call(provider, "call_1", "read"),
+            call(provider, "call_2", "write"),
+        ];
+        let wire = reply(provider, "tool_use", pair);
+        let mut stream = Stream::new(provider);
+        let mut reply = wire
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .find_map(|line| {
+                let value: Value = serde_json::from_str(line).unwrap();
+                stream
+                    .event(value["type"].as_str().unwrap(), &value, &mut turn)
+                    .unwrap()
+            })
+            .unwrap();
+        assert!(matches!(
+            checkpoint(&mut turn, 0, &mut reply),
+            Ok(Next::Tools)
+        ));
+        let value = provider.result("call_1", "completed fictional read", false);
+        turn.c.api.as_mut().unwrap().add_result(value);
+        turn.save().unwrap();
+        let private = serde_json::to_string(&turn.c.api.as_ref().unwrap().items).unwrap();
+        let public = serde_json::to_string(turn.c).unwrap();
+        assert!(!public.contains("completed fictional read"));
+        let (mut reopened, mut snapshot) = conversations.load(id).unwrap();
+        assert_eq!(
+            serde_json::to_string(&reopened.api.as_ref().unwrap().items).unwrap(),
+            private
+        );
+        push_turn(&mut reopened);
+        turn.c = &mut reopened;
+        turn.file = &mut snapshot;
+        prepare(&mut turn, provider, "fixture", &tools, false).unwrap();
+        let request = turn.c.api.as_ref().unwrap().request().to_string();
+        assert!(request.contains("completed fictional read"));
+        assert!(request.contains(INTERRUPTED));
+        assert!(turn.c.api.as_ref().unwrap().pending.is_empty());
+    }
+}
+
+#[test]
+fn api_status_without_a_key_uses_no_connection() {
+    let root = tempfile::tempdir().unwrap();
+    let chat = chat(root.path());
+    CONNECTION.with(|value| *value.borrow_mut() = Some(("http://unused.invalid/v1".into(), None)));
+    for backend in [Backend::OpenAiApi, Backend::AnthropicApi] {
+        assert_eq!(chat.programs.status(backend), Ok(Status::NoKey));
+    }
+}
+
+#[test]
+fn waiting_for_http_is_cancelled_without_waiting_for_a_socket() {
+    let cancel = AtomicBool::new(false);
+    CONNECTION.with(|value| {
+        *value.borrow_mut() = Some(("http://unused.invalid/v1".into(), Some(KEY.into())))
+    });
+    let http = Http::new(Provider::OpenAi).unwrap();
+    let start = Instant::now();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            thread::sleep(Duration::from_millis(40));
+            cancel.store(true, Ordering::Relaxed);
+        });
+        assert_eq!(
+            http.delay(Duration::from_secs(30), &cancel),
+            Err(Failure::Cancelled)
+        );
+    });
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn anthropic_pauses_and_stops_at_the_request_budget() {
+    let provider = Provider::Anthropic;
+    let root = tempfile::tempdir().unwrap();
+    let conversations = chat(root.path());
+    let id = conversations.create().unwrap().id;
+    let server = Server::new();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            for expected in 1..=REQUEST_LIMIT {
+                let (stream, request) = server.accept(provider, provider.endpoint());
+                assert_eq!(input(provider, &request).len(), expected);
+                response(
+                    stream,
+                    200,
+                    "",
+                    &reply(provider, "pause_turn", vec![text("Searching.")]),
+                );
+            }
+        });
+        let c = send(&conversations, id, provider, "", |_| {}, &NEVER);
+        assert_eq!(last(&c).error, Some(Failure::TooManySteps));
+    });
+    assert!(!root.path().join("fixture/calls").exists());
+}

@@ -7,8 +7,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 pub struct Conversation {
     pub id: Uuid,
     pub title: String,
@@ -16,9 +15,30 @@ pub struct Conversation {
     pub created: u64,
     pub updated: u64,
     pub messages: Vec<Message>,
+    #[serde(skip)]
+    pub(crate) api: Option<api::Session>,
+    #[serde(skip)]
     pub(crate) sessions: Vec<Session>,
+    #[serde(skip)]
     pub(crate) claude_dir: Option<PathBuf>,
 }
+
+// The disk representation includes provider state that the web view must never receive.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Conversation", deny_unknown_fields)]
+struct SavedConversation {
+    id: Uuid,
+    title: String,
+    created: u64,
+    updated: u64,
+    messages: Vec<Message>,
+    api: Option<api::Session>,
+    sessions: Vec<Session>,
+    claude_dir: Option<PathBuf>,
+}
+
+#[derive(Serialize)]
+struct SnapshotData<'a>(#[serde(with = "SavedConversation")] &'a Conversation);
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,6 +125,7 @@ impl Conversations {
             created: now(),
             updated: 0,
             messages: vec![],
+            api: None,
             sessions: vec![],
             claude_dir: None,
         };
@@ -123,8 +144,10 @@ impl Conversations {
         }
         let file = File::open(&path)?;
         let snapshot = Snapshot::new(path, Some(&file.metadata()?));
-        let c: Conversation = serde_json::from_reader(BufReader::new(file))
-            .map_err(|_| io::ErrorKind::InvalidData)?;
+        let mut json = serde_json::Deserializer::from_reader(BufReader::new(file));
+        let c =
+            SavedConversation::deserialize(&mut json).map_err(|_| io::ErrorKind::InvalidData)?;
+        json.end().map_err(|_| io::ErrorKind::InvalidData)?;
         if c.id != id
             || c.messages.len() % 2 != 0
             || c.messages
@@ -132,6 +155,7 @@ impl Conversations {
                 .0
                 .iter()
                 .any(|m| m[0].role != Role::User || m[1].role != Role::Assistant)
+            || c.api.as_ref().is_some_and(|api| !api.valid(&c.messages))
             || c.sessions.iter().any(|s| s.seen > c.messages.len())
         {
             return Err(io::ErrorKind::InvalidData.into());
@@ -222,7 +246,7 @@ impl Snapshot {
         c.updated = now().max(c.updated);
         let folder = self.path.parent().unwrap();
         let mut tmp = NamedTempFile::new_in(folder)?;
-        tmp.write_all(&serde_json::to_vec(c)?)?;
+        tmp.write_all(&serde_json::to_vec(&SnapshotData(c))?)?;
         tmp.as_file().sync_all()?;
         self.check()?;
         let file = if self.stamp.is_some() {

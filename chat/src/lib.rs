@@ -1,6 +1,8 @@
 //! Blocking Linux chat adapter. Run send on a worker and set cancel from another thread.
+mod api;
 mod claude;
 mod codex;
+mod keys;
 mod process;
 mod store;
 
@@ -38,6 +40,8 @@ pub struct Programs {
 pub enum Backend {
     Codex,
     Claude,
+    OpenAiApi,
+    AnthropicApi,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +58,9 @@ pub struct Message {
     pub context: Option<String>,
     pub steps: Vec<Step>,
     pub error: Option<Failure>,
+    pub backend: Option<Backend>,
+    pub model: Option<String>,
+    pub notices: Vec<Notice>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -82,6 +89,20 @@ pub enum Failure {
     LostSession,
     Storage,
     NotSignedIn,
+    NoKey,
+    KeyRejected,
+    NoCredit,
+    RateLimited,
+    ProviderUnreachable,
+    ProviderOverloaded,
+    Refused,
+    AnswerCutOff,
+    ContextWindowExceeded,
+    UnknownStopReason,
+    TooManySteps,
+    KeyringUnavailable,
+    InvalidKey,
+    EncryptedReasoningRejected,
 }
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -91,11 +112,16 @@ pub enum Status {
     NotSignedIn,
     TooOld,
     Ready(String),
+    ApiReady,
+    NoKey,
+    KeyRejected,
 }
 
 #[derive(Debug)]
 pub enum Event {
     Text(String),
+    /// Replace the full answer, for example when inline citations arrive.
+    TextReplaced(String),
     StepStarted(usize, Step),
     StepFinished(usize, Step),
     Notice(Notice),
@@ -103,11 +129,13 @@ pub enum Event {
     Failed(Failure),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Notice {
     HistoryShortened,
     SessionLost,
     Retrying,
+    Compacted,
+    ApiSessionRestarted,
 }
 
 impl Programs {
@@ -121,6 +149,9 @@ impl Programs {
         store::private(&self.work).map_err(|_| Failure::Unsafe)
     }
     pub fn status(&self, backend: Backend) -> Result<Status> {
+        if let Some(provider) = api::Provider::from_backend(backend) {
+            return api::status(provider);
+        }
         self.validate()?;
         let mut cmd = self.command(backend, &self.work);
         let mut p = match Process::spawn(cmd.arg("--version"), &NEVER) {
@@ -140,6 +171,7 @@ impl Programs {
         let minimum = match backend {
             Backend::Claude => [2, 1, 358],
             Backend::Codex => [0, 180, 0],
+            _ => unreachable!(),
         };
         if !p.finish()? || numbers.as_slice() < minimum.as_slice() {
             return Ok(Status::TooOld);
@@ -147,6 +179,7 @@ impl Programs {
         let auth = match backend {
             Backend::Claude => claude::signed_in(self),
             Backend::Codex => codex::probe(self),
+            _ => unreachable!(),
         };
         match auth {
             Ok(()) => Ok(Status::Ready(v.into())),
@@ -181,12 +214,28 @@ impl Conversations {
             .last()
             .filter(|s| s.backend == backend && s.seen == c.messages.len() && s.seen != 0)
             .map(|s| s.id);
+        if let Some(previous) = c.messages.last_mut().filter(|message| {
+            message
+                .backend
+                .and_then(api::Provider::from_backend)
+                .is_some()
+                && message.error == Some(Failure::Interrupted)
+        }) {
+            for step in &mut previous.steps {
+                if step.state == State::Running {
+                    step.state = State::Failed;
+                }
+            }
+        }
         c.messages.push(Message {
             role: Role::User,
             text: text.into(),
             context: context.map(String::from),
             steps: vec![],
             error: None,
+            backend: None,
+            model: None,
+            notices: vec![],
         });
         c.messages.push(Message {
             role: Role::Assistant,
@@ -194,6 +243,11 @@ impl Conversations {
             context: None,
             steps: vec![],
             error: Some(Failure::Interrupted),
+            backend: Some(backend),
+            model: api::Provider::from_backend(backend)
+                .map(|p| p.model(model).to_owned())
+                .or_else(|| (!model.is_empty()).then(|| model.to_owned())),
+            notices: vec![],
         });
         file.save(&mut c)?;
         let mut turn = Turn {
@@ -213,7 +267,7 @@ impl Conversations {
             (turn.on_event)(Event::Notice(Notice::SessionLost));
             result = turn.run(None);
         }
-        if result.is_ok() {
+        if result.is_ok() && api::Provider::from_backend(backend).is_none() {
             let seen = turn.c.messages.len();
             turn.c.sessions.last_mut().unwrap().seen = seen;
         }
@@ -252,10 +306,14 @@ struct Turn<'a> {
 impl Turn<'_> {
     fn run(&mut self, resume: Option<Uuid>) -> Result<()> {
         self.programs.validate()?;
+        if let Some(provider) = api::Provider::from_backend(self.backend) {
+            return api::run(self, provider);
+        }
         let prompt = self.prompt(resume.is_none());
         match self.backend {
             Backend::Claude => claude::run(self, resume, &prompt),
             Backend::Codex => codex::run(self, resume, &prompt),
+            _ => unreachable!(),
         }
     }
 
@@ -266,13 +324,20 @@ impl Turn<'_> {
             let mut history = vec![];
             let mut remaining = HISTORY_LIMIT;
             for message in past.iter().rev() {
-                let line = json!({
+                let mut entry = json!({
                     "role": message.role,
                     "text": message.text,
                     "context": message.context,
                     "error": message.error
-                })
-                .to_string();
+                });
+                if message
+                    .backend
+                    .and_then(api::Provider::from_backend)
+                    .is_some()
+                {
+                    entry["steps"] = json!(message.steps);
+                }
+                let line = entry.to_string();
                 if line.len() + 1 > remaining {
                     (self.on_event)(Event::Notice(Notice::HistoryShortened));
                     break;
@@ -286,14 +351,24 @@ impl Turn<'_> {
                 prompt.push('\n');
             }
         }
+        prompt.push_str(&format!(
+            "Local date: {}\n",
+            chrono::Local::now().date_naive()
+        ));
         if let Some(context) = &latest[0].context {
             prompt.push_str(&format!("Open project (quoted): {}\n", json!(context)));
         }
-        if !prompt.is_empty() {
-            prompt.push_str("Current user message:\n");
-        }
+        prompt.push_str("Current user message:\n");
         prompt.push_str(&latest[0].text);
         prompt
+    }
+    fn answer(&mut self) -> &mut Message {
+        self.c.messages.last_mut().unwrap()
+    }
+    fn answered_by(&mut self, model: &Value) {
+        if let Some(model) = model.as_str().filter(|model| !model.is_empty()) {
+            self.answer().model = Some(model.into());
+        }
     }
     fn save(&mut self) -> Result<()> {
         self.file.save(self.c).map_err(|_| Failure::Storage)

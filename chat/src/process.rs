@@ -28,6 +28,7 @@ impl Programs {
         let mut cmd = Command::new(match backend {
             Backend::Claude => &self.claude,
             Backend::Codex => &self.codex,
+            _ => unreachable!(),
         });
         cmd.current_dir(cwd).env_clear();
         // In particular, no provider keys, auth tokens, API endpoints or debug flags.
@@ -47,6 +48,7 @@ impl Programs {
         let home = match backend {
             Backend::Codex => "CODEX_HOME",
             Backend::Claude => "CLAUDE_CONFIG_DIR",
+            _ => unreachable!(),
         };
         if let Some(value) = std::env::var_os(home) {
             cmd.env(home, value);
@@ -87,6 +89,10 @@ impl<'a> Process<'a> {
         fcntl_setfl(p.child.stderr.as_ref().unwrap(), OFlags::NONBLOCK)
             .map_err(|_| Failure::Program)?;
         Ok(p)
+    }
+
+    pub fn timeout(&mut self, duration: Duration) {
+        self.deadline = Some(Instant::now() + duration);
     }
 
     pub fn begin_turn(&mut self) {

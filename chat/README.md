@@ -5,7 +5,7 @@ a separate storage directory, absolute paths to the database and `pimp-mcp`, and
 assistant executable names or absolute paths in `Programs`. The root must be
 reserved for chat. See ADR 0021 for why its paths matter for deletion.
 
-Use `Programs::status` to probe without sending a prompt. The compatibility
+Use `Programs::status` to probe without sending a prompt. For installed programs, the compatibility
 baseline is the local CLI and schema inspected for this adapter (Claude Code
 2.1.358 and Codex 0.180.0). A probe can also return an error, for example when
 the effective configuration cannot be isolated. A ready status does not guarantee
@@ -20,11 +20,46 @@ The returned conversation includes failed replies. Storage errors are I/O errors
 
 New sessions receive up to 64 KiB of prior messages as quoted JSON lines, newest
 messages retained. This bounds replay after switching or losing a session. It does
-not measure the model's token window. No automatic retry after a turn starts.
+not measure the model's token window. Installed programs do not retry a turn
+after it starts. Each backend receives the local date and open project as part of
+the current user message.
+
+## Direct API backends
+
+Use `Backend::OpenAiApi` or `Backend::AnthropicApi` with the same calls. Set,
+clear, or check a credential with the backend's `set_key`, `clear_key`, and
+`key_exists` methods. These use the Linux desktop Secret Service. API status
+checks the provider's model list and distinguishes absent and rejected credentials
+from an unavailable keyring. A successful list call verifies access to that
+endpoint. It does not establish that a specific model or billable request is
+available.
+
+The conversation file contains the private replay transcript. Serialization of
+`Conversation` exposes only display data. Handle `Event::TextReplaced` by replacing
+the full answer when OpenAI resolves inline citations. Sources are Markdown links in the text. Compaction notices are
+also saved in the display message. A configuration change starts a new session
+from the available quoted display history. Interrupted tool calls are reported
+back without replaying the local operation.
+
+The crate uses the OpenAI Responses API with `store: false` and the Anthropic
+Messages API without server-side threads. Deleting an API conversation removes
+the local file. Providers may retain API data for a period under their own rules.
+[OpenAI data retention](https://developers.openai.com/api/docs/guides/your-data)
+and [Anthropic data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention).
+
+Both providers use raw JSON over HTTP, so that one loop serves both and blocks are
+sent back exactly as received, including unfamiliar types.
 
 ## Tests
 
-Ordinary tests use Python 3.11+ fixtures. Only the ignored tests use real programs.
+Ordinary tests use Python 3.11+ fixtures and local fake HTTP servers on loopback.
+The ignored `real_openai` and `real_anthropic` tests send billable requests with
+credentials already provisioned in the desktop keyring. Run either explicitly
+after authorization. The ignored `secret_service_across_processes` test writes
+a fictional credential under a unique test service, reads it in a second process
+and removes it. It requires an unlocked desktop Secret Service.
+
+Only the ignored tests in `installed` use real programs.
 Each sends up to two turns, including an MCP overview read, and attempts cleanup.
 Use a disposable database containing fictional data only.
 
