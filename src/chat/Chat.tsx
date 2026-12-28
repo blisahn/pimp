@@ -2,18 +2,29 @@ import { useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, History, LoaderCircle, PanelRight, Plus, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { labelColor } from "@/components/common";
+import type { ChatMessage } from "@/lib/chat";
 import type { Id, Project } from "@/lib/model";
 import { projectFieldValues } from "@/lib/fields";
 import { useI18n } from "@/lib/i18n";
 import { useSettings } from "@/lib/settings";
 import { useApp, reportError } from "@/lib/state";
-import { Answer } from "./Answer";
+import { Activity, Answer } from "./Answer";
 import { Changes } from "./Changes";
 import { Earlier } from "./Earlier";
 import { names, useWords } from "./words";
 import { backends, ready, type Options } from "./options";
 import { useConversation } from "./useConversation";
 import "./chat.css";
+
+function Reply({ item, active, configure, retry, open }: {
+  item: ChatMessage; active: boolean; configure: () => void; retry?: () => void; open: (id: Id) => void;
+}) {
+  const [fresh] = useState(active);
+  return <div className="chat-reply grid min-w-0 gap-1" data-fresh={fresh}>
+    <Answer item={item} active={active} configure={configure} retry={retry}/>
+    {!!item.change_ids.length && <Changes ids={item.change_ids} open={open}/>}
+  </div>;
+}
 
 export function Chat({ options, project, open, close, signal }: {
   options: Options; project?: Project; open: (id: Id) => void; close: () => void;
@@ -79,16 +90,13 @@ export function Chat({ options, project, open, close, signal }: {
   // Streaming updates only the partial reply, leaving the transcript untouched.
   const rows = useMemo(() => messages.map((item, index) => {
     const previous = messages[index - 1];
-    const key = `${id}:${index}`;
-    return item.role === "user" ? <div key={key} className="max-w-[88%] justify-self-end">
+    const key = index;
+    return item.role === "user" ? <div key={key} data-fresh={running && index === messages.length - 1} className="max-w-[88%] justify-self-end">
       {item.context && <small className="mb-1 block text-right">{item.context}</small>}
       <p className="rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap">{item.text}</p>
-    </div> : <div key={key} className="grid min-w-0 gap-2">
-      <Answer item={item} active={false} configure={configure}
-        retry={!busy && !changingKey && previous ? () => submit(previous.text, previous.context) : undefined}/>
-      {!!item.change_ids.length && <Changes ids={item.change_ids} open={open}/>}
-    </div>;
-  }), [messages, busy, changingKey, options, open, id]);
+    </div> : <Reply key={key} item={item} active={false} configure={configure} open={open}
+      retry={!busy && !changingKey && previous ? () => submit(previous.text, previous.context) : undefined}/>;
+  }), [messages, busy, changingKey, options, open, running]);
 
   if (!chatOpen) return null;
   const suggestions = context ? [
@@ -130,10 +138,10 @@ export function Chat({ options, project, open, close, signal }: {
             {suggestions.map(text => <Button key={text} variant="outline" className="h-auto whitespace-normal py-2 text-left"
               onClick={() => submit(text)}>{text}</Button>)}
           </div>}
-          {rows}
-          {partial && <div className="grid min-w-0 gap-2"><Answer item={partial} active configure={configure}/></div>}
-          {busy && <small className="flex items-center gap-2"><LoaderCircle className="motion-safe:animate-spin" size={16}/>
-            {running ? w("Yanıtlıyor…", "Answering…") : t.loading}</small>}
+          {partial ? [...rows, <Reply key={messages.length} item={partial} active configure={configure} open={open}/>] : rows}
+          {running && !partial && <Activity text=""/>}
+          {busy && !running && <small className="flex items-center gap-2"><LoaderCircle className="motion-safe:animate-spin" size={16}/>
+            {t.loading}</small>}
         </div>
         <div className="sr-only" aria-atomic="true">{announcement}</div>
       </div>

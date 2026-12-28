@@ -46,13 +46,15 @@
   background: no-repeat right 6px center / 12px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8f98' stroke-width='2.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 .chat select:hover { color: var(--foreground); background-color: var(--muted); }
-.chat [role=log] { overflow-anchor: none; overscroll-behavior: contain; }
+.chat [role=log] { position: relative; overflow-anchor: none; overscroll-behavior: contain; }
 .chat-answer { line-height: 1.6; min-width: 0; overflow: auto; }
 .chat-answer > * + * { margin-top: 8px; }
 .chat-answer :is(h1,h2,h3,h4,h5,h6) { font-size: 16px; font-weight: 650; }
 .chat-answer ul { list-style: disc; padding-left: 20px; }
 .chat-answer ol { list-style: decimal; padding-left: 20px; }
 .chat-answer :is(blockquote,pre,td,th) { padding: 6px; border: 1px solid var(--border); }
+/* Long words may wrap, but never to make a column narrower than a word. */
+.chat-answer :is(td,th) { overflow-wrap: break-word; }
 .chat-answer pre { white-space: pre-wrap; background: var(--muted); }
 .chat-answer a { text-decoration: underline; color: var(--requirement-link); }
 .chat-answer a bdi { display: none; }
@@ -61,3 +63,28 @@
 .chat-changes .history-entry { padding: 8px 0; border: none; box-shadow: none; }
 .chat-changes .history-entry + li { border-top: 1px solid var(--border); }
 .chat-changes .history-field { grid-template-columns: minmax(0,1fr); }
+.chat-reply { grid-template-columns: minmax(0, 1fr); }
+.chat-note { color: var(--muted-foreground); font-size: 13px; }
+.chat-note :is(h1,h2,h3,h4,h5,h6) { font-size: inherit; }
+.chat-reply > * + .chat-answer:not(.chat-note) { margin-top: 10px; }
+.chat-reply > * + .chat-note, .chat-note + .chat-step { margin-top: 4px; }
+.chat-active {
+  position: relative;
+  width: fit-content;
+  overflow: hidden;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.chat-active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 20%, color-mix(in srgb, var(--foreground) 10%, transparent), transparent 80%);
+  transform: translateX(-100%);
+  animation: chat-sweep 1.8s ease-in-out infinite;
+}
+.chat, .chat [data-fresh=true], .chat [data-fresh=true] .chat-changes { animation: chat-rise 160ms ease-out; }
+.chat-check { animation: chat-pop 180ms ease-out; }
+@keyframes chat-rise { from { opacity: 0; transform: translateY(4px); } }
+@keyframes chat-sweep { 80%, 100% { transform: translateX(100%); } }
+@keyframes chat-pop { from { opacity: 0; transform: scale(.7); } 70% { transform: scale(1.1); } }

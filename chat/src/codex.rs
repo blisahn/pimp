@@ -281,6 +281,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
     )?;
     let turn_id = string(&response["turn"]["id"])?;
     server.p.begin_turn(INSTALLED_IDLE);
+    let mut message_start = 0;
     let mut streamed = HashMap::<String, String>::new();
     loop {
         let v = server.next()?;
@@ -318,11 +319,26 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
                 match string(&item["type"])? {
                     "agentMessage" => {
                         if !done {
+                            message_start = turn.answer().text.len();
                             turn.new_paragraph = true;
+                            if !item["phase"].is_null() {
+                                turn.candidate = None;
+                                if item["phase"] == "commentary" {
+                                    turn.open_note(message_start);
+                                }
+                            }
                         } else {
+                            if item["phase"] == "commentary" && turn.candidate.is_some() {
+                                turn.open_note(message_start);
+                            }
                             let prefix = streamed.remove(key).unwrap_or_default();
                             if let Some(tail) = string(&item["text"])?.strip_prefix(&prefix) {
                                 turn.delta(tail)?;
+                            }
+                            turn.close_note();
+                            message_start = turn.answer().text.len();
+                            if turn.candidate.is_none() || !item["phase"].is_null() {
+                                turn.candidate = Some(message_start);
                             }
                         }
                     }

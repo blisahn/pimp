@@ -10,7 +10,7 @@ test("opens the fictional chat and resolves its change card", async () => {
   if (entry?.type !== "summary") throw new Error("Demo conversation missing");
   const conversation = await api.chatOpen(entry.id);
   const answer = conversation.messages[1]!;
-  expect(answer.steps).toEqual([{ tool: "save_deadline", state: "finished" }]);
+  expect(answer.steps).toEqual([{ at: 0, tool: "save_deadline", state: "finished" }]);
   expect(answer.text).toContain("[Başvuru kılavuzu](https://example.org/basvuru-kilavuzu)");
   const changes = await api.changes([...answer.change_ids, -1]);
   expect(changes).toEqual([expect.objectContaining({ title: "Referans", can_undo: true })]);
@@ -24,13 +24,15 @@ test("starts with an id, streams in chunks and saves the conversation", async ()
   const initial = await api.chatList();
   const events: ChatEvent[] = [];
   const pending = api.chatSend({ backend: "codex", text: "Referans tarihini ekle." }, event => events.push(event));
-  expect(events.map(event => event.type)).toEqual(["started", "step_started"]);
+  expect(events.map(event => event.type)).toEqual(["started"]);
   await expect(api.chatSend({ backend: "codex", text: "Bir soru daha" }, vi.fn())).rejects.toMatchObject({ code: "chat_busy" });
   await expect(api.restoreBackup("2027-02-03")).rejects.toMatchObject({ code: "chat_busy" });
   await vi.runAllTimersAsync();
   const conversation = await pending;
   expect(events[0]).toEqual({ type: "started", data: conversation.id });
-  expect(events.map(event => event.type)).toEqual(["started", "step_started", "step_finished", "text", "text", "done"]);
+  expect(events.filter(e => e.type !== "text").map(e => e.type)).toEqual([
+    "started", "note", "note", "step_started", "step_finished", "step_started", "step_finished", "note", "note", "done",
+  ]);
   expect(await api.chatList()).toHaveLength(initial.length + 1);
   expect(await api.chatOpen(conversation.id)).toEqual(conversation);
   expect(await api.chatStatusTurn()).toEqual({ type: "idle" });
@@ -41,7 +43,7 @@ test("can cancel after the change commits and keeps its card", async () => {
   const api = await loadApi();
   const events: ChatEvent[] = [];
   const pending = api.chatSend({ backend: "anthropic_api", text: "Tarihi ekle." }, event => events.push(event));
-  await vi.advanceTimersByTimeAsync(80);
+  await vi.advanceTimersByTimeAsync(2100);
   expect(await api.chatStatusTurn()).toMatchObject({ type: "running" });
   await api.chatCancel();
   await vi.runAllTimersAsync();
@@ -55,10 +57,13 @@ test("can cancel after the change commits and keeps its card", async () => {
 });
 
 test("the corrected answer replaces streamed text in storage", async () => {
+  vi.useFakeTimers();
   const { demoChat } = await import("./demo-chat");
   const api = demoChat({ correctedText: "Corrected" });
   const events: ChatEvent[] = [];
-  const conversation = await api.chatSend({ backend: "codex", text: "Question" }, e => events.push(e));
-  expect(events.at(-2)).toEqual({ type: "text_replaced", data: "Corrected" });
+  const pending = api.chatSend({ backend: "codex", text: "Question" }, e => events.push(e));
+  await vi.runAllTimersAsync();
+  const conversation = await pending;
+  expect(events.at(-2)).toEqual({ type: "text_replaced", data: ["Corrected", conversation.messages[1]!.steps, []] });
   expect((await api.chatOpen(conversation.id)).messages.at(-1)?.text).toBe("Corrected");
 });

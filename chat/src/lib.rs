@@ -63,6 +63,8 @@ pub struct Message {
     pub text: String,
     pub context: Option<String>,
     pub steps: Vec<Step>,
+    #[serde(default)]
+    pub notes: Vec<Note>,
     pub error: Option<Failure>,
     pub backend: Option<Backend>,
     pub model: Option<String>,
@@ -73,6 +75,9 @@ pub struct Message {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
+    /// UTF-16 offset in Message.text, matching JavaScript string indices.
+    #[serde(default)]
+    pub at: usize,
     pub tool: String,
     pub state: State,
 }
@@ -136,7 +141,8 @@ pub enum Event {
     Started(Uuid),
     Text(String),
     /// Replace the full answer, for example when inline citations arrive.
-    TextReplaced(String),
+    TextReplaced(String, Vec<Step>, Vec<Note>),
+    Note(usize, Note),
     StepStarted(usize, Step),
     StepFinished(usize, Step),
     Notice(Notice),
@@ -152,6 +158,58 @@ pub enum Notice {
     Retrying,
     Compacted,
     ApiSessionRestarted,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Note {
+    /// Half-open UTF-16 range. An open note ends at the current text length.
+    pub from: usize,
+    pub to: Option<usize>,
+}
+
+impl Message {
+    fn history(&self) -> Value {
+        let mut entry =
+            json!({"role":self.role, "text":self.text, "context":self.context, "error":self.error});
+        if self.backend.and_then(api::Provider::from_backend).is_some() {
+            entry["steps"] = self.history_steps();
+        }
+        entry
+    }
+    fn history_steps(&self) -> Value {
+        Value::Array(
+            self.steps
+                .iter()
+                .map(|s| json!({"tool":s.tool,"state":s.state}))
+                .collect(),
+        )
+    }
+}
+
+fn short_note(text: &str) -> bool {
+    let text = text.trim_matches(['\n', '\r']);
+    !text.trim().is_empty()
+        && text.trim().chars().count() <= 400
+        && text.lines().all(|line| {
+            let s = line.trim();
+            let marker = s.trim_start_matches(|c: char| c.is_ascii_digit());
+            !s.is_empty()
+                && !line.starts_with("    ")
+                && !line.starts_with('\t')
+                && !s.starts_with(['#', '|'])
+                && !s.starts_with("```")
+                && !s.starts_with("~~~")
+                && !s.chars().all(|c| matches!(c, '=' | '-'))
+                && !(s.contains('|')
+                    && s.chars().all(|c| matches!(c, '|' | ':' | '-' | ' ' | '\t')))
+                && !s
+                    .strip_prefix(['-', '+', '*'])
+                    .is_some_and(|v| v.starts_with(char::is_whitespace))
+                && !(marker != s
+                    && marker
+                        .strip_prefix(['.', ')'])
+                        .is_some_and(|v| v.starts_with(char::is_whitespace)))
+        })
 }
 
 impl Programs {
@@ -338,6 +396,7 @@ impl Conversations {
             text: text.into(),
             context: context.map(String::from),
             steps: vec![],
+            notes: vec![],
             error: None,
             backend: None,
             model: None,
@@ -349,6 +408,7 @@ impl Conversations {
             text: String::new(),
             context: None,
             steps: vec![],
+            notes: vec![],
             error: Some(Failure::Interrupted),
             backend: Some(backend),
             model: api::Provider::from_backend(backend)
@@ -372,6 +432,7 @@ impl Conversations {
             backend,
             model,
             new_paragraph: false,
+            candidate: Some(0),
             text_saved: None,
             restored,
         };
@@ -388,6 +449,7 @@ impl Conversations {
             let seen = turn.c.messages.len();
             turn.c.sessions.last_mut().unwrap().seen = seen;
         }
+        turn.close_note();
         for index in turn.active.into_values() {
             let step = &mut c.messages.last_mut().unwrap().steps[index];
             step.state = State::Failed;
@@ -420,6 +482,8 @@ struct Turn<'a> {
     model: &'a str,
     /// The next text belongs to a new message of the assistant.
     new_paragraph: bool,
+    // Byte offset of unclassified prose since the last tool or explicit phase.
+    candidate: Option<usize>,
     text_saved: Option<Instant>,
     restored: bool,
 }
@@ -445,20 +509,7 @@ impl Turn<'_> {
             let mut history = vec![];
             let mut remaining = HISTORY_LIMIT;
             for message in past.iter().rev() {
-                let mut entry = json!({
-                    "role": message.role,
-                    "text": message.text,
-                    "context": message.context,
-                    "error": message.error
-                });
-                if message
-                    .backend
-                    .and_then(api::Provider::from_backend)
-                    .is_some()
-                {
-                    entry["steps"] = json!(message.steps);
-                }
-                let line = entry.to_string();
+                let line = message.history().to_string();
                 if line.len() + 1 > remaining {
                     (self.on_event)(Event::Notice(Notice::HistoryShortened));
                     break;
@@ -540,12 +591,41 @@ impl Turn<'_> {
         (self.on_event)(Event::Text(text));
         Ok(())
     }
+    fn open_note(&mut self, start: usize) {
+        let answer = self.answer();
+        let note = Note {
+            from: answer.text[..start].encode_utf16().count(),
+            to: None,
+        };
+        let index = answer.notes.len();
+        answer.notes.push(note);
+        (self.on_event)(Event::Note(index, note));
+    }
+    fn close_note(&mut self) {
+        let answer = self.answer();
+        let index = answer.notes.len();
+        if let Some(note) = answer.notes.last_mut().filter(|n| n.to.is_none()) {
+            note.to = Some(answer.text.encode_utf16().count());
+            let event = Event::Note(index - 1, *note);
+            (self.on_event)(event);
+        }
+    }
     fn start(&mut self, id: &str, tool: &str) -> Result<()> {
         if self.active.contains_key(id) {
             return Ok(());
         }
+        let end = self.answer().text.len();
+        if let Some(from) = self.candidate {
+            if short_note(&self.answer().text[from..]) {
+                self.open_note(from);
+                self.close_note();
+            }
+            self.candidate = Some(end);
+        }
+        let at = self.answer().text.encode_utf16().count();
         let steps = &mut self.c.messages.last_mut().unwrap().steps;
         let step = Step {
+            at,
             tool: tool.into(),
             state: State::Running,
         };
@@ -574,4 +654,23 @@ fn string(v: &Value) -> Result<&str> {
 }
 fn uuid(v: &Value) -> Result<Uuid> {
     Uuid::parse_str(string(v)?).map_err(|_| Failure::Protocol)
+}
+
+#[test]
+fn only_short_plain_paragraphs_are_notes() {
+    assert!(short_note(&"ş🙂".repeat(200)));
+    assert!(!short_note(&"ş".repeat(401)));
+    for text in [
+        "a\n\nb",
+        "a\n \nb",
+        "# Title",
+        "Title\n===",
+        "- Item",
+        "2. Item",
+        "A|B\n---|---",
+        "```rs\ncode",
+        "    code",
+    ] {
+        assert!(!short_note(text), "{text}");
+    }
 }

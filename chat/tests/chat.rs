@@ -581,3 +581,82 @@ fn cancelled_turns_keep_only_their_committed_changes_until_restore() {
         assert!(reopened.messages[1].change_ids.is_empty());
     }
 }
+
+#[test]
+fn phases_and_utf16_positions() {
+    let (c, _) = Fixture::new().send(Claude, "no_phase", "quoted fictional question");
+    assert_eq!(c.messages[1].notes[0].to, Some(4));
+    assert_eq!(c.messages[1].steps[0].at, 4);
+    for case in [
+        "commentary",
+        "late",
+        "no_phase",
+        "partial_answer",
+        "final_answer",
+    ] {
+        let (c, events) = Fixture::new().send(Codex, case, "quoted fictional question");
+        let m = &c.messages[1];
+        assert_eq!(m.steps[0].at, 4);
+        if case.ends_with("answer") {
+            assert!(m.notes.is_empty());
+        } else {
+            assert_eq!((m.notes[0].from, m.notes[0].to), (0, Some(4)));
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| matches!(e, Event::Note(..)))
+                    .count(),
+                2
+            );
+        }
+    }
+}
+
+#[test]
+fn cancellation_closes_a_note_and_loading_repairs_a_crash() {
+    let f = Fixture::new();
+    f.case("stop_note");
+    let cancel = AtomicBool::new(false);
+    let mut closed = false;
+    let c = f
+        .store
+        .send(
+            f.id,
+            Codex,
+            "demo",
+            "quoted fictional question",
+            None,
+            |event| match event {
+                Event::Text(_) => cancel.store(true, Ordering::Relaxed),
+                Event::Note(_, note) => closed = note.to == Some(4),
+                _ => {}
+            },
+            &cancel,
+        )
+        .unwrap();
+    assert!(closed);
+    assert_eq!(c.messages[1].error, Some(Failure::Cancelled));
+    let mut file: serde_json::Value = serde_json::from_slice(&fs::read(f.path()).unwrap()).unwrap();
+    file["messages"][1]["notes"][0]["to"] = serde_json::Value::Null;
+    file["messages"][1]["error"] = "interrupted".into();
+    fs::write(f.path(), file.to_string()).unwrap();
+    assert_eq!(f.store.open(f.id).unwrap().messages[1].notes[0].to, Some(4));
+}
+
+#[test]
+fn opens_0100_file_without_positions() {
+    let f = Fixture::new();
+    f.send(Codex, "ok", "quoted fictional question");
+    let mut file: serde_json::Value = serde_json::from_slice(&fs::read(f.path()).unwrap()).unwrap();
+    for message in file["messages"].as_array_mut().unwrap() {
+        message.as_object_mut().unwrap().remove("notes");
+        for step in message["steps"].as_array_mut().unwrap() {
+            step.as_object_mut().unwrap().remove("at");
+        }
+    }
+    fs::write(f.path(), file.to_string()).unwrap();
+    let c = f.store.open(f.id).unwrap();
+    assert_eq!(c.messages[1].text, "answer");
+    assert!(c.messages[1].notes.is_empty());
+    assert_eq!(c.messages[1].steps[0].at, 0);
+}

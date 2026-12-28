@@ -189,7 +189,7 @@ impl Conversations {
         let file = File::open(&path)?;
         let snapshot = Snapshot::new(path, Some(&file.metadata()?));
         let mut json = serde_json::Deserializer::from_reader(BufReader::new(file));
-        let c =
+        let mut c =
             SavedConversation::deserialize(&mut json).map_err(|_| io::ErrorKind::InvalidData)?;
         json.end().map_err(|_| io::ErrorKind::InvalidData)?;
         if c.id != id
@@ -208,6 +208,12 @@ impl Conversations {
             })
         {
             return Err(io::ErrorKind::InvalidData.into());
+        }
+        for message in &mut c.messages {
+            for note in &mut message.notes {
+                note.to
+                    .get_or_insert_with(|| message.text.encode_utf16().count());
+            }
         }
         Ok((c, snapshot))
     }

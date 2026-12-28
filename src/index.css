@@ -535,7 +535,7 @@ input[type=radio] { accent-color: var(--primary); width: 17px; height: 17px; }
   border-style: dashed;
 }
 
-.shell { display: flex; height: 100dvh; overflow: hidden; }
+.shell { position: relative; display: flex; height: 100dvh; overflow: hidden; }
 .rail {
   display: flex; flex-direction: column; flex: 0 0 216px; min-width: 0;
   background: var(--sidebar); border-right: 1px solid var(--border); padding: 16px 10px;

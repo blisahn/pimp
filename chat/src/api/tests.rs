@@ -312,7 +312,7 @@ fn tools_search_and_byte_identical_reopen() {
                 "",
                 |event| match event {
                     Event::Text(text) => rendered.push_str(&text),
-                    Event::TextReplaced(text) => rendered = text,
+                    Event::TextReplaced(text, ..) => rendered = text,
                     _ => {}
                 },
                 &NEVER,
@@ -911,7 +911,13 @@ fn checkpoints_round_trip_private_json_and_interrupted_batch_without_http() {
         let id = conversations.create().unwrap().id;
         let (mut c, mut file) = conversations.load(id).unwrap();
         let tools = Vec::new();
-        let mut on_event = |_| {};
+        let mut on_event = |event| {
+            if let Event::TextReplaced(text, steps, notes) = event {
+                assert_eq!(text, "İ🙂");
+                assert_eq!(steps[0].at, 0);
+                assert!(notes.is_empty());
+            }
+        };
         let push_turn = |c: &mut Conversation| {
             for role in [Role::User, Role::Assistant] {
                 c.messages.push(Message {
@@ -923,6 +929,7 @@ fn checkpoints_round_trip_private_json_and_interrupted_batch_without_http() {
                     },
                     context: None,
                     steps: vec![],
+                    notes: vec![],
                     error: None,
                     model: None,
                     backend: (role == Role::Assistant).then(|| backend(provider)),
@@ -943,6 +950,7 @@ fn checkpoints_round_trip_private_json_and_interrupted_batch_without_http() {
             backend: backend(provider),
             model: "",
             new_paragraph: false,
+            candidate: Some(0),
             text_saved: None,
             restored: false,
         };
@@ -963,6 +971,11 @@ fn checkpoints_round_trip_private_json_and_interrupted_batch_without_http() {
                     .unwrap()
             })
             .unwrap();
+        turn.delta("Checking the calendar").unwrap();
+        turn.start("web", "web_search").unwrap();
+        turn.finish("web", false).unwrap();
+        assert_eq!(turn.answer().notes.len(), 1);
+        first_reply.display = Some("İ🙂".into());
         assert!(matches!(
             checkpoint(&mut turn, 0, &mut first_reply, &mut false),
             Ok(Next::Tools)

@@ -38,7 +38,10 @@ export interface ApiModels {
   }[];
 }
 
+export interface ChatNote { from: number; to: number | null }
+
 export interface ChatStep {
+  at: number;
   tool: string;
   state: "running" | "finished" | "failed";
 }
@@ -50,6 +53,7 @@ export interface ChatMessage {
   text: string;
   context: string | null;
   steps: ChatStep[];
+  notes: ChatNote[];
   error: ChatFailure | null;
   backend: ChatBackend | null;
   model: string | null;
@@ -74,7 +78,9 @@ export type ChatEntry =
 
 export type ChatEvent =
   | { type: "started"; data: ConversationId }
-  | { type: "text" | "text_replaced"; data: string }
+  | { type: "text"; data: string }
+  | { type: "note"; data: [number, ChatNote] }
+  | { type: "text_replaced"; data: [string, ChatStep[], ChatNote[]] }
   | { type: "step_started" | "step_finished"; data: [index: number, step: ChatStep] }
   | { type: "notice"; data: ChatNotice }
   | { type: "failed"; data: ChatFailure }

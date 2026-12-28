@@ -67,7 +67,7 @@ test("shortcut, composition, streaming corrections, closed drafts, stop, retry a
   fireEvent.keyDown(input, { key: "Enter" });
   act(() => emit({ type: "text", data: "Initial" }));
   expect(screen.getByText("Initial")).toBeTruthy();
-  act(() => emit({ type: "text_replaced", data: "Partial" }));
+  act(() => emit({ type: "text_replaced", data: ["Partial", [], []] }));
   expect(screen.queryByText("Initial")).toBeNull();
   expect(screen.getByText("Partial")).toBeTruthy();
   fireEvent.change(input, { target: { value: "Draft" } });
@@ -315,4 +315,74 @@ test("keeps the saved question and partial reply when sending rejects after star
   expect(log.getByText("Saved question")).toBeTruthy();
   expect(log.getByText("Partial answer")).toBeTruthy();
   expect((input as HTMLTextAreaElement).value).toBe("");
+});
+
+test("streams notes, steps and Markdown in order with a single live status", async () => {
+  let emit!: (event: ChatEvent) => void;
+  let finish!: (conversation: Conversation) => void;
+  api.chatSend = (_, event) => {
+    emit = event;
+    return new Promise(resolve => { finish = resolve; });
+  };
+  await start();
+  vi.useFakeTimers();
+  try {
+    click("Bu hafta önceliklerim neler?");
+    const log = screen.getByRole("log");
+    expect(log.querySelector(".chat-active")?.textContent).toBe("Düşünüyor…");
+    act(() => vi.advanceTimersByTime(3000));
+    expect(screen.getByText("Düşünüyor… 3 sn")).toBeTruthy();
+    const note = "**İş🙂**";
+    const step = { at: note.length, tool: "get_project", state: "running" } as const;
+    act(() => {
+      emit({ type: "note", data: [0, { from: 0, to: null }] });
+      emit({ type: "text", data: note });
+    });
+    expect(log.querySelector(".chat-note strong")?.textContent).toBe("İş🙂");
+    expect(screen.getByText("Yazıyor…")).toBeTruthy();
+    act(() => {
+      emit({ type: "note", data: [0, { from: 0, to: step.at }] });
+      emit({ type: "step_started", data: [0, step] });
+    });
+    expect(log.querySelectorAll(".chat-active")).toHaveLength(1);
+    expect(log.querySelector(".chat-active")?.textContent).toBe("Projeyi okuyor");
+    act(() => emit({ type: "step_finished", data: [0, { ...step, state: "finished" }] }));
+    expect(screen.getByText("Düşünüyor…")).toBeTruthy();
+    const answer = "## Plan\n\n- **Bir**\n\n| A | B |\n|---|---|\n| 1 | 2 |";
+    act(() => emit({ type: "text", data: answer }));
+    expect([...log.querySelectorAll(".chat-note strong,.chat-step,h2,li strong,td")].map(el => el.textContent))
+      .toEqual(["İş🙂", "Projeyi okudu", "Plan", "Bir", "1", "2"]);
+    const row = log.querySelector(".chat-reply");
+    act(() => vi.advanceTimersByTime(900));
+    expect(screen.getByText("Düşünüyor…")).toBeTruthy();
+    Object.assign(saved.messages[1]!, { text: note + answer, notes: [{ from: 0, to: note.length }],
+      steps: [{ ...step, state: "finished" }], change_ids: [] });
+    await act(async () => finish(saved));
+    expect(log.querySelector(".chat-reply")).toBe(row);
+    expect(log.querySelector(".chat-active")).toBeNull();
+  } finally { vi.useRealTimers(); }
+});
+
+test("shows the last note as the answer when reopening a note-only turn", async () => {
+  Object.assign(saved.messages[1]!, { text: "OneTwo", notes: [{ from: 0, to: 3 }, { from: 3, to: 6 }] });
+  api.chatOpen = async () => saved;
+  await earlier();
+  expect(screen.getByText("One").closest(".chat-note")).toBeTruthy();
+  expect(screen.getByText("Two").closest(".chat-note")).toBeNull();
+  expect(screen.getByRole("log").querySelector("[data-fresh=true],.chat-check")).toBeNull();
+});
+
+test("keeps completed blocks while previewing incomplete Markdown", () => {
+  const { container, rerender } = render(<AnswerText streaming text="**First**"/>);
+  const first = container.querySelector("strong");
+  const show = (tail: string) => rerender(<AnswerText streaming text={"**First**\n\n" + tail}/>);
+  show("| A | B |\n|---|");
+  expect(container.querySelectorAll("th")).toHaveLength(2);
+  show("**Next");
+  expect(container.querySelectorAll("strong")[1]?.textContent).toBe("Next");
+  show("[Guide](https://example");
+  expect(container.querySelector("a")).toBeNull();
+  show("```js\nfoo\n\nbar");
+  expect(container.querySelector("pre")?.textContent).toContain("foo\n\nbar");
+  expect(container.querySelector("strong")).toBe(first);
 });

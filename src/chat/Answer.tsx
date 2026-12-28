@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import gfm from "remark-gfm";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -24,13 +24,114 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
   }} onAuxClick={e => e.preventDefault()}>{children}<bdi>{href}</bdi></a>;
 }
 
-export const AnswerText = memo(function AnswerText({ text }: { text: string }) {
-  return <div className="chat-answer">
-    <Markdown remarkPlugins={[gfm]} skipHtml urlTransform={address} components={{ a: Link }}
+const Block = memo(function Block({ text }: { text: string }) {
+  return <Markdown remarkPlugins={[gfm]} skipHtml urlTransform={address} components={{ a: Link }}
       allowedElements={["p", "br", "strong", "em", "del", "code", "pre", "ul", "ol", "li", "a", "blockquote",
-        "hr", "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "td", "th"]}>{text}</Markdown>
+        "hr", "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "td", "th"]}>{text}</Markdown>;
+});
+
+// Only the trailing block changes as tokens arrive. Blank lines inside fences
+// belong to the code, and loose list items must stay in the same list.
+function blocks(text: string) {
+  const result: string[] = [];
+  let fence = "";
+  let start = 0;
+  const list = /^ {0,3}(?:[-+*]|\d+[.)])\s/;
+  for (const match of text.matchAll(/^ {0,3}(`{3,}|~{3,})[^\n]*|\n(?:[ \t]*\n)+/gm)) {
+    const marker = match[1];
+    if (marker) {
+      if (!fence) fence = marker;
+      else if (marker.startsWith(fence) && match[0].trim() === marker) fence = "";
+    } else if (!fence) {
+      const next = match.index + match[0].length;
+      const part = text.slice(start, match.index);
+      if (list.test(part) && (list.test(text.slice(next)) || /^  /.test(text.slice(next)))) continue;
+      result.push(part);
+      start = next;
+    }
+  }
+  const tail = text.slice(start);
+  result.push(fence ? tail : preview(tail));
+  return result;
+}
+
+// Complete only the preview, never the stored Markdown.
+function preview(tail: string) {
+  if (/`{3}|~{3}/.test(tail)) return tail;
+  const header = /^\|([^\n]+)\|[ \t]*(?:\n[ |:-]*)?$/.exec(tail);
+  if (header) return header[0].split("\n")[0] + "\n|" + "---|".repeat(header[1]!.split("|").length);
+  const label = tail.replace(/\[([^\]\n]+)\]\([^()\n]*$/, "$1");
+  return (label.match(/\*\*/g)?.length ?? 0) % 2 ? label + "**" : label;
+}
+
+export const AnswerText = memo(function AnswerText({ text, note = false, streaming = false }: {
+  text: string; note?: boolean; streaming?: boolean;
+}) {
+  if (!text.trim()) return null;
+  const parts = streaming ? blocks(text) : [text];
+  return <div className={note ? "chat-answer chat-note" : "chat-answer"}>
+    {parts.map((part, i) => <Block key={i} text={part}/>)}
   </div>;
 });
+
+export function Activity({ text, busy = false }: { text: string; busy?: boolean }) {
+  const w = useWords();
+  const [writing, setWriting] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!text) return;
+    setWriting(true);
+    const pause = setTimeout(() => setWriting(false), 800);
+    return () => clearTimeout(pause);
+  }, [text]);
+  useEffect(() => {
+    setSeconds(0);
+    if (busy) {
+      setWriting(false);
+      return;
+    }
+    const start = Date.now();
+    const tick = setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => clearInterval(tick);
+  }, [text, busy]);
+  if (busy) return null;
+  return <small className="chat-active">{writing ? w("Yazıyor…", "Writing…") : w("Düşünüyor…", "Thinking…")}
+    {!writing && seconds >= 3 && ` ${seconds} ${w("sn", "s")}`}</small>;
+}
+
+function Timeline({ item, active }: { item: ChatMessage; active: boolean }) {
+  const w = useWords();
+  const { text, notes, steps } = item;
+  const cuts = new Set([0, text.length]);
+  for (const note of notes) {
+    cuts.add(note.from);
+    cuts.add(note.to ?? text.length);
+  }
+  for (const step of steps) cuts.add(step.at);
+  const positions = [...cuts].sort((a, b) => a - b);
+  const ranges = positions.map((from, i) => ({
+    from, value: text.slice(from, positions[i + 1]),
+    note: notes.find(n => n.from <= from && from < (n.to ?? text.length)),
+  }));
+  const promote = !active && !ranges.some(r => !r.note && r.value.trim())
+    ? ranges.findLast(r => r.value.trim())?.note : undefined;
+  const rows: ReactNode[] = [];
+  let index = 0;
+  for (const { from, value, note } of ranges) {
+    while (steps[index]?.at === from) {
+      const { tool, state } = steps[index]!;
+      const failed = state === "failed" || (!active && state === "running");
+      const running = !failed && state === "running";
+      rows.push(<small key={index++} className={`chat-step flex items-center gap-2${running ? " chat-active" : ""}`}>
+        {failed ? <CircleX size={16} className="text-destructive"/> : running
+          ? <LoaderCircle size={16}/> : <Check className={active ? "chat-check" : ""} size={16}/>}
+        {w(...stepLabel(tool, failed ? "failed" : state))}
+      </small>);
+    }
+    if (value) rows.push(<AnswerText key={"text"+from} text={value} note={!!note && note !== promote} streaming={active}/>);
+  }
+  return <>{rows}</>;
+}
 
 export function Answer({ item, active, retry, configure }: {
   item: ChatMessage; active: boolean; retry?: () => void; configure: () => void;
@@ -40,21 +141,14 @@ export function Answer({ item, active, retry, configure }: {
   const { error } = item;
   const settings = error && ["missing", "not_signed_in", "key_rejected", "invalid_key", "no_key", "keyring_unavailable"].includes(error);
   return <>
-    {item.steps.map(({ tool, state }, i) => {
-      const failed = state === "failed" || (!active && state === "running");
-      return <small key={i} className="flex items-center gap-2">
-        {failed ? <CircleX size={16} className="text-destructive"/> : state === "running"
-          ? <LoaderCircle size={16} className="motion-safe:animate-spin"/> : <Check size={16}/>}
-        {w(...stepLabel(tool, failed ? "failed" : state))}
-      </small>;
-    })}
     {item.notices.map((notice, i) => <small key={i}>{w(...notices[notice])}</small>)}
-    {active ? <p className="whitespace-pre-wrap">{item.text}</p> : <AnswerText text={item.text}/>}
+    <Timeline item={item} active={active}/>
     {error && <div className="flex flex-wrap items-center gap-2">
       <p role="alert">{w(...failures[error])}</p>
       {settings && <Button variant="outline" size="sm" onClick={configure}>{t.settings}</Button>}
       {retry && <Button variant="outline" size="sm" onClick={retry}>{t.retry}</Button>}
     </div>}
-    {item.backend && <small>{names[item.backend]}{item.model && " · " + item.model}</small>}
+    {active && <Activity text={item.text} busy={item.steps.some(s => s.state === "running")}/>}
+    {!active && item.backend && <small>{names[item.backend]}{item.model && " · " + item.model}</small>}
   </>;
 }

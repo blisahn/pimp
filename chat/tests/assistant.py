@@ -131,8 +131,11 @@ if claude:
         emit(type="result", subtype="success", is_error=True, result="Limit reached")
         sys.exit(1)
     tool = dict(type="tool_use", id="t", name=tools[1])
-    emit(type="stream_event", event=dict(type="content_block_start", content_block=tool))
-    emit(type="assistant", message=dict(content=[tool]))
+    if case == "no_phase":
+        emit(type="assistant", message=dict(content=[dict(type="text", text="İş🙂"), tool]))
+    else:
+        emit(type="stream_event", event=dict(type="content_block_start", content_block=tool))
+        emit(type="assistant", message=dict(content=[tool]))
     emit(type="user", message=dict(content=[dict(type="tool_result", tool_use_id="t")]))
     emit(type="stream_event", event=dict(type="content_block_delta", delta=dict(type="text_delta", text="answer")))
     interrupt()
@@ -212,6 +215,15 @@ for line in sys.stdin:
         denied = json.loads(next(sys.stdin))
         assert denied["id"] == 100 and "error" in denied
         ids = dict(threadId=sid, turnId="turn")
+        if case in ("commentary", "late", "partial_answer", "final_answer", "stop_note", "no_phase"):
+            phase = None if case in ("late", "no_phase") else "commentary" if case == "stop_note" else case
+            note = dict(type="agentMessage", id="note", phase=phase)
+            emit(method="item/started", params=dict(**ids, item=note))
+            emit(method="item/agentMessage/delta", params=dict(**ids, itemId="note", delta="İş🙂"))
+            if case == "stop_note":
+                time.sleep(60)
+            note.update(text="İş🙂", phase="commentary" if case == "late" else phase)
+            emit(method="item/completed", params=dict(**ids, item=note))
         item = dict(id="t", type="commandExecution" if case == "extra" else "mcpToolCall",
                     server="pimp", tool="list", status="completed")
         for action in ("started", "completed"):

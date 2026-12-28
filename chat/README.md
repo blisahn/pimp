@@ -44,7 +44,7 @@ available.
 
 The conversation file contains the private replay transcript. Serialization of
 `Conversation` exposes only display data. Handle `Event::TextReplaced` by replacing
-the full answer when OpenAI resolves inline citations. Sources are Markdown links in the text. Compaction notices are
+the full text, steps and note ranges together when OpenAI resolves inline citations. Sources are Markdown links in the text. Compaction notices are
 also saved in the display message. A configuration change starts a new session
 from the available quoted display history. Interrupted tool calls are reported
 back without replaying the local operation.

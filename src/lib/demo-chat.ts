@@ -12,7 +12,7 @@ const fragments = [
 const starterId = "00000000-0000-4000-8000-000000000001";
 
 function message(role: ChatMessage["role"], text: string, context: string | null = null): ChatMessage {
-  return { role, text, context, backend: null, model: null, error: null, steps: [], notices: [], change_ids: [] };
+  return { role, text, context, backend: null, model: null, error: null, steps: [], notes: [], notices: [], change_ids: [] };
 }
 
 interface DemoOptions {
@@ -35,7 +35,7 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
       {
         ...message("assistant", fragments.join("")),
         backend: "claude",
-        steps: [{ tool: "save_deadline", state: "finished" }],
+        steps: [{ at: 0, tool: "save_deadline", state: "finished" }],
         change_ids: [initialChange.id],
       },
     ],
@@ -95,34 +95,56 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
       };
       conversation.messages.push(message("user", request.text, request.context ?? null), answer);
       conversations.set(conversation.id, conversation);
-      const wait = () => new Promise<void>(resolve => setTimeout(resolve, 80));
+      const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
       const emit: typeof onEvent = event => {
         try { onEvent(event); } catch { /* The saved turn can be reopened. */ }
       };
       try {
         emit({ type: "started", data: turn.id });
-        const step = { tool: "save_deadline", state: "running" as const };
-        answer.steps.push(step);
-        emit({ type: "step_started", data: [0, step] });
-        await wait();
-        if (turn.cancelled) {
-          answer.steps[0] = { ...step, state: "failed" };
-        } else {
-          answer.steps[0] = { ...step, state: "finished" };
-          const change = { ...initialChange, id: nextChange++, at: new Date().toISOString() };
-          history.set(change.id, change);
-          answer.change_ids.push(change.id);
-        }
-        emit({ type: "step_finished", data: [0, answer.steps[0]!] });
-        for (const fragment of fragments) {
+        const write = async (parts: string[], note = false) => {
+          if (turn.cancelled) return;
+          const from = answer.text.length;
+          const index = answer.notes.length;
+          const mark = (to: number | null) => {
+            answer.notes[index] = { from, to };
+            emit({ type: "note", data: [index, { from, to }] });
+          };
+          if (note) mark(null);
+          for (const part of parts) {
+            if (turn.cancelled) break;
+            answer.text += part;
+            emit({ type: "text", data: part });
+            await wait(150);
+          }
+          if (note) mark(answer.text.length);
+        };
+        await wait(600);
+        await write(["**Referans** tarihini ", "kontrol ediyorum."], true);
+        for (const tool of ["get_project", "save_deadline"]) {
           if (turn.cancelled) break;
-          answer.text += fragment;
-          emit({ type: "text", data: fragment });
-          await wait();
+          const index = answer.steps.length;
+          const step = { at: answer.text.length, tool, state: "running" as const };
+          answer.steps.push(step);
+          emit({ type: "step_started", data: [index, step] });
+          await wait(550);
+          const finished = { ...step, state: turn.cancelled ? "failed" as const : "finished" as const };
+          answer.steps[index] = finished;
+          emit({ type: "step_finished", data: [index, finished] });
+          if (!turn.cancelled && tool === "save_deadline") {
+            const change = { ...initialChange, id: nextChange++, at: new Date().toISOString() };
+            history.set(change.id, change);
+            answer.change_ids.push(change.id);
+          }
         }
+        await write(["Tarihi buldum. ", "Özeti hazırlıyorum."], true);
+        if (!turn.cancelled) await wait(1200);
+        await write(["## Başvuru takvimi\n\n", "- **Referans** tarihini kaydettim.\n", "- ", fragments[1]!,
+          "\n\n| Belge | Son tarih |\n|---|---|\n", "| Referans | 15 Ocak 2027 |"]);
         if (!turn.cancelled && options.correctedText !== undefined) {
           answer.text = options.correctedText;
-          emit({ type: "text_replaced", data: answer.text });
+          answer.notes = [];
+          answer.steps = answer.steps.map(step => ({ ...step, at: 0 }));
+          emit({ type: "text_replaced", data: [answer.text, answer.steps, []] });
         }
         answer.error = turn.cancelled ? "cancelled" : null;
         conversation.updated = Date.now();

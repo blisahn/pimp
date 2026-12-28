@@ -201,10 +201,12 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
                     tool(turn, block)?;
                     if block["type"] == "text" {
                         full.push_str(string(&block["text"])?);
+                        // A non-streamed text block can precede a tool in the same message.
+                        if let Some(tail) = full.strip_prefix(&streamed) {
+                            turn.delta(tail)?;
+                            streamed.push_str(tail);
+                        }
                     }
-                }
-                if let Some(tail) = full.strip_prefix(&streamed) {
-                    turn.delta(tail)?;
                 }
                 streamed.clear();
             }

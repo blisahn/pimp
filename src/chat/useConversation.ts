@@ -5,13 +5,21 @@ import { failureOf, type Options } from "./options";
 import { failures, sendFailures } from "./words";
 
 function message(role: ChatMessage["role"], text: string): ChatMessage {
-  return { role, text, context: null, backend: null, model: null, steps: [], notices: [], error: null, change_ids: [] };
+  return { role, text, context: null, backend: null, model: null, steps: [], notes: [], notices: [], error: null, change_ids: [] };
 }
 
 function receive(reply: ChatMessage, event: ChatEvent): ChatMessage {
   switch (event.type) {
     case "text": return { ...reply, text: reply.text + event.data };
-    case "text_replaced": return { ...reply, text: event.data };
+    case "text_replaced": {
+      const [text, steps, notes] = event.data;
+      return { ...reply, text, steps, notes };
+    }
+    case "note": {
+      const notes = reply.notes.slice();
+      notes[event.data[0]] = event.data[1];
+      return { ...reply, notes };
+    }
     case "step_started":
     case "step_finished": {
       const steps = reply.steps.slice();

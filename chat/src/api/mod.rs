@@ -270,6 +270,7 @@ pub(super) fn run(turn: &mut Turn<'_>, provider: Provider) -> Result<()> {
     loop {
         turn.new_paragraph = true;
         let start = turn.answer().text.len();
+        turn.candidate = Some(start);
         let mut reply = match request(&http, turn, &mut remaining) {
             Err(error)
                 if !ran_tools
@@ -356,6 +357,7 @@ fn prepare(
             ));
         }
         for pair in turn.c.messages[session.seen..past].as_chunks::<2>().0 {
+            let pair = pair.each_ref().map(Message::history);
             prefix.push_str(&format!("Quoted unsubmitted turn: {}\n", json!(pair)));
         }
         prompt.insert_str(0, &prefix);
@@ -437,8 +439,20 @@ fn checkpoint(
         };
         let corrected = format!("{}{separator}{display}", &text[..start]);
         if corrected != *text {
-            *text = corrected.clone();
-            Some(corrected)
+            let at = text[..start].encode_utf16().count();
+            let answer = turn.answer();
+            answer.text = corrected;
+            for step in &mut answer.steps {
+                step.at = step.at.min(at);
+            }
+            answer.notes.retain(|note| note.from < at);
+            let event = Event::TextReplaced(
+                answer.text.clone(),
+                answer.steps.clone(),
+                answer.notes.clone(),
+            );
+            turn.candidate = Some(start);
+            Some(event)
         } else {
             None
         }
@@ -490,8 +504,8 @@ fn checkpoint(
         }
     }
     turn.save()?;
-    if let Some(text) = correction {
-        (turn.on_event)(Event::TextReplaced(text));
+    if let Some(event) = correction {
+        (turn.on_event)(event);
     }
     if compacted {
         (turn.on_event)(Event::Notice(Notice::Compacted));
