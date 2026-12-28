@@ -11,8 +11,9 @@ from render import wrap
 
 LOG = Path(__file__).resolve().parent / "state" / "conversation.jsonl"
 HISTORY = 20
-COLORS = {"claude": "38;2;217;119;87", "codex": "38;2;16;163;127", "agy": "38;2;96;165;250"}
-NAMES = {"claude": "CLAUDE", "codex": "CODEX", "agy": "ANTIGRAVITY"}
+COLORS = {"claude": "38;2;217;119;87", "codex": "38;2;16;163;127", "agy": "38;2;96;165;250",
+          "claude-code": "38;2;224;164;88"}
+NAMES = {"claude": "CLAUDE", "codex": "CODEX", "agy": "ANTIGRAVITY", "claude-code": "CLAUDE CODE"}
 
 
 def show(entry):

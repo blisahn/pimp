@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Send one message to Codex or Antigravity, print the reply and record both.
+"""Send one message to Codex, Claude Code or Antigravity, print the reply and record both.
 
 The agent runs in its own worktree outside this repository, so ignored personal
 files are not there. Codex answers in the session open in its tmux pane when there is
-one (state/codex.live holds its id); otherwise it runs in the background. Antigravity
-always runs in the background; the same pane then shows its live output. The
-conversation goes to state/conversation.jsonl, which the bottom pane displays.
+one (state/codex.live holds its id); otherwise it runs in the background. Claude Code and
+Antigravity always run in the background; the same pane then shows their live output.
+The conversation goes to state/conversation.jsonl, which the bottom pane displays.
 """
 import argparse
 import fcntl
@@ -28,6 +28,10 @@ ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / ".orchestra" / "state"
 CODEX_SESSIONS = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "sessions"
 START_SECONDS = 45  # how long an open Codex session may take to pick up a message
+VIEWERS = {"agy": ("AGY", "#a78bfa"), "claude-code": ("CLAUDE CODE", "#e0a458")}
+# Claude Code may write and run commands only inside its worktree.
+CLAUDE_SETTINGS = {"sandbox": {"enabled": True, "failIfUnavailable": True,
+                               "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False}}
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
@@ -66,6 +70,15 @@ def command(agent, prompt, thread, write, model, effort):
         if thread:
             return ["codex", "exec", "resume", *options, thread, prompt]
         return ["codex", "exec", *options, prompt]
+    if agent == "claude-code":
+        options = ["--output-format", "stream-json", "--verbose", "--model", model, "--effort", effort,
+                   "--permission-mode", "acceptEdits" if write else "dontAsk", "--strict-mcp-config",
+                   "--settings", json.dumps(CLAUDE_SETTINGS)]
+        if not write:
+            options += ["--disallowedTools", "Edit,Write,NotebookEdit"]
+        if thread:
+            options += ["--resume", thread]
+        return ["claude", *options, "-p", prompt]
     # Plan mode denies every command when headless. The sandbox allows them, so agy can
     # write inside its worktree; main() reports any change it leaves there.
     options = ["--output-format", "stream-json", "--sandbox"]
@@ -120,13 +133,36 @@ def read_agy(event, result):
     return ""
 
 
+def read_claude(event, result):
+    if event.get("type") == "system" and event.get("subtype") == "init":
+        result["thread"] = event.get("session_id")
+        result["model"] = event.get("model")
+        return f"{event.get('model')}\n"
+    if event.get("type") == "result":
+        result["reply"] = event.get("result") or ""
+        result["done"] = event.get("subtype") == "success" and not event.get("is_error")
+        if not result["done"]:
+            result["error"] = result["reply"] or event.get("subtype")
+    elif event.get("type") == "assistant":
+        shown = []
+        for block in (event.get("message") or {}).get("content", []):
+            if block.get("type") == "text":
+                shown.append(block["text"] + "\n")
+            elif block.get("type") == "tool_use":
+                info = block.get("input") or {}
+                detail = info.get("command") or info.get("file_path") or info.get("pattern") or ""
+                shown.append(f"$ {detail}\n" if block["name"] == "Bash" else f"{block['name']} {detail}\n")
+        return "".join(shown)
+    return ""
+
+
 def agent_pane():
     """Return the id of this project's agent pane, or None."""
     if not shutil.which("tmux"):
         return None
     panes = subprocess.run(["tmux", "list-panes", "-a", "-F", "#{pane_id} #{@agent} #{@root}"],
                            capture_output=True, text=True).stdout.splitlines()
-    return next((line.split()[0] for line in panes if line.endswith((f" CODEX {ROOT}", f" AGY {ROOT}"))), None)
+    return next((line.split()[0] for line in panes if line.endswith(tuple(f" {name} {ROOT}" for name in ("CODEX", *(v[0] for v in VIEWERS.values()))))), None)
 
 
 def label(pane, name, color):
@@ -134,11 +170,11 @@ def label(pane, name, color):
         subprocess.run(["tmux", "set", "-p", "-t", pane, option, value], check=True)
 
 
-def show_log(pane, log):
+def show_log(pane, log, agent):
     """Follow a background agent's log in the pane. The idle Codex session stays saved."""
     subprocess.run(["tmux", "respawn-pane", "-k", "-t", pane, "-c", str(ROOT),
                     shlex.join(["python3", ".orchestra/view.py", str(log)])], check=True)
-    label(pane, "AGY", "#a78bfa")
+    label(pane, *VIEWERS[agent])
 
 
 def open_live(pane, tree, model, effort, new):
@@ -217,6 +253,14 @@ def ask_live(pane, thread, message, minutes, model, effort):
     return None, f"No reply within {minutes:g} minutes; Codex may still be working in its pane."
 
 
+def environment(agent):
+    """Keep the worker apart from the Claude session that calls it and from its memory."""
+    if agent != "claude-code":
+        return None
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
+    return {**env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+
+
 def show_changes(tree):
     changes = git("status", "--porcelain", cwd=tree)
     if changes:
@@ -233,26 +277,26 @@ def stop(process):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("agent", choices=["codex", "agy"])
+    parser.add_argument("agent", choices=["codex", "claude-code", "agy"])
     parser.add_argument("message")
     parser.add_argument("--continue", dest="resume", action="store_true",
                         help="continue this agent's previous background conversation")
-    parser.add_argument("--model", help="model; required for codex")
-    parser.add_argument("--effort", help="Codex reasoning effort; required for codex")
+    parser.add_argument("--model", help="model; required for codex and claude-code")
+    parser.add_argument("--effort", help="reasoning effort; required for codex and claude-code")
     parser.add_argument("--new", action="store_true",
                         help="start a new Codex session in the pane instead of continuing")
     parser.add_argument("--background", action="store_true",
                         help="run Codex apart from its pane, with no earlier context")
-    parser.add_argument("--write", action="store_true", help="let a background Codex run edit its worktree; its pane always can")
+    parser.add_argument("--write", action="store_true", help="let Claude Code or a background Codex run edit its worktree; the Codex pane always can")
     parser.add_argument("--keep", action="store_true", help="keep the worktree as it is")
     parser.add_argument("--ref", default="main", help="commit to work on (default: main)")
     parser.add_argument("--minutes", type=float, default=20, help="time limit (default: 20)")
     args = parser.parse_args()
-    if args.write and args.agent != "codex":
-        parser.error("--write is only supported for codex")
+    if args.write and args.agent == "agy":
+        parser.error("--write is not supported for agy")
 
-    if args.agent == "codex" and not (args.model and args.effort):
-        parser.error("choose --model and --effort for codex")
+    if args.agent != "agy" and not (args.model and args.effort):
+        parser.error(f"choose --model and --effort for {args.agent}")
 
     STATE.mkdir(exist_ok=True)
     lock = (STATE / f"{args.agent}.lock").open("w")
@@ -274,7 +318,7 @@ def main():
         pane = agent_pane()
     if pane:
         live = open_live(pane, tree, args.model, args.effort, args.new)
-    elif args.agent == "agy" and (viewer := agent_pane()):
+    elif args.agent in VIEWERS and (viewer := agent_pane()):
         # Codex may be working in this pane, or start to: hold its lock while taking the pane.
         with (STATE / "codex.lock").open("a") as other:
             try:
@@ -282,8 +326,9 @@ def main():
             except BlockingIOError:
                 pass
             else:
-                (STATE / "agy.log").touch()
-                show_log(viewer, STATE / "agy.log")
+                log = STATE / f"{args.agent}.log"
+                log.touch()
+                show_log(viewer, log, args.agent)
                 time.sleep(0.5)  # tail starts at the end, so it must be running first
     choice = f"[{' · '.join(filter(None, (args.model, args.effort)))}]\n" if args.model else ""
     record("claude", args.agent, choice + args.message)
@@ -297,7 +342,7 @@ def main():
         print(reply)
         show_changes(tree)
         return
-    reader = read_codex if args.agent == "codex" else read_agy
+    reader = {"codex": read_codex, "claude-code": read_claude, "agy": read_agy}[args.agent]
     result = {"reply": "", "done": False, "error": None, "thread": None}
     with (STATE / f"{args.agent}.log").open("a", encoding="utf-8") as log:
         started = time.monotonic()
@@ -308,7 +353,7 @@ def main():
                                    cwd=tree, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=(STATE / f"{args.agent}.err").open("w"),
                                    text=True, encoding="utf-8", errors="replace",
-                                   start_new_session=True)
+                                   start_new_session=True, env=environment(args.agent))
         timer = threading.Timer(args.minutes * 60, stop, [process])
         timer.start()
         try:
