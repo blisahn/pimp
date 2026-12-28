@@ -6,7 +6,7 @@ import { useApp, useRefreshHold } from "@/lib/state";
 import { matcher } from "@/lib/text";
 import type { Id } from "@/lib/model";
 
-export const pageIds = ["today", "projects", "documents", "assistants"] as const;
+export const pageIds = ["today", "projects", "documents", "assistants", "chat"] as const;
 export type Page = typeof pageIds[number];
 
 export function Search({ navigate, open, close }: {
@@ -26,7 +26,7 @@ export function Search({ navigate, open, close }: {
     open(id);
   }
   const results = [
-    ...pageIds.filter(id => snapshot.areas.length && matches(t.pages[id])).map(id => ({
+    ...pageIds.filter(id => (snapshot.areas.length || id === "chat") && matches(t.pages[id])).map(id => ({
       name: t.pages[id], hint: t.page, run: () => { destination.current = "page"; navigate(id); },
     })),
     ...snapshot.projects.filter(p => matches(p.name) || p.values.some(v => matches(v.value))).map(p => ({
@@ -49,7 +49,7 @@ export function Search({ navigate, open, close }: {
       event.preventDefault();
       if (destination.current === "panel") return;
       if (!destination.current) return previous.current?.focus();
-      const heading = document.querySelector<HTMLElement>("main .page:not([hidden]) h1");
+      const heading = document.querySelector<HTMLElement>("main:not([hidden]) .page:not([hidden]) h1, .chat-page h1");
       if (heading) {
         heading.tabIndex = -1;
         heading.focus();

@@ -1,4 +1,4 @@
-import { useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, History, LoaderCircle, PanelRight, Plus, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { labelColor } from "@/components/common";
@@ -30,25 +30,36 @@ function Reply({ item, active, configure, retry, open, latest = false, send }: {
   </div>;
 }
 
-export function Chat({ options, project, open, close, signal }: {
-  options: Options; project?: Project; open: (id: Id) => void; close: () => void;
-  signal: (value: "running" | "new" | null) => void;
+export function Chat({ options, project, open, page, covered }: {
+  options: Options; project?: Project; open: (id: Id) => void; page: boolean; covered: boolean;
 }) {
   const { client, snapshot, restoring, restoreRevision } = useApp();
-  const { settings: { chatOpen, docked }, update } = useSettings();
+  const { settings: { chatOpen }, update } = useSettings();
   const { t } = useI18n();
   const w = useWords();
   const { backend, status } = options;
-  const { messages, partial, id, running, loading, send, select, announcement, sendError } = useConversation(options, !!chatOpen, signal);
-  const [draft, setDraft] = useState("");
   const [earlier, showEarlier] = useState(false);
+  const visible = page || !!chatOpen;
+  const history = earlier && !page;
+  const { draft, setDraft, messages, partial, id, running, following, activeId, unread, loading,
+    canSelect, send, select, deleted, announcement, sendError } = useConversation(options, visible && !history && !covered);
+  const [choice, setChoice] = useState("");
+  const input = useRef<HTMLTextAreaElement>(null);
+  const choose = useCallback((next?: string) => {
+    void select(next);
+    setChoice("");
+    showEarlier(false);
+    if (page && !next) input.current?.focus();
+  }, [select, page]);
   const [removed, remove] = useState(false);
   const [away, setAway] = useState(false);
-  const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const area = snapshot.areas.find(a => a.id === project?.area_id);
-  const context = removed ? undefined : project;
+  const welcome = !messages.length && !running && !loading && !restoring;
+  const context = page ? (welcome ? snapshot.projects.find(p => String(p.id) === choice) : undefined)
+    : removed ? undefined : project;
+  const readOnly = running && !following;
   const busy = running || loading || restoring;
   const changingKey = backend && options.saving[backend];
   const checking = backends.some(b => !status[b]);
@@ -57,19 +68,21 @@ export function Chat({ options, project, open, close, signal }: {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   };
 
-  useEffect(() => { if (!chatOpen) showEarlier(false); }, [chatOpen]);
+  useEffect(() => { if (page) showEarlier(false); }, [page]);
+  useEffect(() => setChoice(""), [id, restoreRevision]);
   useEffect(() => remove(false), [project?.id, restoreRevision]);
   useLayoutEffect(() => {
-    input.current?.focus();
-    setAway(false);
-  }, [chatOpen, earlier]);
+    if (!visible) return;
+    if (history) document.querySelector<HTMLInputElement>(".chat-list input")?.focus();
+    else input.current?.focus({ preventScroll: true });
+  }, [visible, history, page]);
   useLayoutEffect(() => setAway(false), [id]);
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = el.scrollHeight + "px";
-  }, [draft, chatOpen, earlier, docked]);
+  }, [draft, visible, history, page]);
   useLayoutEffect(() => {
     if (away || !content.current) return;
     end();
@@ -77,7 +90,7 @@ export function Chat({ options, project, open, close, signal }: {
     observer.observe(content.current);
     if (log.current) observer.observe(log.current);
     return () => observer.disconnect();
-  }, [away, chatOpen, earlier]);
+  }, [away, history]);
   useLayoutEffect(() => { if (!away) end(); }, [messages, partial, away]);
 
   function submit(text: string, name = context?.name ?? null, source?: "draft" | "card") {
@@ -104,7 +117,6 @@ export function Chat({ options, project, open, close, signal }: {
       retry={!busy && !changingKey && previous ? () => submit(previous.text, previous.context) : undefined}/>;
   }), [messages, busy, changingKey, options, open, running, context]);
 
-  if (!chatOpen) return null;
   const suggestions = context ? [
     w("Son tarihi resmi sayfadan kontrol et", "Check the deadline on the official page"),
     w("Gerekli belgeleri görev olarak ekle", "Add required documents as tasks"),
@@ -114,81 +126,100 @@ export function Chat({ options, project, open, close, signal }: {
     w("Hangi başvurular birbirine yakın?", "Which applications are close together?"),
     w("Bugün için en yakın üç görevi göster", "Show the next three tasks for today"),
   ];
-  const title = w("Sohbet", "Chat");
+  const title = t.pages.chat;
   const past = w("Önceki sohbetler", "Earlier chats");
-  const dock = docked ? w("Pencereye taşı", "Undock") : w("Sabitle", "Dock");
+  const toggleName = chatOpen ? w("Sohbeti daralt", "Collapse chat") : w("Sohbeti aç", "Expand chat");
   const prompt = w("Sor ya da yaptır", "Ask or request a change");
+  const dot = running ? w("Yanıtlıyor", "Answering") : unread.size ? w("Yeni yanıt", "New answer") : undefined;
 
-  return <aside className="chat" aria-label={title} data-docked={!!docked}
-    onKeyDown={e => {
-      if (e.key === "Escape" && !e.nativeEvent.isComposing && !e.defaultPrevented && e.currentTarget.contains(e.target as Node)) close();
-    }}>
-    <header className="flex items-center gap-1 border-b px-3 py-2">
-      <strong className="mr-auto truncate">{earlier ? past : title}</strong>
-      <Button size="icon" variant="ghost" title={past} aria-label={past} aria-pressed={earlier}
-        disabled={busy} onClick={() => showEarlier(!earlier)}><History/></Button>
-      <Button size="icon" variant="ghost" title={w("Yeni sohbet", "New chat")} aria-label={w("Yeni sohbet", "New chat")} disabled={busy}
-        onClick={() => { void select(); showEarlier(false); input.current?.focus(); }}><Plus/></Button>
-      <Button size="icon" variant="ghost" title={dock} aria-label={dock} onClick={() => update({ docked: !docked })}><PanelRight/></Button>
-      <Button size="icon" variant="ghost" aria-label={t.close} onClick={close}><X/></Button>
-    </header>
-    {earlier ? <Earlier current={id} select={next => { void select(next); showEarlier(false); }} reset={() => select()}/> : <>
-      <div role="log" aria-live="polite" ref={log} className="min-h-0 flex-1 overflow-auto"
-        onScroll={e => {
-          const el = e.currentTarget;
-          setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 24);
-        }}>
-        <div aria-live="off" ref={content} className="grid grid-cols-1 gap-5 p-4">
-          {!messages.length && !busy && <div className="grid justify-items-start gap-2 py-4">
-            <strong className="mb-1">{w("Nereden başlayalım?", "Where shall we start?")}</strong>
-            {suggestions.map(text => <Button key={text} variant="outline" className="h-auto whitespace-normal py-2 text-left"
-              onClick={() => submit(text)}>{text}</Button>)}
-          </div>}
-          {partial ? [...rows, <Reply key={messages.length} item={partial} active configure={configure} open={open}/>] : rows}
-          {running && !partial && <Activity text=""/>}
-          {busy && !running && <small className="flex items-center gap-2"><LoaderCircle className="motion-safe:animate-spin" size={16}/>
-            {t.loading}</small>}
+  return <section className={page ? "chat chat-page" : "chat chat-panel"} role={page ? "main" : "complementary"}
+    aria-label={title} inert={covered}>
+    {!page && <header className="chat-header">
+      {chatOpen && <>
+        <strong className="mr-auto truncate">{history ? past : title}</strong>
+        <Button size="icon" variant="ghost" title={past} aria-label={past} aria-pressed={history}
+          onClick={() => showEarlier(!earlier)}><History/></Button>
+      </>}
+      <Button size="icon" className="chat-toggle" variant="ghost" aria-expanded={!!chatOpen}
+        aria-keyshortcuts="Control+j" title={toggleName + " · Ctrl J"} aria-label={toggleName}
+        onClick={e => { e.currentTarget.focus(); update({ chatOpen: !chatOpen }); }}><PanelRight/></Button>
+      <Button size="icon" variant="ghost" title={w("Yeni sohbet", "New chat")} aria-label={w("Yeni sohbet", "New chat")}
+        disabled={!canSelect || loading} onClick={() => {
+          choose();
+          if (!chatOpen) update({ chatOpen: true });
+          else input.current?.focus();
+        }}><Plus/></Button>
+      {dot && (!chatOpen || (!history && (readOnly || unread.size > 0))) && <span role="status" className="size-2 shrink-0 rounded-full bg-primary"
+        aria-label={dot} title={dot}/>}
+    </header>}
+    <div className="chat-body" inert={!visible} aria-hidden={!visible}>
+      {(page || history) && <Earlier page={page} current={id} select={choose} deleted={deleted} running={running}
+        activeId={activeId} unread={unread} disabled={!canSelect || loading}/>}
+      <div className="chat-thread" data-welcome={welcome} hidden={history}>
+        <div role="log" aria-live="polite" ref={log} className="min-h-0 flex-1 overflow-auto"
+          onScroll={e => {
+            const el = e.currentTarget;
+            setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 24);
+          }}>
+          <div aria-live="off" ref={content} className="grid grid-cols-1 gap-5 p-4">
+            {welcome && <div className="grid justify-items-start gap-2 py-4">
+              <strong className="mb-1">{w("Nereden başlayalım?", "Where shall we start?")}</strong>
+              {suggestions.map(text => <Button key={text} variant="outline" className="h-auto whitespace-normal py-2 text-left"
+                onClick={() => submit(text)}>{text}</Button>)}
+            </div>}
+            {partial ? [...rows, <Reply key={messages.length} item={partial} active configure={configure} open={open}/>] : rows}
+            {following && !partial && <Activity text=""/>}
+            {(loading || restoring) && !following && <small className="flex items-center gap-2"><LoaderCircle className="motion-safe:animate-spin" size={16}/>
+              {t.loading}</small>}
+          </div>
+          <div className="sr-only" aria-atomic="true">{announcement}</div>
         </div>
-        <div className="sr-only" aria-atomic="true">{announcement}</div>
-      </div>
-      {away && <Button className="self-center" size="sm" variant="outline"
-        onClick={() => { end(); setAway(false); }}><ArrowDown/>{w("Sona git", "To the end")}</Button>}
-      <div className="m-3 grid grid-cols-1 gap-2 rounded-2xl border bg-background p-3 focus-within:border-ring">
-        {sendError && <p role="alert">{w(...sendError)}</p>}
-        {context && <button className="flex max-w-full min-w-0 items-center gap-2 justify-self-start rounded-full bg-muted px-2 py-1"
-          aria-label={w("Projeyi kaldır", "Remove project") + " " + context.name} onClick={() => remove(true)}>
-          <i className="size-2 shrink-0 rounded-full" style={{ background: labelColor(area && projectFieldValues(area, context).colorLabel) }}/>
-          <span className="truncate">{context.name}</span><X size={14}/>
-        </button>}
-        <textarea ref={input} aria-label={prompt} placeholder={prompt} rows={1} value={draft}
-          className="max-h-28 min-h-6 w-full resize-none" onChange={e => setDraft(e.target.value)}
-          onKeyDown={e => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
-              e.preventDefault();
-              submit(draft, context?.name ?? null, "draft");
-            }
-          }}/>
-        <div className="flex items-center gap-2">
-          <select className="min-w-0 rounded-lg" aria-label={w("Asistan", "Assistant")}
-            value={backend ?? ""} onChange={e => {
-              const choice = backends.find(b => b === e.target.value);
-              if (choice) update({ backend: choice });
-              else configure();
-            }}>
-            {!backend && <option value="" disabled>{w("Asistan seç", "Choose assistant")}</option>}
-            {backends.filter(b => b === backend || (ready(status[b]) && !options.saving[b])).map(b =>
-              <option key={b} value={b}>{names[b]}{b.endsWith("_api") && w(" · ücretli", " · billed")}</option>)}
-            <option value="settings">{t.settings}…</option>
-          </select>
-          {changingKey || (checking && !(backend && ready(status[backend]))) ? <small>{w("Kontrol ediliyor…", "Checking…")}</small> :
-            (!backend || !ready(status[backend])) && <Button size="sm" variant="ghost" onClick={configure}>{t.settings}</Button>}
-          <Button size="icon" className="ml-auto rounded-full" disabled={!running && (busy || changingKey || !draft.trim())}
-            aria-label={running ? w("Durdur", "Stop") : w("Gönder", "Send")}
-            onClick={() => running ? client.chatCancel().catch(reportError) : submit(draft, context?.name ?? null, "draft")}>
-            {running ? <Square fill="currentColor"/> : <ArrowUp/>}
-          </Button>
+        {away && <Button className="self-center" size="sm" variant="outline"
+          onClick={() => { end(); setAway(false); }}><ArrowDown/>{w("Sona git", "To the end")}</Button>}
+        <div className="m-3 grid grid-cols-1 gap-2 rounded-2xl border bg-background p-3 focus-within:border-ring">
+          {sendError && <p role="alert">{w(...sendError)}</p>}
+          {readOnly && <p role="status" className="text-sm text-muted-foreground">
+            {w("Başka bir sohbette yanıt hazırlanıyor.", "Waiting for a reply in another chat.")}</p>}
+          {page && welcome && <select className="max-w-full justify-self-start rounded-lg" aria-label={w("Proje", "Project")}
+            value={choice} onChange={e => setChoice(e.target.value)}>
+            <option value="">{w("Genel", "General")}</option>
+            {snapshot.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>}
+          {!page && context && <button className="flex max-w-full min-w-0 items-center gap-2 justify-self-start rounded-full bg-muted px-2 py-1"
+            aria-label={w("Projeyi kaldır", "Remove project") + " " + context.name} onClick={() => remove(true)}>
+            <i className="size-2 shrink-0 rounded-full" style={{ background: labelColor(area && projectFieldValues(area, context).colorLabel) }}/>
+            <span className="truncate">{context.name}</span><X size={14}/>
+          </button>}
+          <textarea ref={input} readOnly={readOnly || loading} aria-label={prompt} placeholder={prompt} rows={1} value={draft}
+            className="max-h-28 min-h-6 w-full resize-none" onChange={e => setDraft(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
+                e.preventDefault();
+                submit(draft, context?.name ?? null, "draft");
+              }
+            }}/>
+          <div className="flex items-center gap-2">
+            <select className="min-w-0 rounded-lg" aria-label={w("Asistan", "Assistant")}
+              value={backend ?? ""} onChange={e => {
+                const choice = backends.find(b => b === e.target.value);
+                if (choice) update({ backend: choice });
+                else configure();
+              }}>
+              {!backend && <option value="" disabled>{w("Asistan seç", "Choose assistant")}</option>}
+              {backends.filter(b => b === backend || (ready(status[b]) && !options.saving[b])).map(b =>
+                <option key={b} value={b}>{names[b]}{b.endsWith("_api") && w(" · ücretli", " · billed")}</option>)}
+              <option value="settings">{t.settings}…</option>
+            </select>
+            {changingKey || (checking && !(backend && ready(status[backend]))) ? <small>{w("Kontrol ediliyor…", "Checking…")}</small> :
+              (!backend || !ready(status[backend])) && <Button size="sm" variant="ghost" onClick={configure}>{t.settings}</Button>}
+            <Button size="icon" className="ml-auto rounded-full" disabled={!following && (busy || changingKey || !draft.trim())}
+              aria-label={following ? w("Durdur", "Stop") : w("Gönder", "Send")}
+              onClick={() => following ? client.chatCancel().catch(reportError) : submit(draft, context?.name ?? null, "draft")}>
+              {following ? <Square fill="currentColor"/> : <ArrowUp/>}
+            </Button>
+          </div>
         </div>
       </div>
-    </>}
-  </aside>;
+    </div>
+  </section>;
 }

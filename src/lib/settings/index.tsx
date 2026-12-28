@@ -11,7 +11,6 @@ export type Group = typeof groups[number];
 
 export interface Settings {
   chatOpen?: boolean;
-  docked?: boolean;
   backend?: ChatBackend;
   open_ai_api?: string;
   anthropic_api?: string;
@@ -31,7 +30,6 @@ export function readSettings(): Settings {
     const stored = JSON.parse(localStorage.getItem(key) ?? "{}");
     return {
       chatOpen: stored?.chatOpen === true,
-      docked: stored?.docked === true,
       backend: typeof stored?.backend === "string" && Object.hasOwn(backendNames, stored.backend) ? stored.backend : undefined,
       open_ai_api: typeof stored?.open_ai_api === "string" ? stored.open_ai_api : undefined,
       anthropic_api: typeof stored?.anthropic_api === "string" ? stored.anthropic_api : undefined,

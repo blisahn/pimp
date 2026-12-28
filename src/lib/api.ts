@@ -26,7 +26,8 @@ const native: Api = {
   chatSetKey: (backend, key) => invoke("chat_set_key", { backend, key }),
   chatClearKey: backend => invoke("chat_clear_key", { backend }),
   chatModels: () => invoke("chat_models"),
-  chatList: () => invoke("chat_list"),
+  chatList: (query = "") => invoke("chat_list", { query }),
+  chatRename: (id, title) => invoke("chat_rename", { id, title }),
   chatOpen: id => invoke("chat_open", { id }),
   chatDelete: id => invoke("chat_delete", { id }),
   chatSend: (request, onEvent) => {

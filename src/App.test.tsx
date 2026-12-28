@@ -1550,8 +1550,8 @@ test("search sorts tasks after pages and projects and chooses the first active l
   await user.keyboard("{Control>}k{/Control}");
   const hits = screen.getAllByRole("option");
   expect(hits[0]?.textContent).toContain("Sayfa");
-  expect(hits[4]?.textContent).toContain("Veri Bilimi");
-  expect(hits[12]?.textContent).toContain("Görev");
+  expect(hits[5]?.textContent).toContain("Veri Bilimi");
+  expect(hits[13]?.textContent).toContain("Görev");
   await user.keyboard("proje");
   expect(screen.getAllByRole("option").map(el => el.querySelector("strong")?.textContent))
     .toEqual(["Projeler", "Proje ilk", "Proje son"]);
@@ -1593,7 +1593,7 @@ test("overlay panel isolates the page, cycles focus and allows search and dialog
   await user.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement?.closest(".project-panel")).toBeTruthy());
   await user.click(close);
-  expect(document.querySelector("[inert]")).toBeNull();
+  expect(document.querySelector(".rail[inert], main[inert]")).toBeNull();
   expect(document.activeElement?.classList.contains("project-name")).toBe(true);
 });
 
@@ -1616,11 +1616,11 @@ test("Welcome disables navigation and creates an editable general area", async (
   expect(input).toHaveProperty("value", "Yüksek Lisans");
   expect(screen.getByRole("radio", { name: "Başvuru", checked: true })).toBeTruthy();
   for (const button of within(screen.getByLabelText("Ana menü")).getAllByRole("button")) {
-    expect(button).toHaveProperty("disabled", true);
+    expect(button).toHaveProperty("disabled", button.getAttribute("aria-label") !== "Sohbet");
     expect(button.hasAttribute("aria-current")).toBe(false);
   }
   await user.keyboard("{Control>}k{/Control}");
-  expect(screen.queryByRole("option")).toBeNull();
+  expect(screen.getByRole("option").textContent).toContain("Sohbet");
   await user.keyboard("{Escape}");
   await user.clear(input);
   await user.type(input, "Atölye");
@@ -2406,4 +2406,21 @@ test("background refresh records the displayed snapshot version even if it is ne
   dataVersion.mockResolvedValue(3);
   await act(() => vi.advanceTimersByTimeAsync(2_000));
   expect(snapshot).toHaveBeenCalledTimes(2);
+});
+
+test("below 840px the chat covers the project until collapsed and respects dialogs", async () => {
+  vi.stubGlobal("matchMedia", (q: string) => ({
+    matches: q.includes("1150") || q.includes("840"), addListener() {}, addEventListener() {}, removeEventListener() {},
+  }));
+  const user = await detail();
+  await user.keyboard("{Control>}j{/Control}");
+  expect(document.querySelector(".project-panel[inert]")).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByPlaceholderText("Sor ya da yaptır"));
+  await user.keyboard("{Control>}k{/Control}");
+  await screen.findByRole("dialog");
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("button", { name: "Sohbeti daralt" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(document.querySelector(".project-panel[inert]")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByText("Paneli kapat"));
 });

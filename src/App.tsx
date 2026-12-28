@@ -6,7 +6,6 @@ import { motion, MotionConfig } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Chat } from "./chat/Chat";
 import { useChatOptions } from "./chat/options";
-import { useWords } from "./chat/words";
 import { MessageCircle, Plus, SearchIcon } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
@@ -20,22 +19,26 @@ import { Documents } from "@/screens/documents/Documents";
 import { Assistants } from "@/screens/assistants/Assistants";
 import { Detail, type ProjectEditor } from "@/screens/detail/Detail";
 
+function useNarrowerThan(width: number) {
+  const query = "(width < " + width + "px)";
+  const [matches, setMatches] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const media = matchMedia(query);
+    const resize = () => setMatches(media.matches);
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
+  }, [query]);
+  return matches;
+}
+
 function Shell() {
   const { t } = useI18n();
   const { snapshot: { areas, projects, tasks, today }, onShowAssistants, restoreRevision, restoring } = useApp();
   const { settings, update } = useSettings();
-  const options = useChatOptions();
-  const w = useWords();
-  const chatButton = useRef<HTMLButtonElement>(null);
-  const [signal, setSignal] = useState<"running" | "new" | null>(null);
-  const docked = settings.chatOpen && settings.docked;
-  const [returningToChat, setReturningToChat] = useState(false);
-  function closeChat() {
-    setReturningToChat(true);
-    update({ chatOpen: false });
-    chatButton.current?.focus();
-  }
   const [page, setPage] = useState<Page>("today");
+  const chatPage = page === "chat";
+  const chatOpen = !chatPage && !!settings.chatOpen;
+  const options = useChatOptions(chatPage);
   const [visited, setVisited] = useState<Page[]>(["today"]);
   const [health, setHealth] = useState<Health | null>(null);
   const [areaId, filter] = useState<Id>();
@@ -53,15 +56,10 @@ function Shell() {
   const lastFocus = useRef<HTMLElement | null>(null);
   const [drafts, setDrafts] = useState<Record<Id, string>>({});
   const panel = useRef<HTMLElement>(null);
-  const [narrow, setNarrow] = useState(() => matchMedia("(width < 1150px)").matches);
-  const covered = narrow && !!project && !settings.chatOpen && !returningToChat;
+  const narrow = useNarrowerThan(1150);
+  const overlay = useNarrowerThan(840) && chatOpen;
+  const covered = narrow && !!project && !chatOpen;
   const restore = useRef(false);
-  useEffect(() => {
-    const media = matchMedia("(width < 1150px)");
-    const resize = () => setNarrow(media.matches);
-    media.addEventListener("change", resize);
-    return () => media.removeEventListener("change", resize);
-  }, []);
   useLayoutEffect(() => {
     if (covered && !panel.current?.contains(document.activeElement) && !document.querySelector('[role=dialog], [role=menu], [role=alertdialog]')) {
       panel.current?.querySelector<HTMLElement>(".close-project")?.focus();
@@ -69,7 +67,8 @@ function Shell() {
     if (!project && restore.current) {
       restore.current = false;
       const target = origin.current;
-      if (target?.isConnected && !target.closest("[hidden]")) target.focus({ preventScroll: true });
+      if (target?.isConnected && !target.closest("[hidden], [inert]")) target.focus({ preventScroll: true });
+      else if (target?.closest(".chat")) document.querySelector<HTMLElement>(".chat-toggle")?.focus();
       else document.querySelector<HTMLElement>(".rail [aria-current]")?.focus();
     }
   }, [covered, project, id]);
@@ -79,7 +78,7 @@ function Shell() {
   };
 
   function navigate(next: Page, selected?: Id) {
-    setVisited(prev => prev.includes(next) ? prev : [...prev, next]);
+    if (next !== "chat") setVisited(prev => prev.includes(next) ? prev : [...prev, next]);
     setPage(next);
     if (selected !== areaId && health && !projects.some(p => (selected === undefined || p.area_id === selected) && p.health === health)) {
       setHealth(null);
@@ -95,6 +94,7 @@ function Shell() {
     showSearch(false);
     origin.current = document.querySelector<HTMLElement>(".month-grid [aria-expanded=true]") ?? lastFocus.current;
     setId(next);
+    if (overlay) update({ chatOpen: false });
     if (!preview) {
       // Let the originating dialog or popover release its focus scope first.
       setTimeout(() => panel.current?.querySelector<HTMLElement>(".close-project")?.focus(), 0);
@@ -113,36 +113,32 @@ function Shell() {
       if (e.defaultPrevented || document.querySelector('[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-dragging=true]')) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
         e.preventDefault();
-        chatButton.current?.click();
+        document.querySelector<HTMLButtonElement>(".chat-toggle")?.click();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         showSearch(true);
-      } else if (e.key === "Escape" && panel.current && !(e.target instanceof Element && e.target.closest(".chat"))) close();
+      } else if (e.key === "Escape" && !e.isComposing) {
+        if (panel.current && !overlay && !(e.target instanceof Element && e.target.closest(".chat"))) close();
+        else document.querySelector<HTMLButtonElement>('.chat-toggle[aria-expanded=true]')?.click();
+      }
     }
     window.addEventListener("keydown", shortcut, true);
     return () => window.removeEventListener("keydown", shortcut, true);
-  }, []);
+  }, [overlay]);
 
   const add = (selected?: Id) => <Button size="lg" onClick={() => create(selected ?? areas[0]?.id)}><Plus/>{t.newProject}</Button>;
-  return <div className="shell" data-chat-docked={!!docked} onFocusCapture={e => {
-    if (returningToChat && !chatButton.current?.contains(e.target)) setReturningToChat(false);
+  return <div className="shell" data-chat={chatPage ? "page" : chatOpen ? "open" : "strip"} onFocusCapture={e => {
     if (e.currentTarget.contains(e.target) && !panel.current?.contains(e.target)) lastFocus.current = e.target;
   }}>
     <aside className="rail" inert={covered}>
       <div className="brand"><span/>{t.brand}</div>
       <button aria-label={t.search} aria-keyshortcuts="Control+k" onClick={() => showSearch(true)}><SearchIcon size={16}/>{t.search}<kbd>Ctrl K</kbd></button>
-      <button ref={chatButton} aria-label={w("Sohbet", "Chat")} aria-keyshortcuts="Control+j" aria-expanded={!!settings.chatOpen}
-        onClick={() => settings.chatOpen ? closeChat() : update({ chatOpen: true })}>
-        <MessageCircle size={16}/>{w("Sohbet", "Chat")}
-        {signal && <span className="size-2 rounded-full bg-primary" role="status"
-          aria-label={signal === "running" ? w("Yanıtlıyor", "Answering") : w("Yeni yanıt", "New answer")}/>}
-        <kbd>Ctrl J</kbd>
-      </button>
       <nav aria-label={t.mainMenu}>
         {pageIds.map(key => <button key={key} aria-label={t.pages[key]}
           aria-describedby={counts[key] !== undefined ? "count-" + key : undefined}
-          disabled={!areas.length} aria-current={areas.length && page === key && !area ? "page" : undefined} onClick={() => navigate(key)}>
-          {t.pages[key]}{counts[key] !== undefined && <small id={"count-" + key}>{counts[key]}</small>}
+          disabled={!areas.length && key !== "chat" && !(chatPage && key === "today")}
+          aria-current={(areas.length || chatPage) && page === key && !area ? "page" : undefined} onClick={() => navigate(key)}>
+          {key === "chat" && <MessageCircle size={16}/>}{t.pages[key]}{counts[key] !== undefined && <small id={"count-" + key}>{counts[key]}</small>}
         </button>)}
       </nav>
       <header>{t.areas}<Areas key={Number(!areas.length)} deleted={removed => { if (areaId === removed) filter(undefined); }}/></header>
@@ -154,7 +150,7 @@ function Shell() {
       </nav>
       <SettingsDialog options={options} onRestored={() => setDrafts({})}/>
     </aside>
-    <main inert={covered}>
+    <main hidden={chatPage} inert={covered || overlay}>
       {!areas.length ? <Welcome start={create}/> : visited.map(key =>
         <motion.div className="page" key={key} hidden={page !== key} initial={{ opacity: 0 }} animate={{ opacity: Number(page === key) }}>
           {key === "today" ? <Today showLate={() => { navigate("projects"); setHealth("late"); }} open={open} add={add()}/> : key === "projects" ?
@@ -164,7 +160,7 @@ function Shell() {
             <Assistants key={restoreRevision} open={open} active={page === "assistants" && !restoring}/>}
         </motion.div>)}
     </main>
-    {project && <motion.aside ref={panel} className="project-panel" aria-label={t.projectDetails}
+    {project && <motion.aside inert={overlay} ref={panel} className="project-panel" aria-label={t.projectDetails}
       onKeyDown={event => {
         if (!covered || event.key !== "Tab" || !event.currentTarget.contains(event.target as Node)) return;
         const items = event.currentTarget.querySelectorAll<HTMLElement>('button:enabled:not([tabindex="-1"]), input:enabled:not([type=hidden]), a[href]');
@@ -179,7 +175,7 @@ function Shell() {
         edit={record => edit({ record, revision: restoreRevision })}
         updateTitle={value => setDrafts(previous => ({ ...previous, [project.id]: value }))}/>
     </motion.aside>}
-    <Chat options={options} project={project} open={open} close={closeChat} signal={setSignal}/>
+    <Chat page={chatPage} covered={covered && chatPage} options={options} project={project} open={open}/>
     {creating?.revision === restoreRevision && <ProjectForm areaId={creating.areaId} stageId={creating.stageId}
       close={() => create(undefined)} created={open}/>}
     {editor?.type === "project" && <ProjectForm project={editor.project} areaId={editor.project.area_id} close={closeEditor}/>}

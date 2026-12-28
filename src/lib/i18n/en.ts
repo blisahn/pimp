@@ -188,6 +188,7 @@ export const en = {
     black: "Black",
   },
   pages: {
+    chat: "Chat",
     today: "Today",
     projects: "Projects",
     documents: "Shared documents",

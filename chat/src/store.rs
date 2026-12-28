@@ -1,4 +1,5 @@
 use super::*;
+use pimp_core::agent::fold_turkish;
 use std::{
     fs::{self, File},
     io::{BufReader, Write},
@@ -75,7 +76,7 @@ pub(crate) struct Session {
     pub seen: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Entry {
     Summary {
@@ -83,12 +84,22 @@ pub enum Entry {
         title: String,
         created: u64,
         updated: u64,
+        project: Option<String>,
+        unanswered: bool,
     },
     Damaged {
         id: Option<Uuid>,
         #[serde(skip)]
         file: PathBuf,
     },
+}
+
+type Stamp = (u64, i64, i64, u64);
+
+#[derive(Serialize, Deserialize)]
+struct CachedSummary {
+    stamp: Stamp,
+    entry: Entry,
 }
 
 pub struct Conversations {
@@ -218,7 +229,71 @@ impl Conversations {
         Ok((c, snapshot))
     }
 
+    pub fn rename(&self, id: Uuid, title: &str) -> io::Result<()> {
+        let _lock = self.lock()?;
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let (mut c, mut snapshot) = self.load(id)?;
+        c.title = title.to_owned();
+        snapshot.write(&c)
+    }
+
+    // Cache only display metadata. A replaced or externally edited snapshot
+    // invalidates its cache, including after a crash between the two writes.
+    fn summary(&self, id: Uuid, query: &str) -> io::Result<Option<Entry>> {
+        let path = self.path(id);
+        let cache = path.with_extension("summary");
+        if query.is_empty()
+            && fs::symlink_metadata(&cache).is_ok_and(|m| m.is_file())
+            && let Ok(data) = fs::read(&cache)
+            && let Ok(CachedSummary { stamp, entry }) = serde_json::from_slice(&data)
+            && matches!(entry, Entry::Summary {id: cached, ..} if cached == id)
+            && stamp == Snapshot::stamp(&fs::symlink_metadata(path)?)
+        {
+            return Ok(Some(entry));
+        }
+        let (c, snapshot) = self.load(id)?;
+        if !query.is_empty()
+            && !fold_turkish(&c.title).contains(query)
+            && !c
+                .messages
+                .iter()
+                .any(|m| fold_turkish(&m.text).contains(query))
+        {
+            return Ok(None);
+        }
+        let entry = Entry::Summary {
+            id,
+            title: c.title,
+            created: c.created,
+            updated: c.updated,
+            project: c.messages.first().and_then(|m| m.context.clone()),
+            unanswered: c.messages.last().is_some_and(|m| !m.questions.is_empty()),
+        };
+        let cached = CachedSummary {
+            stamp: snapshot.stamp.unwrap(),
+            entry,
+        };
+        // Never recreate a deleted conversation's metadata or block a turn.
+        if query.is_empty()
+            && let Ok(_lock) = self.lock()
+            && snapshot.check().is_ok()
+            && let Ok(mut tmp) = NamedTempFile::new_in(&self.folder)
+            && serde_json::to_writer(&mut tmp, &cached).is_ok()
+        {
+            let _ = tmp.persist(cache);
+        }
+        Ok(Some(cached.entry))
+    }
+
     pub fn list(&self) -> io::Result<Vec<Entry>> {
+        self.search("")
+    }
+
+    pub fn search(&self, query: &str) -> io::Result<Vec<Entry>> {
+        let query = fold_turkish(query.trim());
         let mut entries = vec![];
         for item in fs::read_dir(&self.folder)? {
             let path = item?.path();
@@ -230,16 +305,11 @@ impl Conversations {
                 .and_then(|s| s.to_str())
                 .and_then(|s| Uuid::parse_str(s).ok())
                 .filter(|&id| self.path(id) == path);
-            let c = id.and_then(|id| self.load(id).ok().map(|(c, _)| c));
-            entries.push(match c {
-                Some(c) => Entry::Summary {
-                    id: c.id,
-                    title: c.title,
-                    created: c.created,
-                    updated: c.updated,
-                },
-                None => Entry::Damaged { id, file: path },
-            });
+            match id.and_then(|id| self.summary(id, &query).ok()) {
+                Some(Some(entry)) => entries.push(entry),
+                None if query.is_empty() => entries.push(Entry::Damaged { id, file: path }),
+                _ => {}
+            }
         }
         entries.sort_by_key(|x| {
             std::cmp::Reverse(match x {
@@ -265,6 +335,11 @@ impl Conversations {
             }
         }
         snapshot.check()?;
+        if let Err(error) = fs::remove_file(self.path(id).with_extension("summary"))
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(error);
+        }
         fs::remove_file(self.path(id))?;
         Ok(left)
     }
@@ -273,7 +348,7 @@ impl Conversations {
 // Detect external edits, including damage between successive streamed updates.
 pub(crate) struct Snapshot {
     path: PathBuf,
-    stamp: Option<(u64, i64, i64, u64)>,
+    stamp: Option<Stamp>,
 }
 
 impl Snapshot {
@@ -283,7 +358,7 @@ impl Snapshot {
             stamp: meta.map(Self::stamp),
         }
     }
-    fn stamp(m: &fs::Metadata) -> (u64, i64, i64, u64) {
+    fn stamp(m: &fs::Metadata) -> Stamp {
         (m.ino(), m.ctime(), m.ctime_nsec(), m.len())
     }
     fn check(&self) -> io::Result<()> {
@@ -299,6 +374,9 @@ impl Snapshot {
     }
     pub fn save(&mut self, c: &mut Conversation) -> io::Result<()> {
         c.updated = now().max(c.updated);
+        self.write(c)
+    }
+    fn write(&mut self, c: &Conversation) -> io::Result<()> {
         let folder = self.path.parent().unwrap();
         let mut tmp = NamedTempFile::new_in(folder)?;
         tmp.write_all(&serde_json::to_vec(&SnapshotData(c))?)?;

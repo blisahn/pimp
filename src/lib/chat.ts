@@ -80,7 +80,7 @@ export interface Conversation extends ChatSummary {
 }
 
 export type ChatEntry =
-  | ({ type: "summary" } & ChatSummary)
+  | ({ type: "summary"; project: string | null; unanswered: boolean } & ChatSummary)
   | { type: "damaged"; id: ConversationId | null };
 
 export type ChatEvent =
@@ -109,7 +109,8 @@ export interface ChatApi {
   chatSetKey(backend: ApiBackend, key: string): Promise<void>;
   chatClearKey(backend: ApiBackend): Promise<void>;
   chatModels(): Promise<ApiModels[]>;
-  chatList(): Promise<ChatEntry[]>;
+  chatRename(id: ConversationId, title: string): Promise<void>;
+  chatList(query?: string): Promise<ChatEntry[]>;
   chatOpen(id: ConversationId): Promise<Conversation>;
   chatDelete(id: ConversationId): Promise<{ remaining_programs: InstalledBackend[] }>;
   chatSend(request: ChatSendRequest, onEvent: (event: ChatEvent) => void): Promise<Conversation>;

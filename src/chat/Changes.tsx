@@ -44,11 +44,16 @@ export function Changes({ ids, open }: { ids: Id[]; open: (id: Id) => void }) {
   const current = entries.filter(e => ids.includes(e.id));
   const remaining = current.filter(e => !e.undone);
   if (failed) return <p role="alert">{t.historyLoadFailed} <Button onClick={() => refresh(n => n + 1)}>{t.retry}</Button></p>;
+  const compact = current.length > 2;
+  const all = remaining.length > 1 && <Button variant="outline" size="sm" disabled={busy || loading}
+    onClick={() => undo(remaining)}>{w("Tümünü geri al", "Undo all")}</Button>;
   return <div className="chat-changes">
-    <ul>{current.map(change => <ChangeRow key={change.id} change={change} open={open}
+    {compact && <div className="flex items-center justify-between gap-2 border-b pb-2 text-sm">
+      <strong>{current.length} {w("değişiklik", "changes")}</strong>{all}
+    </div>}
+    <ul>{current.map(change => <ChangeRow key={change.id} change={change} open={open} compact={compact}
       undoing={busy} onUndo={item => undo([item])}/>)}</ul>
-    {remaining.length > 1 && <Button variant="outline" size="sm" disabled={busy || loading}
-      onClick={() => undo(remaining)}>{w("Tümünü geri al", "Undo all")}</Button>}
+    {!compact && all}
     {stopped && <p role="alert">{w("Kayıt sonradan değişti. Geri alma durdu.", "A record changed since. Undo stopped.")}</p>}
   </div>;
 }

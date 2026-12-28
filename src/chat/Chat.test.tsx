@@ -73,9 +73,9 @@ test("shortcut, composition, streaming corrections, closed drafts, stop, retry a
   expect(screen.getByText("Partial")).toBeTruthy();
   fireEvent.change(input, { target: { value: "Draft" } });
   fireEvent.keyDown(input, { key: "Escape" });
-  expect(document.activeElement).toBe(button("Sohbet"));
+  expect(document.activeElement).toBe(button("Sohbeti aç"));
   expect(api.chatCancel).not.toHaveBeenCalled();
-  click("Sohbet");
+  click("Sohbeti aç");
   expect(screen.getByDisplayValue("Draft")).toBeTruthy();
   click("Durdur");
   await screen.findByText(failures.cancelled[0]);
@@ -138,8 +138,9 @@ test("reload follows a running turn until idle, then lists damaged records and d
   await within(screen.getByRole("log")).findAllByText("Geri al", {}, { timeout: 2500 });
   click("Önceki sohbetler");
   await screen.findByText("Hasarlı sohbet");
-  click("Sil " + saved.title);
-  await screen.findByText("Bu işlem geri alınamaz.");
+  click("Sohbet menüsü · " + saved.title);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Sil" }));
+  await screen.findByText(/Bu işlem geri alınamaz/);
   click("Sil");
   await screen.findByText(/Kopya silinemedi.*Codex/);
   expect(api.chatDelete).toHaveBeenCalledWith(saved.id);
@@ -166,15 +167,15 @@ test("a closed turn finishes unseen, reopening clears the indicator and keeps th
   const input = await start();
   click("Bu hafta önceliklerim neler?");
   fireEvent.change(input, { target: { value: "Next" } });
-  click("Sabitle");
-  click("Sohbet");
+  click("Sohbeti daralt");
   expect(screen.getByLabelText("Yanıtlıyor")).toBeTruthy();
   await act(async () => resolve(saved));
   expect(screen.getByLabelText("Yeni yanıt")).toBeTruthy();
-  click("Sohbet");
+  click("Sohbeti aç");
   expect(screen.queryByLabelText("Yeni yanıt")).toBeNull();
   expect(screen.getByDisplayValue("Next")).toBeTruthy();
-  expect(JSON.parse(localStorage.getItem("pimp.settings")!)).toMatchObject({ chatOpen: true, docked: true });
+  expect(JSON.parse(localStorage.getItem("pimp.settings")!)).toMatchObject({ chatOpen: true });
+  expect(localStorage.getItem("pimp.settings")).not.toContain("docked");
 });
 
 test("undo all completes for two independent changes", async () => {
@@ -208,7 +209,7 @@ test("switching conversations hides old changes during loading and ignores unrel
   second.messages[1]!.text = "Second answer";
   second.messages[1]!.change_ids = [99];
   const list = await api.chatList();
-  api.chatList = async () => [...list, { ...second, type: "summary" }];
+  api.chatList = async () => [...list, { ...second, project: null, unanswered: false, type: "summary" }];
   let finishOpen!: (value: Conversation) => void;
   api.chatOpen = async id => id === saved.id ? saved : new Promise(done => { finishOpen = done; });
   let finishChanges!: (value: typeof demoHistory) => void;
@@ -510,4 +511,154 @@ test("streamed questions wait for the turn, keep the last note and accept a type
   fireEvent.click(log.getByRole("button", { name: "Gönder" }));
   expect(api.chatSend).toHaveBeenLastCalledWith(expect.objectContaining({ text: "Ay: Eylül" }), expect.anything());
   await act(async () => finish({ ...saved, messages: [] }));
+});
+
+test("the page and strip share the conversation and preserve the old open preference", async () => {
+  localStorage.setItem("pimp.settings", '{"chatOpen":false,"docked":true}');
+  render(<App/>);
+  const expand = await screen.findByRole("button", { name: "Sohbeti aç" });
+  expect(expand.getAttribute("aria-expanded")).toBe("false");
+  click("Sohbet");
+  expect(button("Sohbet").getAttribute("aria-current")).toBe("page");
+  expect(document.querySelector(".chat-toggle")).toBeNull();
+  fireEvent.click(await screen.findByText(saved.title));
+  const log = screen.getByRole("log");
+  await within(log).findByText("Geri al");
+  const input = screen.getByPlaceholderText("Sor ya da yaptır");
+  fireEvent.change(input, { target: { value: "Keep this" } });
+  fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+  click("Bugün");
+  expect(button("Sohbeti aç").getAttribute("aria-expanded")).toBe("false");
+  click("Sohbeti aç");
+  expect(screen.getByRole("log")).toBe(log);
+  expect(screen.getByDisplayValue("Keep this")).toBe(input);
+  expect(within(log).getByText(saved.messages[0]!.text)).toBeTruthy();
+  expect(localStorage.getItem("pimp.settings")).not.toContain("docked");
+});
+
+test("collapse keeps scroll position and unsent question choices", async () => {
+  const scope = await openQuestions();
+  const log = screen.getByRole("log");
+  Object.defineProperties(log, { scrollHeight: { value: 1900 }, clientHeight: { value: 400 } });
+  fireEvent.scroll(log, { target: { scrollTop: 185 } });
+  fireEvent.click(scope.getByRole("checkbox", { name: "Referans" }));
+  click("Sohbeti daralt");
+  expect(screen.queryByRole("log")).toBeNull();
+  click("Sohbeti aç");
+  expect(screen.getByRole("log").scrollTop).toBe(185);
+  expect(scope.getByRole("checkbox", { name: "Referans", checked: true })).toBeTruthy();
+});
+
+test("the project picker sets the first context and later chats default to General", async () => {
+  api.chatSend = vi.fn(async () => saved);
+  await start();
+  click("Sohbet");
+  const project = screen.getByLabelText("Proje");
+  expect(project).toHaveProperty("value", "");
+  fireEvent.change(project, { target: { value: "1" } });
+  click("Sırada ne var?");
+  await within(screen.getByRole("log")).findByText("Geri al");
+  expect(api.chatSend).toHaveBeenCalledWith(expect.objectContaining({ context: "Veri Bilimi" }), expect.anything());
+  click("Yeni sohbet");
+  expect(screen.getByLabelText("Proje")).toHaveProperty("value", "");
+});
+
+test("browse, rename, search and delete the current chat by keyboard", async () => {
+  const user = userEvent.setup();
+  await start();
+  click("Sohbet");
+  const search = screen.getByLabelText("Sohbetlerde ara");
+  await screen.findByText(saved.title);
+  expect(screen.getByLabelText("Yanıt bekliyor")).toBeTruthy();
+  const group = button("Yapay Zekâ");
+  fireEvent.click(group);
+  expect(screen.queryByText(saved.title)).toBeNull();
+  fireEvent.click(group);
+  search.focus();
+  await user.keyboard("{ArrowDown}{ArrowDown}");
+  expect(document.activeElement?.textContent).toContain("Ders içerikleri");
+  await user.keyboard("{ArrowUp}{Enter}");
+  await within(screen.getByRole("log")).findByText("Geri al");
+  const row = screen.getByText(saved.title).closest("button")!;
+  expect(row.getAttribute("aria-current")).toBe("true");
+  row.focus();
+  await user.keyboard("{F2}");
+  const name = await screen.findByLabelText("Sohbet adı");
+  fireEvent.change(name, { target: { value: "İş listesi" } });
+  click("Kaydet");
+  await screen.findByText("İş listesi");
+  expect(await api.chatOpen(saved.id)).toMatchObject({ title: "İş listesi", updated: saved.updated });
+  fireEvent.change(search, { target: { value: "REFERANS TARİHİNİ" } });
+  await waitFor(() => expect(screen.queryByText("Ders içerikleri")).toBeNull());
+  screen.getByText("İş listesi").closest("button")!.focus();
+  await user.keyboard("{Delete}");
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByText("Sil"));
+  await screen.findByText("Nereden başlayalım?");
+  await expect(api.chatOpen(saved.id)).rejects.toMatchObject({ code: "chat_not_found" });
+});
+
+test("the live reply stays with its conversation while another is read", async () => {
+  let emit!: (event: ChatEvent) => void;
+  let finish!: (result: Conversation) => void;
+  api.chatSend = vi.fn((_, event) => {
+    emit = event;
+    event({ type: "started", data: saved.id });
+    return new Promise<Conversation>(done => { finish = done; });
+  });
+  await earlier();
+  click("Sohbet");
+  const input = screen.getByPlaceholderText("Sor ya da yaptır");
+  fireEvent.change(input, { target: { value: "Next question" } });
+  click("Gönder");
+  act(() => emit({ type: "text", data: "Part one" }));
+  fireEvent.click(await screen.findByText("Ders içerikleri"));
+  await screen.findByText("Başka bir sohbette yanıt hazırlanıyor.");
+  expect(input).toHaveProperty("readOnly", true);
+  expect(button("Gönder")).toHaveProperty("disabled", true);
+  expect(screen.queryByText("Part one")).toBeNull();
+  act(() => emit({ type: "text", data: " and two" }));
+  fireEvent.click(screen.getByText(saved.title));
+  expect(screen.getByText("Part one and two")).toBeTruthy();
+  fireEvent.click(screen.getByText("Ders içerikleri"));
+  await screen.findByText("Başka bir sohbette yanıt hazırlanıyor.");
+  await act(async () => finish(saved));
+  expect(screen.getByLabelText("Yeni yanıt")).toBeTruthy();
+  expect(screen.getByText("Hangi dersleri eklemeliyim?")).toBeTruthy();
+  expect(input).toHaveProperty("readOnly", false);
+  fireEvent.click(screen.getByText(saved.title));
+  await within(screen.getByRole("log")).findByText("Geri al");
+  expect(screen.queryByLabelText("Yeni yanıt")).toBeNull();
+});
+
+test("three changes start compact with undo all first and independent disclosures", async () => {
+  saved.messages[1]!.change_ids = [1, 2, 3];
+  api.chatOpen = async () => saved;
+  api.changes = async ids => ids.map(id => ({ ...demoHistory[1]!, id }));
+  await earlier();
+  const card = document.querySelector(".chat-changes")!;
+  expect(card.querySelector("button")).toBe(button("Tümünü geri al"));
+  expect(card.textContent).toContain("3 değişiklik");
+  expect(card.querySelector("dl")).toBeNull();
+  const rows = card.querySelectorAll("button[aria-expanded]");
+  expect(rows).toHaveLength(3);
+  fireEvent.click(rows[1]!);
+  expect(card.querySelectorAll("dl")).toHaveLength(1);
+});
+
+test("500 summaries need no conversation reads and share a single menu", async () => {
+  localStorage.setItem("pimp.settings", '{"language":"en","theme":"black"}');
+  api.chatList = vi.fn(async () => Array.from({ length: 500 }, (_, i) => ({
+    type: "summary" as const, id: String(i), title: "Conversation " + i, project: null,
+    created: 0, updated: Date.now() - i * 60000, unanswered: false,
+  })));
+  vi.spyOn(api, "chatOpen");
+  render(<App/>);
+  fireEvent.click(await screen.findByRole("button", { name: "Chat" }));
+  await screen.findByText("Conversation 499");
+  expect(document.querySelectorAll(".chat-item")).toHaveLength(500);
+  expect(document.querySelectorAll("[data-slot=dropdown-menu-trigger]")).toHaveLength(0);
+  expect(api.chatOpen).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Ask or request a change"), { target: { value: "Draft" } });
+  expect(api.chatList).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("General", { selector: "span" })).toBeTruthy();
 });

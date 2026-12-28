@@ -1,3 +1,4 @@
+import { matcher } from "./text";
 import catalog from "../../chat/model-catalog.json";
 import type { Api } from "./api";
 import type { ApiBackend, ApiModels, ChatMessage, Conversation, InstalledBackend } from "./chat";
@@ -24,7 +25,7 @@ interface DemoOptions {
 
 export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "backupStatus" | "dataVersion"> {
   const initialChange = demoHistory[1]!;
-  const created = Date.parse(initialChange.at);
+  const created = Date.now() - 3600000;
   const conversations = new Map<string, Conversation>([[starterId, {
     id: starterId,
     title: "Yapay Zekâ başvurusu",
@@ -40,6 +41,19 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
       },
     ],
   }]]);
+  const samples = [
+    ["Yapay Zekâ", "Ders içerikleri", "Hangi dersleri eklemeliyim?", "Algoritmalar ve istatistikle başlayabilirsin."],
+    [null, "Haftalık plan", "İlk hangi belgeyi hazırlayayım?", "Ortak özgeçmişi güncelleyebilirsin."],
+    ["Veri Bilimi", "Ek süre", "Bölümden yanıt geldi mi?", "Henüz onay bekleniyor."],
+    [null, "Çalışma takvimi", "Takvimi birlikte hazırlayalım.", ""],
+  ] as const;
+  samples.forEach(([project, title, question, text], index) => {
+    const id = starterId.slice(0, -1) + (index + 2);
+    const updated = created - (index + 1) * 86400000;
+    const answer = message("assistant", text);
+    if (!text) answer.questions = [{ title: "Ne zaman başlayalım?", options: ["Bugün", "Yarın"], multiple: false }];
+    conversations.set(id, { id, title, created: updated, updated, messages: [message("user", question, project), answer] });
+  });
   const history = new Map(demoHistory.map(change => [change.id, { ...change }]));
   let nextChange = Math.max(...history.keys()) + 1;
   const keys = new Set<ApiBackend>();
@@ -56,12 +70,23 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
       keys.add(backend);
     },
     chatClearKey: async backend => { keys.delete(backend); },
-    chatList: async () => [
-      ...[...conversations.values()]
-        .sort((a, b) => b.updated - a.updated)
-        .map(({ id, title, created, updated }) => ({ type: "summary" as const, id, title, created, updated })),
-      ...(options.damaged ? [{ type: "damaged" as const, id: null }] : []),
-    ],
+    chatRename: async (id, title) => {
+      if (active) throw { code: "chat_busy" };
+      const chat = conversations.get(id);
+      if (!chat) throw { code: "chat_not_found" };
+      chat.title = title.trim();
+    },
+    chatList: async (query = "") => {
+      const matches = matcher(query);
+      return [
+        ...[...conversations.values()]
+          .filter(c => matches(c.title) || c.messages.some(m => matches(m.text)))
+          .sort((a, b) => b.updated - a.updated)
+          .map(({ id, title, created, updated, messages }) => ({ type: "summary" as const, id, title, created, updated,
+            project: messages[0]?.context ?? null, unanswered: !!messages.at(-1)?.questions.length })),
+        ...(options.damaged && !query ? [{ type: "damaged" as const, id: null }] : []),
+      ];
+    },
     chatOpen: async id => {
       const conversation = conversations.get(id);
       if (!conversation) throw { code: "chat_not_found" };
@@ -95,6 +120,7 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
       };
       const continuing = conversation.messages.at(-1)?.questions.length;
       conversation.messages.push(message("user", request.text, request.context ?? null), answer);
+      conversation.updated = now;
       conversations.set(conversation.id, conversation);
       const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
       const emit: typeof onEvent = event => {

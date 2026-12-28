@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatError, ChatEvent, ChatMessage, Conversation } from "@/lib/chat";
 import { useApp, reportError } from "@/lib/state";
 import { failureOf, type Options } from "./options";
@@ -33,8 +33,10 @@ function receive(reply: ChatMessage, event: ChatEvent): ChatMessage {
   }
 }
 
-export function useConversation(options: Options, visible: boolean, signal: (value: "running" | "new" | null) => void) {
+export function useConversation(options: Options, visible: boolean) {
   const { client, restoreRevision, restoring, chatWrites } = useApp();
+  const [draft, setDraft] = useState("");
+  const drafts = useRef(new Map<string | undefined, string>());
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [partial, setPartial] = useState<ChatMessage>();
   const { running, setRunning } = options;
@@ -42,63 +44,91 @@ export function useConversation(options: Options, visible: boolean, signal: (val
   const [announcement, announce] = useState("");
   const [sendError, setSendError] = useState<[string, string]>();
   const [id, setId] = useState<string>();
+  const [activeId, setActiveId] = useState<string>();
+  const [unread, setUnread] = useState(new Set<string>());
   const [revision, setRevision] = useState(restoreRevision);
   const current = useRef(id);
   const shown = useRef(visible);
-  const live = useRef(false);
+  const selection = useRef(0);
+  // One in-flight turn owns the streaming reply even while another chat is open.
+  const prior = useRef<ChatMessage[] | null>(null);
+  const following = running && (!activeId || id === activeId);
   useLayoutEffect(() => {
-    shown.current = visible;
-    current.current = id;
-    chatWrites.current.pending = visible && running;
-    if (visible) signal(null);
-    else if (running) signal("running");
-  }, [visible, running, id, signal, chatWrites]);
+    if (draft) drafts.current.set(id, draft);
+    else drafts.current.delete(id);
+  }, [draft, id]);
+  useLayoutEffect(() => {
+    shown.current = visible && !loading;
+    chatWrites.current.pending = shown.current && following;
+    if (visible && id && !loading && unread.has(id)) {
+      setUnread(prev => { const next = new Set(prev); next.delete(id); return next; });
+    }
+  }, [visible, following, id, chatWrites, unread, loading]);
 
-  function finish(result?: Conversation) {
-    setPartial(undefined);
+  function choose(next?: string) {
+    current.current = next;
+    setId(next);
+  }
+
+  function finish(turn: string | undefined, result?: Conversation) {
     const last = result?.messages.at(-1);
-    if (result) {
-      setId(result.id);
+    const selected = current.current === turn;
+    if (selected && result) {
+      choose(result.id);
       setMessages(result.messages);
     }
-    if (shown.current) {
+    if (shown.current && selected) {
       for (const change of last?.change_ids ?? []) chatWrites.current.ids.add(change);
       announce(last ? [last.text, ...last.questions.map(q => q.title)].join("\n") : "");
-    } else signal("new");
+    } else if (result) setUnread(prev => new Set(prev).add(result.id));
     chatWrites.current.pending = false;
+    prior.current = null;
+    setPartial(undefined);
+    setActiveId(undefined);
     setRunning(false);
   }
 
+  useLayoutEffect(() => { selection.current++; }, [restoreRevision]);
   useEffect(() => {
     let disposed = false;
     let timer: number;
-    let activeId = current.current;
+    const request = selection.current;
+    let turn = current.current;
     let recovering = false;
     async function resume() {
       try {
         const status = await client.chatStatusTurn();
         if (disposed) return;
         if (status.type === "running") {
-          recovering = true;
-          activeId = status.id ?? activeId;
-          setRunning(true);
-          setId(activeId);
-          timer = window.setTimeout(resume, activeId ? 500 : 50);
+          if (!recovering || !turn) {
+            turn = status.id ?? undefined;
+            setActiveId(turn);
+            choose(turn);
+            setRunning(true);
+            recovering = true;
+            if (turn) {
+              const data = await client.chatOpen(turn);
+              if (disposed) return;
+              prior.current = data.messages.slice(0, -1);
+              setMessages(prior.current);
+              setLoading(false);
+            }
+          }
+          timer = window.setTimeout(resume, turn ? 500 : 50);
           return;
         }
-        const conversation = activeId ? await client.chatOpen(activeId) : undefined;
+        const conversation = turn ? await client.chatOpen(turn) : undefined;
         if (disposed) return;
-        if (recovering) finish(conversation);
+        if (recovering) finish(turn, conversation);
         else setMessages(conversation?.messages ?? []);
       } catch (error) {
         if (disposed) return;
         reportError(error);
-        setId(undefined);
-        setMessages([]);
-        setRunning(false);
+        if (current.current === turn) { choose(); setMessages([]); }
+        finish(turn);
       }
       setRevision(restoreRevision);
-      setLoading(false);
+      if (request === selection.current) setLoading(false);
     }
     setLoading(true);
     setMessages([]);
@@ -106,68 +136,80 @@ export function useConversation(options: Options, visible: boolean, signal: (val
     return () => { disposed = true; clearTimeout(timer); };
   }, [client, restoreRevision]);
 
-  async function select(next?: string) {
-    if (running || loading || restoring) return;
-    setLoading(true);
-    setSendError(undefined);
+  const canSelect = !restoring && !(running && !activeId);
+  const select = useCallback(async (next?: string) => {
+    if (!canSelect) return;
     const request = ++selection.current;
+    setSendError(undefined);
+    announce("");
+    setLoading(true);
     try {
-      const data = next ? await client.chatOpen(next) : undefined;
+      const data = next && next !== activeId ? await client.chatOpen(next) : undefined;
       if (request !== selection.current) return;
-      setMessages(data?.messages ?? []);
-      setId(next);
-      announce("");
+      setMessages(next === activeId && next ? prior.current ?? [] : data?.messages ?? []);
+      setDraft(drafts.current.get(next) ?? "");
+      choose(next);
     } catch (error) {
       reportError(error);
     } finally {
       if (request === selection.current) setLoading(false);
     }
-  }
-  const selection = useRef(0);
-  useLayoutEffect(() => { selection.current++; }, [restoreRevision]);
+  }, [client, canSelect, activeId]);
+
+  const deleted = useCallback((removed: string) => {
+    drafts.current.delete(removed);
+    setUnread(prev => { const next = new Set(prev); next.delete(removed); return next; });
+    if (current.current === removed) void select();
+  }, [select]);
 
   async function send(text: string, context: string | null, restoreDraft: () => void) {
     const { backend } = options;
-    if (!backend || !text.trim() || live.current || running || loading || restoring) return;
-    live.current = true;
+    if (!backend || !text.trim() || prior.current || running || loading || restoring) return;
     chatWrites.current.pending = shown.current;
     setRunning(true);
     announce("");
     setSendError(undefined);
     const model = backend === "codex" || backend === "claude" ? null : options.model(backend) ?? null;
-    const prior = [...messages, { ...message("user", text), context }];
+    const history = [...messages, { ...message("user", text), context }];
+    prior.current = history;
     let accepting = true;
     let started = false;
+    let turn = id;
     let reply: ChatMessage = { ...message("assistant", ""), backend, model };
-    setMessages(prior);
+    setMessages(history);
     setPartial(reply);
     try {
       const conversation = await client.chatSend({ id, text, context, backend, model }, event => {
         if (!accepting) return;
         if (event.type === "started") {
           started = true;
-          setId(event.data);
+          turn = event.data;
+          setActiveId(turn);
+          if (!id) drafts.current.delete(undefined);
+          choose(turn);
         } else {
           reply = receive(reply, event);
           setPartial(reply);
         }
       });
-      finish(conversation);
+      finish(turn, conversation);
     } catch (error) {
       if (started) {
         reply = { ...reply, error: failureOf(error) };
-        setMessages([...prior, reply]);
+        if (current.current === turn) setMessages([...history, reply]);
+        else reportError(error);
       } else {
         const code = (error as ChatError | null)?.code;
         setSendError((code && sendFailures[code]) || failures[failureOf(error)]);
         setMessages(messages);
         restoreDraft();
       }
-      finish();
+      finish(turn);
     } finally {
       accepting = false;
-      live.current = false;
     }
   }
-  return { id, partial, messages: !loading && revision === restoreRevision ? messages : [], loading, running, select, send, announcement, sendError };
+  return { draft, setDraft, id, activeId, unread, following, partial: following ? partial : undefined,
+    messages: !loading && revision === restoreRevision ? messages : [], loading, running, canSelect, select,
+    send, deleted, announcement, sendError };
 }

@@ -14,7 +14,7 @@ export function failureOf(error: unknown): ChatFailure {
   return e?.code === "chat_worker" ? "interrupted" : "storage";
 }
 
-export function useChatOptions() {
+export function useChatOptions(page = false) {
   const { client } = useApp();
   const { settings } = useSettings();
   const [dialog, setDialog] = useState(false);
@@ -51,14 +51,15 @@ export function useChatOptions() {
     }
   }
 
+  const visible = page || !!settings.chatOpen;
   const wasOpen = useRef({ dialog: false, chat: false });
   useEffect(() => {
-    if ((dialog && !wasOpen.current.dialog) || (settings.chatOpen && !wasOpen.current.chat)) {
+    if ((dialog && !wasOpen.current.dialog) || (visible && !wasOpen.current.chat)) {
       backends.forEach(check);
       client.chatModels().then(setCatalog, reportError);
     }
-    wasOpen.current = { dialog, chat: !!settings.chatOpen };
-  }, [dialog, settings.chatOpen, client]);
+    wasOpen.current = { dialog, chat: visible };
+  }, [dialog, visible, client]);
 
   const backend = settings.backend ?? (ready(status.codex) ? "codex"
     : status.codex && ready(status.claude) ? "claude" : undefined);

@@ -235,9 +235,27 @@ pub(crate) fn chat_models() -> &'static [ApiModels; 2] {
 }
 
 #[tauri::command]
-pub(crate) async fn chat_list(chat: State<'_, Chat>) -> Result<Vec<Entry>, ChatError> {
+pub(crate) async fn chat_list(
+    chat: State<'_, Chat>,
+    query: Option<String>,
+) -> Result<Vec<Entry>, ChatError> {
     let chat = chat.inner().clone();
-    blocking(move || Ok(chat.conversations()?.list()?)).await
+    blocking(move || {
+        Ok(chat
+            .conversations()?
+            .search(query.as_deref().unwrap_or_default())?)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn chat_rename(
+    chat: State<'_, Chat>,
+    id: Uuid,
+    title: String,
+) -> Result<(), ChatError> {
+    let chat = chat.inner().clone();
+    blocking(move || Ok(chat.conversations()?.rename(id, &title)?)).await
 }
 
 #[tauri::command]

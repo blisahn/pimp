@@ -1,6 +1,6 @@
 import { useI18n } from "@/lib/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot } from "lucide-react";
+import { Bot, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   fieldLabel, formatFieldValue, localDay, targetProjectId, visibleFields,
@@ -29,7 +29,8 @@ function ExpandableText({ text, className }: { text: string; className?: string 
   </span>;
 }
 
-export function ChangeRow({ change, open, undoing, onUndo }: {
+export function ChangeRow({ change, open, undoing, onUndo, compact = false }: {
+  compact?: boolean;
   change: Change;
   open: (id: Id) => void;
   undoing: boolean;
@@ -37,6 +38,7 @@ export function ChangeRow({ change, open, undoing, onUndo }: {
 }) {
   const { t, dates } = useI18n();
   const { snapshot, loading } = useApp();
+  const [expanded, setExpanded] = useState(false);
   const projectId = targetProjectId(change, snapshot);
   const fields = visibleFields(change);
 
@@ -46,7 +48,11 @@ export function ChangeRow({ change, open, undoing, onUndo }: {
 
   return <li className="panel history-entry" data-undone={change.undone ? "true" : undefined}>
     <div className="history-header">
-      <div className="history-summary">
+      {compact ? <button className="flex min-w-0 flex-1 items-center gap-1 text-left text-sm"
+        aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+        <ChevronRight size={14} className={expanded ? "shrink-0 rotate-90" : "shrink-0"}/>
+        <span className={expanded ? "" : "truncate"}>{t.assistantSentence(change.agent, change.item, change.created, <strong>{change.title}</strong>)}</span>
+      </button> : <div className="history-summary">
         <div className="history-meta">
           <time dateTime={change.at}>{dates.time(change.at)}</time>
         </div>
@@ -54,7 +60,7 @@ export function ChangeRow({ change, open, undoing, onUndo }: {
           {t.assistantSentence(change.agent, change.item, change.created, titleNode)}
         </div>
         {!!change.projects.length && <div className="history-projects">{change.projects.join(" · ")}</div>}
-      </div>
+      </div>}
       <div className="history-action">
         {change.undone ? (
           <span className="history-status undone">{t.undone}</span>
@@ -67,7 +73,8 @@ export function ChangeRow({ change, open, undoing, onUndo }: {
         )}
       </div>
     </div>
-    {!!fields.length && <dl className="history-fields">
+    {compact && expanded && projectId !== undefined && <div>{titleNode}</div>}
+    {(!compact || expanded) && !!fields.length && <dl className="history-fields">
       {fields.map((fc, index) => {
         const label = change.item === "area" && fc.field === "name" ? t.areaName : fieldLabel(fc.field, fc.name, t);
         if (change.created) {

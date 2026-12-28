@@ -696,3 +696,33 @@ fn questions_survive_restart_and_a_backend_switch() {
         assert_eq!(c.messages[3].error, None);
     }
 }
+
+#[test]
+fn old_files_group_by_opening_context_and_rename_keeps_recency() {
+    let f = Fixture::new();
+    let (c, _) = f.send(Codex, "questions", "fictional İzmir ışıkları");
+    let updated = c.updated;
+    assert!(
+        matches!(&f.store.list().unwrap()[0], Entry::Summary { project: Some(p), unanswered: true, .. } if p == "quoted project")
+    );
+    let cache = f.path().with_extension("summary");
+    assert!(cache.exists());
+    fs::write(&cache, "broken").unwrap();
+    f.store.rename(f.id, "  İklim  ").unwrap();
+    assert!(
+        matches!(&f.store.list().unwrap()[0], Entry::Summary {title, updated: time, ..} if title == "İklim" && *time == updated)
+    );
+    for q in ["IKLIM", "ızmır", "ISIKLARI"] {
+        assert_eq!(f.store.search(q).unwrap().len(), 1);
+    }
+    assert!(f.store.search("missing").unwrap().is_empty());
+    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(f.path()).unwrap()).unwrap();
+    old["messages"][0]["context"] = serde_json::Value::Null;
+    fs::write(f.path(), old.to_string()).unwrap();
+    assert!(matches!(
+        f.store.list().unwrap()[0],
+        Entry::Summary { project: None, .. }
+    ));
+    f.store.delete(f.id).unwrap();
+    assert!(!cache.exists());
+}

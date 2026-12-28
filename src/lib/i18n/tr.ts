@@ -187,6 +187,7 @@ export const tr = {
     black: "Siyah",
   },
   pages: {
+    chat: "Sohbet",
     today: "Bugün",
     projects: "Projeler",
     documents: "Ortak belgeler",
