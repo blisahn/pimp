@@ -59,6 +59,10 @@ A stage can be marked closed (Submitted, Decided). Project health, first match w
    and backups: the last one, and restoring an earlier day (ADR 0016).
 7. **Assistants.** ChatGPT, Codex and Claude Code can read, add and change data through `pimp-mcp`, never delete.
    Their changes are listed and can be undone one by one (ADR 0019).
+8. **Chat.** The same tools from inside the app (Ctrl+J), in a floating or docked window, through the installed Codex or
+   Claude Code on the user's plan, or through the OpenAI or Anthropic API with the user's key (ADR 0020 to 0023).
+   The assistant has only the project tools and web search. Changes apply at once; each answer lists its own changes
+   with undo. Conversations stay on this computer until deleted and can be continued.
 
 Users can create, edit and delete areas, projects, tasks and deadlines. Stages can be
 added, renamed, reordered and removed, and so can an area's fields. Data persists locally and works offline.
