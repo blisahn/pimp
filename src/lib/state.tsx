@@ -14,18 +14,31 @@ export function reportError(error: unknown) {
 interface State {
   snapshot: Snapshot;
   loading: boolean;
+  restoring: boolean;
   writeRevision: number;
   historyRevision: number;
+  restoreRevision: number;
   finishedId?: Id;
   holdRefresh: () => () => void;
-  readSnapshot: () => Promise<Snapshot>;
+  applyLatest: (build: (snapshot: Snapshot) => Action | null) => Promise<Id | null | undefined>;
   history: (limit: number, before?: Id | null) => Promise<Change[]>;
   onShowAssistants: (handler: () => void) => () => void;
   backupStatus: () => Promise<BackupStatus>;
   restoreBackup: (day: DateString) => Promise<boolean>;
   undo: (action: Action) => React.MouseEventHandler<HTMLButtonElement>;
   // Undefined means the write failed. Creates return ids, undoable deletes return tokens and other writes return null.
-  apply: (action: Action, onError?: (error: ApiError | null) => void) => Promise<Id | null | undefined>;
+  apply: (action: Action, options?: ApplyOptions) => Promise<Id | null | undefined>;
+}
+
+interface ApplyOptions {
+  expected?: number;
+  onError?: (error: ApiError | null) => boolean | void;
+  undoingCreation?: boolean;
+}
+
+async function latestChangeId(client: Api) {
+  const latest = await client.history(1, null).catch(() => undefined);
+  return latest ? (latest[0]?.id ?? 0) : undefined;
 }
 
 const Context = createContext<State | null>(null);
@@ -48,6 +61,7 @@ export function Provider({ children }: { children: ReactNode }) {
   const api = useRef<Api | null>(null);
   const writing = useRef(false);
   const generation = useRef(0);
+  const database = useRef(0);
   const refreshHolds = useRef(0);
   const dataVersionRef = useRef<number | undefined>(undefined);
   const seenChangeIdRef = useRef<Id | undefined>(undefined);
@@ -55,6 +69,7 @@ export function Provider({ children }: { children: ReactNode }) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [loading, setLoading] = useState(true);
   const [restoring, setRestoring] = useState(false);
+  const [restoreRevision, setRestoreRevision] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [writeRevision, setWriteRevision] = useState(0);
   const [historyRevision, setHistoryRevision] = useState(0);
@@ -65,11 +80,6 @@ export function Provider({ children }: { children: ReactNode }) {
   const holdRefresh = useCallback(() => {
     refreshHolds.current++;
     return () => { refreshHolds.current--; };
-  }, []);
-
-  const readSnapshot = useCallback(async () => {
-    if (!api.current) throw new Error("Missing app connection");
-    return api.current.snapshot();
   }, []);
 
   const history = useCallback(async (limit: number, before?: Id | null) => {
@@ -87,15 +97,12 @@ export function Provider({ children }: { children: ReactNode }) {
     loadApi().then(async client => {
       if (!active) return;
       api.current = client;
-      const data = await client.snapshot();
+      const latest = await latestChangeId(client);
       if (!active) return;
-      const [ver, latest] = await Promise.all([
-        client.dataVersion().catch(() => undefined),
-        client.history(1, null).catch(() => undefined),
-      ]);
+      const data = await client.snapshot();
       if (active) {
-        dataVersionRef.current = ver;
-        seenChangeIdRef.current = latest ? (latest[0]?.id ?? 0) : undefined;
+        dataVersionRef.current = data.data_version;
+        seenChangeIdRef.current = latest;
         setSnapshot(data);
         setWriteReadFailed(false);
       }
@@ -113,33 +120,36 @@ export function Provider({ children }: { children: ReactNode }) {
     let active = true;
     let inFlight: number | undefined;
     let reported = false;
-    const checkAssistantChanges = async (isCurrent: () => boolean) => {
+    let checkInitialHistory = true;
+    const checkAssistantChanges = async (isCurrent: () => boolean): Promise<boolean> => {
       try {
         const seen = seenChangeIdRef.current;
         if (seen === undefined) {
-          const latest = await client.history(1, null);
-          if (!isCurrent()) return;
-          seenChangeIdRef.current = latest[0]?.id ?? 0;
-          return;
+          const latest = await latestChangeId(client);
+          if (!isCurrent() || latest === undefined) return false;
+          seenChangeIdRef.current = latest;
+          return true;
         }
         const batch: Change[] = [];
+        let newest: Id | undefined;
         let before: Id | null = null;
         while (true) {
           const page = await client.history(50, before);
-          if (!isCurrent()) return;
+          if (!isCurrent()) return false;
           let reachedSeen = false;
           for (const entry of page) {
             if (entry.id <= seen) {
               reachedSeen = true;
               break;
             }
+            newest ??= entry.id;
             if (!entry.undone) batch.push(entry);
           }
           if (reachedSeen || page.length < 50) break;
           before = page[page.length - 1]!.id;
         }
+        seenChangeIdRef.current = newest ?? seen;
         if (batch.length > 0) {
-          seenChangeIdRef.current = Math.max(seen, ...batch.map(entry => entry.id));
           const agents = [...new Set(batch.map(entry => entry.agent))];
           notifyAssistantChanges(
             agents.length === 1 ? agents[0]! : null,
@@ -147,24 +157,27 @@ export function Provider({ children }: { children: ReactNode }) {
             () => showAssistantsRef.current(),
           );
         }
+        return true;
       } catch {
-        // Ignore history read errors during background refresh.
+        return false;
       }
     };
+    const canRefresh = () => document.visibilityState === "visible" && !writing.current && !refreshHolds.current;
     const refresh = async () => {
       const version = generation.current;
-      if (document.visibilityState !== "visible" || writing.current || inFlight === version) return;
+      if (!canRefresh() || inFlight === version) return;
       inFlight = version;
-      const current = () => active && generation.current === version;
+      const current = () => active && generation.current === version && canRefresh();
       try {
         const data = await client.snapshot();
         if (!current()) return;
         reported = false;
-        if (!refreshHolds.current) {
-          setFinishedId(undefined);
-          setSnapshot(data);
-          setHistoryRevision(n => n + 1);
-          await checkAssistantChanges(current);
+        setFinishedId(undefined);
+        setSnapshot(data);
+        setHistoryRevision(n => n + 1);
+        if (await checkAssistantChanges(current) && current()) {
+          dataVersionRef.current = data.data_version;
+          checkInitialHistory = false;
         }
       } catch {
         if (current() && !reported) {
@@ -178,17 +191,20 @@ export function Provider({ children }: { children: ReactNode }) {
     const poll = async () => {
       const version = generation.current;
       // Held refreshes keep the old version, so the change is picked up afterwards.
-      if (document.visibilityState !== "visible" || writing.current || inFlight !== undefined || refreshHolds.current) return;
+      if (!canRefresh() || inFlight === version) return;
       try {
         const next = await client.dataVersion();
-        if (!active || generation.current !== version || writing.current || inFlight !== undefined) return;
-        if (dataVersionRef.current === undefined) {
-          dataVersionRef.current = next;
-          return;
-        }
+        const current = () => active && generation.current === version && canRefresh();
+        if (!current() || inFlight === version) return;
         if (next !== dataVersionRef.current) {
-          dataVersionRef.current = next;
           await refresh();
+        } else if (checkInitialHistory) {
+          inFlight = version;
+          try {
+            if (await checkAssistantChanges(current) && current()) checkInitialHistory = false;
+          } finally {
+            if (inFlight === version) inFlight = undefined;
+          }
         }
       } catch {
         // A failed data_version check is silent.
@@ -205,7 +221,7 @@ export function Provider({ children }: { children: ReactNode }) {
       document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("focus", refresh);
     };
-  }, [ready]);
+  }, [ready, restoreRevision]);
 
   const backupStatus = useCallback(async () => {
     if (!api.current) throw new Error("Missing app connection");
@@ -220,13 +236,14 @@ export function Provider({ children }: { children: ReactNode }) {
     setRestoring(true);
     try {
       await client.restoreBackup(day);
+      database.current++;
+      setRestoreRevision(database.current);
       dismissUndoNotifications();
       setFinishedId(undefined);
-      dataVersionRef.current = undefined;
       try {
+        seenChangeIdRef.current = await latestChangeId(client);
         const data = await client.snapshot();
-        const latest = await client.history(1, null).catch(() => undefined);
-        seenChangeIdRef.current = latest ? (latest[0]?.id ?? 0) : undefined;
+        dataVersionRef.current = data.data_version;
         setSnapshot(data);
         setHistoryRevision(n => n + 1);
         setWriteReadFailed(false);
@@ -252,7 +269,7 @@ export function Provider({ children }: { children: ReactNode }) {
     else void apply(action);
   };
 
-  async function apply(action: Action, onError?: (error: ApiError | null) => void) {
+  async function apply(action: Action, { expected, onError, undoingCreation }: ApplyOptions = {}) {
     const client = api.current;
     if (!client || !ready || writing.current) return;
     writing.current = true;
@@ -260,8 +277,8 @@ export function Provider({ children }: { children: ReactNode }) {
     generation.current++;
     setLoading(true);
     try {
-      const id = await client.apply(action);
-      if (action.type.startsWith("delete_") || action.type === "undo_change") dismissDeletionUndo();
+      const id = await (expected === undefined ? client.apply(action) : client.apply(action, expected));
+      if (action.type.startsWith("delete_") || undoingCreation) dismissDeletionUndo();
       // Do not offer to resubmit an already committed write if the read fails.
       try {
         setSnapshot(await client.snapshot());
@@ -274,11 +291,38 @@ export function Provider({ children }: { children: ReactNode }) {
       }
       return id;
     } catch (e) {
-      reportError(e);
-      onError?.((e as ApiError | null) ?? null);
+      if (!onError?.((e as ApiError | null) ?? null)) reportError(e);
     } finally {
       writing.current = false;
       setLoading(false);
+    }
+  }
+
+  async function applyLatest(build: (fresh: Snapshot) => Action | null) {
+    const client = api.current;
+    if (!client || !ready || writing.current) return;
+    const revision = database.current;
+    try {
+      for (let retries = 0; ; retries++) {
+        const readGeneration = generation.current;
+        const fresh = await client.snapshot();
+        if (database.current !== revision) return;
+        if (generation.current !== readGeneration) {
+          if (!writing.current && retries < 3) continue;
+          reportError({ code: "stale" });
+          return;
+        }
+        const action = build(fresh);
+        if (!action) return;
+        let retry = false;
+        const id = await apply(action, {
+          expected: fresh.data_version,
+          onError: error => (retry = error?.code === "stale" && retries < 3),
+        });
+        if (!retry) return id;
+      }
+    } catch (error) {
+      reportError(error);
     }
   }
 
@@ -289,6 +333,7 @@ export function Provider({ children }: { children: ReactNode }) {
       {api.current && <Backups loadStatus={backupStatus} restore={restoreBackup} busy={restoring}/>}
     </>}
   </div>;
-  return <Context.Provider value={{ snapshot, loading: loading || restoring, writeRevision, historyRevision, finishedId,
-    holdRefresh, readSnapshot, history, onShowAssistants, apply, undo, backupStatus, restoreBackup }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ snapshot, loading: loading || restoring, restoring, writeRevision, historyRevision,
+    restoreRevision, finishedId, holdRefresh, applyLatest, history, onShowAssistants,
+    apply, undo, backupStatus, restoreBackup }}>{children}</Context.Provider>;
 }

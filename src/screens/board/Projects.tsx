@@ -12,9 +12,10 @@ import { ProjectList } from "./ProjectList";
 import { Timeline } from "./Timeline";
 import "./board.css";
 
-export function Projects({ health, setHealth, area, clear, add, open, selected }: {
+export function Projects({ health, setHealth, area, clear, add, open, selected, create }: {
   health: Health | null; setHealth: (health: Health | null) => void;
   area?: Area; clear: () => void; add: ReactNode; open: (id: Id, preview?: boolean) => void; selected?: Id;
+  create: (areaId: Id, stageId: Id) => void;
 }) {
   const { t } = useI18n();
   const { snapshot } = useApp();
@@ -52,7 +53,7 @@ export function Projects({ health, setHealth, area, clear, add, open, selected }
     {!visible.length && <p>{all.length ? t.noFilteredProjects : area ? t.emptyArea : t.addFirstProject}</p>}
     {view === "list" && <ProjectList areas={areas} projects={visible} open={open} selected={selected}/>}
     {view === "board" && areas.map(a => <Columns key={a.id} area={a} visible={ids}
-      projects={snapshot.projects.filter(p => p.area_id === a.id)} open={open}/>)}
+      projects={snapshot.projects.filter(p => p.area_id === a.id)} open={open} create={stageId => create(a.id, stageId)}/>)}
     {view === "timeline" && <Timeline projects={visible} open={open}/>}
     {view === "calendar" && <Calendar panelOpen={selected !== undefined} projects={visible} open={open}/>}
   </>;

@@ -1,10 +1,8 @@
 import { useI18n } from "@/lib/i18n";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from "lucide-react";
-import { Editor } from "@/components/forms/Forms";
+import { NameAndFlagForm } from "@/components/forms/Forms";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -40,12 +38,18 @@ function DeleteField({ field }: { field: Field }) {
 
 export function Fields({ area }: { area: Area }) {
   const { t } = useI18n();
-  const { apply, loading } = useApp();
+  const { applyLatest, loading } = useApp();
   const [edit, setEdit] = useState<Field | null>();
   function move(index: number, offset: number) {
-    const ids = area.fields.map(field => field.id);
-    ids.splice(index + offset, 0, ...ids.splice(index, 1));
-    void apply({ type: "reorder_fields", area_id: area.id, field_ids: ids });
+    const field = area.fields[index]!.id;
+    void applyLatest(fresh => {
+      const ids = fresh.areas.find(a => a.id === area.id)?.fields.map(f => f.id);
+      const from = ids?.indexOf(field) ?? -1;
+      const to = from + offset;
+      if (!ids || from < 0 || to < 0 || to >= ids.length) return null;
+      ids.splice(to, 0, ...ids.splice(from, 1));
+      return { type: "reorder_fields", area_id: area.id, field_ids: ids };
+    });
   }
   return <div className="grid gap-2">
     {area.fields.map((field, index) => <div key={field.id} className="flex items-center gap-1">
@@ -61,11 +65,12 @@ export function Fields({ area }: { area: Area }) {
       <DeleteField field={field}/>
     </div>)}
     <Button className="justify-self-start" variant="outline" disabled={loading} onClick={() => setEdit(null)}><Plus/>{t.addField}</Button>
-    {edit !== undefined && <Editor title={edit ? t.editField : t.addField} close={() => setEdit(undefined)}
-      action={data => ({ type: "save_field", id: edit?.id ?? null, area_id: area.id,
-        name: String(data.get("name")).trim(), colored: data.has("colored") })}>
-      <label>{t.fieldName}<Input name="name" required defaultValue={edit?.name}/></label>
-      <label className="check"><Checkbox name="colored" defaultChecked={edit?.colored}/>{t.coloredLabel}</label>
-    </Editor>}
+    {edit !== undefined && <NameAndFlagForm title={edit ? t.editField : t.addField} close={() => setEdit(undefined)}
+      nameLabel={t.fieldName} flagLabel={t.coloredLabel} initial={edit ? { name: edit.name, flag: edit.colored } : undefined}
+      fresh={fresh => {
+        const field = fresh.areas.find(a => a.id === area.id)?.fields.find(f => f.id === edit?.id);
+        return field ? { name: field.name, flag: field.colored } : null;
+      }}
+      save={(name, colored) => ({ type: "save_field", id: edit?.id ?? null, area_id: area.id, name, colored })}/>}
   </div>;
 }

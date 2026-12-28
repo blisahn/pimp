@@ -16,13 +16,12 @@ import "./documents.css";
 
 type Open = (id: Id) => void;
 
-function DocumentRow({ task, projects, open, layoutKey }: {
-  task: Task; projects: Project[]; open: Open; layoutKey: string;
+function DocumentRow({ task, projects, open, edit, layoutKey }: {
+  task: Task; projects: Project[]; open: Open; edit: (task: Task) => void; layoutKey: string;
 }) {
   const { t, dates } = useI18n();
   const { snapshot } = useApp();
   const [expanded, expand] = useState(false);
-  const [editing, edit] = useState(false);
   const first = deadlines(projects).find(e => e.project.health !== "done" && !e.deadline.passed);
   const needs = projects.map(project => ({
     project, ...projectFieldValues(snapshot.areas.find(a => a.id === project.area_id)!, project),
@@ -50,7 +49,7 @@ function DocumentRow({ task, projects, open, layoutKey }: {
         </> : t.noUpcomingDate}</span>
         <ChevronDown size={16}/>
       </button>
-      <Button variant="ghost" size="icon" aria-label={t.editNamed(task.title)} onClick={() => edit(true)}><Pencil/></Button>
+      <Button variant="ghost" size="icon" aria-label={t.editNamed(task.title)} onClick={() => edit(task)}><Pencil/></Button>
     </header>
     {expanded && <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }}>
       {task.notes && <p className="py-3 whitespace-pre-wrap">{task.notes}</p>}
@@ -61,7 +60,6 @@ function DocumentRow({ task, projects, open, layoutKey }: {
           <span>{p.tasks.find(link => link.task_id === task.id)?.note || t.noProjectNote}</span>
         </div>)}
     </motion.div>}
-    {editing && <TaskForm projectId={task.project_ids[0]!} task={task} close={() => edit(false)}/>}
   </motion.article>;
 }
 
@@ -88,6 +86,7 @@ export function Documents({ open }: { open: Open }) {
   const { snapshot, writeRevision } = useApp();
   const [query, search] = useState("");
   const [completed, show] = useState(false);
+  const [editing, edit] = useState<Task>();
   const shared = snapshot.tasks.filter(t => t.project_ids.length > 1);
   const rows = shared.map(task => ({
     task, projects: snapshot.projects.filter(p => task.project_ids.includes(p.id)),
@@ -99,7 +98,7 @@ export function Documents({ open }: { open: Open }) {
   const done = rows.filter(row => row.task.done_at);
   function group(finished: boolean) {
     return rows.filter(row => !!row.task.done_at === finished).map(row =>
-      <DocumentRow key={row.task.id} {...row} open={open} layoutKey={`${writeRevision}:${query}:${completed}`}/>);
+      <DocumentRow key={row.task.id} {...row} open={open} edit={edit} layoutKey={`${writeRevision}:${query}:${completed}`}/>);
   }
   return <section className="documents">
     <header className="page-header">
@@ -120,5 +119,6 @@ export function Documents({ open }: { open: Open }) {
       </button>}
       {completed && group(true)}
     </>}
+    {editing && <TaskForm projectId={editing.project_ids[0]!} task={editing} close={() => edit(undefined)}/>}
   </section>;
 }

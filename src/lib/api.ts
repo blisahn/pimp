@@ -4,7 +4,7 @@ import type { Action, BackupStatus, Change, DateString, Id, Snapshot } from "./m
 export interface Api {
   snapshot(): Promise<Snapshot>;
   /** Resolves to the created id or deletion token, if any. Rejects with an ApiError. */
-  apply(action: Action): Promise<Id | null>;
+  apply(action: Action, expected?: number): Promise<Id | null>;
   backupStatus(): Promise<BackupStatus>;
   restoreBackup(day: DateString): Promise<void>;
   history(limit: number, before?: Id | null): Promise<Change[]>;
@@ -13,7 +13,7 @@ export interface Api {
 
 const native: Api = {
   snapshot: () => invoke("snapshot"),
-  apply: (action) => invoke("apply", { action }),
+  apply: (action, expected) => invoke("apply", { action, expected }),
   backupStatus: () => invoke("backup_status"),
   restoreBackup: (day) => invoke("restore_backup", { day }),
   history: (limit, before = null) => invoke("history", { limit, before }),

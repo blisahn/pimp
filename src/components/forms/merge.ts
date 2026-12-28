@@ -55,3 +55,24 @@ export function mergeFields<T extends Record<string, MergeValue>>(
     conflicts: conflicts as MergeConflict<Extract<keyof T, string>>[],
   };
 }
+
+export function mergeDeadline(
+  initial: Record<string, MergeValue>,
+  current: Record<string, MergeValue>,
+  fresh: Record<string, MergeValue>,
+) {
+  const result = mergeFields(initial, current, fresh);
+  const moment = ["date", "time", "zone"];
+  const keys = [...moment, "verified"];
+  const verifiesMerged = (record: Record<string, MergeValue>) =>
+    record.verified === true && moment.every(key => result.merged[key] === record[key]);
+  const mixed = result.merged.verified === true && !verifiesMerged(current) && !verifiesMerged(fresh);
+  if (mixed || result.conflicts.some(({ key }) => keys.includes(key))) {
+    // Resolving a conflict about the moment accepts one complete version of it.
+    result.conflicts = [
+      ...result.conflicts.filter(({ key }) => !keys.includes(key)),
+      ...keys.map(key => ({ key, fresh: fresh[key] ?? null })),
+    ];
+  }
+  return result;
+}

@@ -10,9 +10,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { fieldLabel, formatFieldValue } from "@/lib/history";
 import type { Action, Area, Deadline, Id, Link, Priority, Project, Snapshot, Task } from "@/lib/model";
 import { projectFieldValues } from "@/lib/fields";
-import { reportError, useApp } from "@/lib/state";
+import { useApp } from "@/lib/state";
 import { matcher } from "@/lib/text";
-import { mergeFields, type MergeValue } from "./merge";
+import { mergeDeadline, mergeFields, type MergeValue } from "./merge";
 import { SelectField } from "./SelectField";
 import { DateField } from "./DateField";
 import zoneData from "./iana-zones.txt?raw";
@@ -29,6 +29,7 @@ export interface SafeSave<T extends Record<string, MergeValue> = Record<string, 
   action: (record: T, snapshot: Snapshot) => Action;
   conflict: (key: Extract<keyof T, string>, freshValue: MergeValue, snapshot: Snapshot) => { label: string; value: string };
   takeFresh: (updates: Partial<T>, snapshot: Snapshot) => void;
+  merge?: typeof mergeFields<T>;
 }
 
 interface ConflictState {
@@ -45,7 +46,7 @@ export function Editor({ title, children, action, safeSave, close, created, disa
   disabled?: boolean;
 }) {
   const { t } = useI18n();
-  const { apply, loading, readSnapshot } = useApp();
+  const { apply, applyLatest, loading } = useApp();
   const { register, guard, confirmation } = useDiscard();
   const [opener] = useState(() => document.activeElement);
   const focusBeforeSave = useRef<HTMLElement | null>(null);
@@ -73,29 +74,28 @@ export function Editor({ title, children, action, safeSave, close, created, disa
     if (!mine) return;
     focusBeforeSave.current = document.activeElement as HTMLElement;
     setChecking(true);
-    let snapshot: Snapshot;
     try {
-      snapshot = await readSnapshot();
-    } catch (error) {
-      reportError(error);
-      return;
+      const id = await applyLatest(snapshot => {
+        const fresh = safeSave.fresh(snapshot);
+        setMissing(!fresh);
+        setConflict(null);
+        if (!fresh) return null;
+        const merge = safeSave.merge ?? mergeFields;
+        const { merged, conflicts } = merge({ ...safeSave.initial(), ...decided.current }, mine, fresh);
+        if (conflicts.length) {
+          setConflict({
+            items: conflicts.map(({ key, fresh }) => ({ key, ...safeSave.conflict(key, fresh, snapshot) })),
+            updates: Object.fromEntries(conflicts.map(({ key, fresh }) => [key, fresh])),
+            snapshot,
+          });
+          return null;
+        }
+        return safeSave.action(merged, snapshot);
+      });
+      if (id !== undefined) close();
     } finally {
       setChecking(false);
     }
-    const fresh = safeSave.fresh(snapshot);
-    setMissing(!fresh);
-    setConflict(null);
-    if (!fresh) return;
-    const { merged, conflicts } = mergeFields({ ...safeSave.initial(), ...decided.current }, mine, fresh);
-    if (conflicts.length) {
-      setConflict({
-        items: conflicts.map(({ key, fresh }) => ({ key, ...safeSave.conflict(key, fresh, snapshot) })),
-        updates: Object.fromEntries(conflicts.map(({ key, fresh }) => [key, fresh])),
-        snapshot,
-      });
-      return;
-    }
-    if (await apply(safeSave.action(merged, snapshot)) !== undefined) close();
   }
 
   // The user has now seen these newer values, so only a still later change conflicts again.
@@ -165,6 +165,36 @@ export function Editor({ title, children, action, safeSave, close, created, disa
 
 const field = (data: FormData, key: string) => String(data.get(key) ?? "").trim();
 
+export function NameAndFlagForm({ title, nameLabel, flagLabel, initial, fresh, save, close, children }: FormProps & {
+  title: string;
+  nameLabel: string;
+  flagLabel: string;
+  initial?: { name: string; flag: boolean };
+  fresh: (snapshot: Snapshot) => { name: string; flag: boolean } | null;
+  save: (name: string, flag: boolean) => Action;
+  children?: ReactNode;
+}) {
+  const { t } = useI18n();
+  const [name, setName] = useState(initial?.name ?? "");
+  const [flag, setFlag] = useState(initial?.flag ?? false);
+  return <Editor title={title} close={close} action={() => save(name.trim(), flag)} safeSave={initial && {
+    initial: () => initial,
+    current: () => ({ name: name.trim(), flag }),
+    fresh,
+    action: record => save(String(record.name), record.flag === true),
+    conflict: (key, value) => key === "name" ? { label: nameLabel, value: String(value) } :
+      { label: flagLabel, value: value ? t.yes : t.no },
+    takeFresh: updates => {
+      if ("name" in updates) setName(String(updates.name));
+      if ("flag" in updates) setFlag(updates.flag === true);
+    },
+  }}>
+    <label>{nameLabel}<Input name="name" required value={name} onChange={e => setName(e.target.value)}/></label>
+    <label className="check"><Checkbox name="flag" checked={flag} onCheckedChange={checked => setFlag(checked === true)}/>{flagLabel}</label>
+    {children}
+  </Editor>;
+}
+
 function projectRecord(proj: Project, areaFields: Area["fields"]): Record<string, MergeValue> {
   const byId = new Map(proj.values.map(v => [v.field_id, v.value]));
   return {
@@ -180,10 +210,11 @@ export function ProjectForm({ project: p, areaId, stageId, ...props }: FormProps
   const { t, dates } = useI18n();
   const { snapshot } = useApp();
   const [area, setArea] = useState(areaId);
-  const selected = snapshot.areas.find(a => a.id === area)!;
-  const { stages, fields } = selected;
+  const [openingArea] = useState(() => snapshot.areas.find(a => a.id === areaId));
+  const selected = snapshot.areas.find(a => a.id === area) ?? openingArea;
+  const { stages, fields } = selected ?? { stages: [], fields: [] };
   const [name, setName] = useState(p?.name ?? "");
-  const [stage, setStage] = useState(() => String(p?.stage_id ?? (area === areaId ? stageId : undefined) ?? stages[0]!.id));
+  const [stage, setStage] = useState(() => String(p?.stage_id ?? stageId ?? stages[0]?.id ?? ""));
   const [values, setValues] = useState<Record<Id, string>>(() => Object.fromEntries(
     p?.values.map(({ field_id, value }) => [field_id, value]) ?? []
   ));
@@ -427,7 +458,7 @@ function deadlineRecord(d: Deadline): Record<string, MergeValue> {
   return {
     label: d.label,
     date: d.date,
-    time: d.time?.slice(0, 8) ?? null,
+    time: d.time,
     zone: d.zone,
     verified: d.verified,
   };
@@ -437,7 +468,7 @@ export function DeadlineForm({ projectId, deadline: d, close }: FormProps & { pr
   const { t, dates } = useI18n();
   const { snapshot } = useApp();
   const id = useId();
-  const storedTimeRef = useRef(d?.time?.slice(0, 8));
+  const storedTimeRef = useRef(d?.time ?? undefined);
   const initialTimeRef = useRef(storedTimeRef.current?.slice(0, 5) ?? "");
   const [label, setLabel] = useState(d?.label ?? "");
   const [date, setDate] = useState(d?.date ?? "");
@@ -460,6 +491,7 @@ export function DeadlineForm({ projectId, deadline: d, close }: FormProps & { pr
 
   const safeSave: SafeSave | undefined = d ? {
     initial: () => initial,
+    merge: mergeDeadline,
     current: () => {
       setSubmitted(true);
       if (dateError || timeError || zoneError) return null;
@@ -494,7 +526,7 @@ export function DeadlineForm({ projectId, deadline: d, close }: FormProps & { pr
       if ("date" in updates) setDate(String(updates.date ?? ""));
       if ("time" in updates) {
         const nextTime = (updates.time as string | null) ?? null;
-        storedTimeRef.current = nextTime?.slice(0, 8);
+        storedTimeRef.current = nextTime ?? undefined;
         initialTimeRef.current = storedTimeRef.current?.slice(0, 5) ?? "";
         setTime(initialTimeRef.current);
       }

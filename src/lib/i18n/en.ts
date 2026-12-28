@@ -250,6 +250,7 @@ export const en = {
     low: "Low",
   },
   errors: {
+    stale: "The data changed while saving. Try again.",
     duplicate_name: "An area with this name already exists.",
     not_found: "Item not found.",
     invalid: "Check the details and try again.",

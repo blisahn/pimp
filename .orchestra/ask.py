@@ -255,13 +255,6 @@ def main():
         parser.error("choose --model and --effort for codex")
 
     STATE.mkdir(exist_ok=True)
-    # Codex may be working in the pane that would show Antigravity.
-    with (STATE / "codex.lock").open("a") as other:
-        try:
-            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            codex_busy = False
-        except BlockingIOError:
-            codex_busy = True
     lock = (STATE / f"{args.agent}.lock").open("w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -281,10 +274,17 @@ def main():
         pane = agent_pane()
     if pane:
         live = open_live(pane, tree, args.model, args.effort, args.new)
-    elif args.agent == "agy" and not codex_busy and (viewer := agent_pane()):
-        (STATE / "agy.log").touch()
-        show_log(viewer, STATE / "agy.log")
-        time.sleep(0.5)  # tail starts at the end, so it must be running first
+    elif args.agent == "agy" and (viewer := agent_pane()):
+        # Codex may be working in this pane, or start to: hold its lock while taking the pane.
+        with (STATE / "codex.lock").open("a") as other:
+            try:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                (STATE / "agy.log").touch()
+                show_log(viewer, STATE / "agy.log")
+                time.sleep(0.5)  # tail starts at the end, so it must be running first
     choice = f"[{' · '.join(filter(None, (args.model, args.effort)))}]\n" if args.model else ""
     record("claude", args.agent, choice + args.message)
     if pane:

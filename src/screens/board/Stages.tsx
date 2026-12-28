@@ -1,10 +1,8 @@
 import { useI18n } from "@/lib/i18n";
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, Pencil, Plus, Trash2 } from "lucide-react";
-import { Editor } from "@/components/forms/Forms";
-import { Checkbox } from "@/components/ui/checkbox";
+import { NameAndFlagForm } from "@/components/forms/Forms";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { StagePill } from "@/components/common";
 import { useApp } from "@/lib/state";
@@ -12,13 +10,19 @@ import type { Area, Stage } from "@/lib/model";
 
 export function Stages({ area }: { area: Area }) {
   const { t } = useI18n();
-  const { apply, loading } = useApp();
+  const { apply, applyLatest, loading } = useApp();
   const [edit, setEdit] = useState<Stage | null>();
   const [remove, setRemove] = useState<Stage>();
   function move(index: number, offset: number) {
-    const ids = area.stages.map(s => s.id);
-    ids.splice(index + offset, 0, ...ids.splice(index, 1));
-    void apply({ type: "reorder_stages", area_id: area.id, stage_ids: ids });
+    const stage = area.stages[index]!.id;
+    void applyLatest(fresh => {
+      const ids = fresh.areas.find(a => a.id === area.id)?.stages.map(s => s.id);
+      const from = ids?.indexOf(stage) ?? -1;
+      const to = from + offset;
+      if (!ids || from < 0 || to < 0 || to >= ids.length) return null;
+      ids.splice(to, 0, ...ids.splice(from, 1));
+      return { type: "reorder_stages", area_id: area.id, stage_ids: ids };
+    });
   }
   return <Dialog>
     <DialogTrigger asChild><Button variant="outline">{t.manageStages}</Button></DialogTrigger>
@@ -32,13 +36,15 @@ export function Stages({ area }: { area: Area }) {
         <Button variant="ghost" size="icon" aria-label={t.deleteNamed(s.name)} onClick={() => setRemove(s)}><Trash2/></Button>
       </div>)}
       <Button onClick={() => setEdit(null)}><Plus/>{t.addStage}</Button>
-      {edit !== undefined && <Editor title={edit ? t.editStage : t.addStage} close={() => setEdit(undefined)}
-        action={data => ({ type: "save_stage", id: edit?.id ?? null, area_id: area.id,
-          name: String(data.get("name")).trim(), closed: data.has("closed") })}>
-        <label>{t.stageName}<Input name="name" required defaultValue={edit?.name}/></label>
-        <label className="check"><Checkbox name="closed" defaultChecked={edit?.closed}/>{t.closedStage}</label>
+      {edit !== undefined && <NameAndFlagForm title={edit ? t.editStage : t.addStage} close={() => setEdit(undefined)}
+        nameLabel={t.stageName} flagLabel={t.closedStage} initial={edit ? { name: edit.name, flag: edit.closed } : undefined}
+        fresh={fresh => {
+          const stage = fresh.areas.find(a => a.id === area.id)?.stages.find(s => s.id === edit?.id);
+          return stage ? { name: stage.name, flag: stage.closed } : null;
+        }}
+        save={(name, closed) => ({ type: "save_stage", id: edit?.id ?? null, area_id: area.id, name, closed })}>
         <p>{t.closedStageHelp}</p>
-      </Editor>}
+      </NameAndFlagForm>}
       {remove && <Dialog open onOpenChange={() => setRemove(undefined)}>
         <DialogContent aria-describedby={undefined}>
           <DialogTitle>{t.confirmDelete(remove.name)}</DialogTitle>

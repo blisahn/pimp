@@ -33,7 +33,7 @@ function ChangeRow({ change, open, undoing, onUndo }: {
   change: Change;
   open: (id: Id) => void;
   undoing: boolean;
-  onUndo: (id: Id) => void;
+  onUndo: (change: Change) => void;
 }) {
   const { t, dates } = useI18n();
   const { snapshot, loading } = useApp();
@@ -61,7 +61,7 @@ function ChangeRow({ change, open, undoing, onUndo }: {
         ) : !change.can_undo ? (
           <span className="history-status">{t.changedSinceNote}</span>
         ) : (
-          <Button variant="outline" size="sm" disabled={loading || undoing} onClick={() => onUndo(change.id)}>
+          <Button variant="outline" size="sm" disabled={loading || undoing} onClick={() => onUndo(change)}>
             {t.undo}
           </Button>
         )}
@@ -136,31 +136,24 @@ export function Assistants({ open, active }: { open: (id: Id) => void; active: b
   }, [active, historyRevision, writeRevision, loadHistory]);
 
   async function loadMore() {
-    const lastId = entries?.[entries.length - 1]?.id;
-    if (lastId === undefined || loadingMore) return;
+    if (!entries || loadingMore) return;
     setLoadingMore(true);
     shown.current += PAGE_SIZE;
     try {
-      const page = await history(PAGE_SIZE, lastId);
-      setEntries(prev => {
-        if (!prev) return page;
-        const existing = new Set(prev.map(entry => entry.id));
-        return [...prev, ...page.filter(entry => !existing.has(entry.id))];
-      });
-      setHasMore(page.length === PAGE_SIZE);
-    } catch {
-      setFailed(true);
+      await loadHistory();
     } finally {
       setLoadingMore(false);
     }
   }
 
-  async function handleUndo(id: Id) {
+  async function handleUndo(change: Change) {
+    const { id, created } = change;
     setUndoingId(id);
     let changedSince = false;
     try {
-      const res = await apply({ type: "undo_change", id }, error => {
-        if (error?.code === "changed_since") changedSince = true;
+      const res = await apply({ type: "undo_change", id }, {
+        undoingCreation: created,
+        onError: error => { changedSince = error?.code === "changed_since"; },
       });
       if (res !== undefined || changedSince) await loadHistory();
     } finally {

@@ -249,6 +249,7 @@ export const tr = {
     low: "Düşük",
   },
   errors: {
+    stale: "Kaydederken veriler değişti. Tekrar dene.",
     duplicate_name: "Bu adla bir alan zaten var.",
     not_found: "Kayıt bulunamadı.",
     invalid: "Bilgileri kontrol edip tekrar dene.",

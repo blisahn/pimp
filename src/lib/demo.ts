@@ -66,6 +66,7 @@ const projects: Project[] = [
 
 const task = { starred: false, overdue: false, notes: "", due: null, done_at: null, priority: "normal" } as const;
 export const demo: Snapshot = {
+  data_version: 1,
   local_date: "2027-01-04",
   areas: [{ id: 1, name: "Yüksek Lisans", stages: areaStages(tr, true).map((stage, index) => ({
     ...stage, id: index + 1,

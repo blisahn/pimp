@@ -13,8 +13,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { projectFieldValues } from "@/lib/fields";
 import { useApp } from "@/lib/state";
-import type { Action, Project } from "@/lib/model";
-import { DeadlineForm, LinkForm, ProjectForm, TaskForm } from "@/components/forms/Forms";
+import type { Action, Deadline, Id, Link, Project, Task } from "@/lib/model";
 
 function Remove({ name, description, action, back }: {
   name: string; description: string; action: Action; back?: () => void;
@@ -64,15 +63,22 @@ interface TaskProps {
   updateTitle: (value: string) => void;
 }
 
-function Tasks({ project: p, title, updateTitle }: TaskProps) {
+export type ProjectEditor =
+  | { type: "project"; project: Project }
+  | { type: "task"; projectId: Id; task?: Task }
+  | { type: "deadline"; projectId: Id; deadline?: Deadline }
+  | { type: "link"; projectId: Id; link?: Link };
+
+type Edit = (editor: ProjectEditor) => void;
+
+function Tasks({ project: p, title, updateTitle, edit }: TaskProps & { edit: Edit }) {
   const { t } = useI18n();
   const { snapshot, apply, loading } = useApp();
   const stage = snapshot.areas.find(a => a.id === p.area_id)?.stages.find(s => s.id === p.completion_stage);
-  const [id, setId] = useState<number | null>();
   const celebrating = useCelebration(p.tasks_done, p.tasks_total);
   return <section className="panel">
     <header><h2><ListChecks/>{t.tasks}</h2>
-      <Button variant="outline" onClick={() => setId(null)}><Plus/>{t.detailedTask}</Button>
+      <Button variant="outline" onClick={() => edit({ type: "task", projectId: p.id })}><Plus/>{t.detailedTask}</Button>
     </header>
     <form className="my-3" onSubmit={async e => {
       e.preventDefault();
@@ -95,7 +101,7 @@ function Tasks({ project: p, title, updateTitle }: TaskProps) {
     {p.tasks.map(link => {
       const task = snapshot.tasks.find(task => task.id === link.task_id)!;
       const count = task.project_ids.length;
-      return <Row key={task.id} name={task.title} edit={() => setId(task.id)} action={{ type: "delete_task", id: task.id }}
+      return <Row key={task.id} name={task.title} edit={() => edit({ type: "task", projectId: p.id, task })} action={{ type: "delete_task", id: task.id }}
         description={count > 1 ? t.deleteSharedTaskHelp(count) : t.deleteTaskHelp}>
         <div className="task-title"><Tick task={task}/><strong className={task.done_at ? "line-through" : ""}>{task.title}</strong><TaskStar task={task}/></div>
         <small>{t.priorityLabel(t.priorities[task.priority])} · {t.projectCount(count)}{task.due && <> · <TaskDate task={task}/></>}</small>
@@ -104,46 +110,40 @@ function Tasks({ project: p, title, updateTitle }: TaskProps) {
       </Row>;
     })}
     {!p.tasks.length && <p>{t.noTasksYet}</p>}
-    {id !== undefined && <TaskForm projectId={p.id} task={snapshot.tasks.find(t => t.id === id)} close={() => setId(undefined)}/>}
   </section>;
 }
 
-function DatesAndLinks({ project: p }: { project: Project }) {
+function DatesAndLinks({ project: p, edit }: { project: Project; edit: Edit }) {
   const { t } = useI18n();
-  const [dateId, setDateId] = useState<number | null>();
-  const [linkId, setLinkId] = useState<number | null>();
   return <div className="stack">
     <section className="panel">
       <header><h2><CalendarDays/>{t.deadlines}</h2>
-        <Button variant="outline" aria-label={t.addDeadline} onClick={() => setDateId(null)}><Plus/>{t.add}</Button>
+        <Button variant="outline" aria-label={t.addDeadline} onClick={() => edit({ type: "deadline", projectId: p.id })}><Plus/>{t.add}</Button>
       </header>
       {!p.deadlines.length && <p>{t.noDeadlinesAdded}</p>}
-      {p.deadlines.map(d => <Row key={d.id} name={d.label} edit={() => setDateId(d.id)}
+      {p.deadlines.map(d => <Row key={d.id} name={d.label} edit={() => edit({ type: "deadline", projectId: p.id, deadline: d })}
         action={{ type: "delete_deadline", id: d.id }} description={t.deleteDeadlineHelp}>
         <DeadlineText deadline={d}/>
       </Row>)}
     </section>
     <section className="panel">
       <header><h2><Link2/>{t.links}</h2>
-        <Button variant="outline" aria-label={t.addLink} onClick={() => setLinkId(null)}><Plus/>{t.add}</Button>
+        <Button variant="outline" aria-label={t.addLink} onClick={() => edit({ type: "link", projectId: p.id })}><Plus/>{t.add}</Button>
       </header>
       {!p.links.length && <p>{t.noLinksAdded}</p>}
-      {p.links.map(l => <Row key={l.id} name={l.title} edit={() => setLinkId(l.id)}
+      {p.links.map(l => <Row key={l.id} name={l.title} edit={() => edit({ type: "link", projectId: p.id, link: l })}
         action={{ type: "delete_link", id: l.id }} description={t.deleteLinkHelp}>
         <button className="external" title={l.url} onClick={() => {
           openUrl(l.url).catch(() => notifyError(t => t.linkFailed));
         }}>{l.title} <ExternalLink size={15}/></button>
       </Row>)}
     </section>
-    {dateId !== undefined && <DeadlineForm projectId={p.id} deadline={p.deadlines.find(d => d.id === dateId)} close={() => setDateId(undefined)}/>}
-    {linkId !== undefined && <LinkForm projectId={p.id} link={p.links.find(l => l.id === linkId)} close={() => setLinkId(undefined)}/>}
   </div>;
 }
 
-export function Detail({ project: p, back, title, updateTitle }: TaskProps & { back: () => void }) {
+export function Detail({ project: p, back, title, updateTitle, edit }: TaskProps & { back: () => void; edit: Edit }) {
   const { t } = useI18n();
   const { snapshot } = useApp();
-  const [editing, setEditing] = useState(false);
   const area = snapshot.areas.find(a => a.id === p.area_id)!;
   const { subtitle, colorLabel, otherValues } = projectFieldValues(area, p);
   return <div className="detail">
@@ -151,7 +151,7 @@ export function Detail({ project: p, back, title, updateTitle }: TaskProps & { b
     <section className="panel summary">
       <header><div><h1>{p.name}</h1>
         {(subtitle || colorLabel) && <div className="identity">{subtitle}<ColorLabel name={colorLabel}/></div>}
-      </div><Button variant="outline" onClick={() => setEditing(true)}><Pencil/>{t.editProject}</Button></header>
+      </div><Button variant="outline" onClick={() => edit({ type: "project", project: p })}><Pencil/>{t.editProject}</Button></header>
       <div className="identity"><Status health={p.health}/>{area.name} <StageMenu project={p}/></div>
       {!!otherValues.length && <dl className="grid gap-1">
         {otherValues.map(({ field, value }) => <div className="flex flex-wrap gap-x-2" key={field.id}>
@@ -163,9 +163,8 @@ export function Detail({ project: p, back, title, updateTitle }: TaskProps & { b
       </p>}
       {p.notes && <p>{p.notes}</p>}
     </section>
-    <Tasks project={p} title={title} updateTitle={updateTitle}/><DatesAndLinks project={p}/>
+    <Tasks project={p} title={title} updateTitle={updateTitle} edit={edit}/><DatesAndLinks project={p} edit={edit}/>
     <Remove name={p.name} back={back} action={{ type: "delete_project", id: p.id }}
       description={t.deleteProjectHelp}/>
-    {editing && <ProjectForm project={p} areaId={p.area_id} close={() => setEditing(false)}/>}
   </div>;
 }

@@ -10,6 +10,7 @@ export type Health = "late" | "at_risk" | "on_track" | "done";
 export type Priority = "high" | "normal" | "low";
 
 export interface Snapshot {
+  data_version: number;
   local_date: DateString;
   areas: Area[];
   /** Most urgent first. */
@@ -137,7 +138,7 @@ export type TaskFields = Pick<Task, "title" | "notes" | "priority" | "due"> & {
 export type DeadlineFields = Pick<Deadline, "label" | "date" | "time" | "zone" | "verified">;
 
 export interface ApiError {
-  code: "duplicate_name" | "not_found" | "invalid" | "stage_not_empty" | "last_stage" | "storage" | "backup" | "busy" | "changed_since";
+  code: "duplicate_name" | "not_found" | "invalid" | "stage_not_empty" | "last_stage" | "storage" | "backup" | "busy" | "changed_since" | "stale";
   message: string;
 }
 

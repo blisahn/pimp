@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Plus, SearchIcon } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
-import { ProjectForm } from "@/components/forms/Forms";
+import { DeadlineForm, LinkForm, ProjectForm, TaskForm } from "@/components/forms/Forms";
 import { Provider, useApp } from "@/lib/state";
 import type { Health, Id } from "@/lib/model";
 import { Today, Welcome } from "@/screens/home/Today";
@@ -15,11 +15,11 @@ import { Areas } from "@/screens/home/Areas";
 import { Projects } from "@/screens/board/Projects";
 import { Documents } from "@/screens/documents/Documents";
 import { Assistants } from "@/screens/assistants/Assistants";
-import { Detail } from "@/screens/detail/Detail";
+import { Detail, type ProjectEditor } from "@/screens/detail/Detail";
 
 function Shell() {
   const { t } = useI18n();
-  const { snapshot: { areas, projects, tasks, today }, onShowAssistants } = useApp();
+  const { snapshot: { areas, projects, tasks, today }, onShowAssistants, restoreRevision, restoring } = useApp();
   const [page, setPage] = useState<Page>("today");
   const [visited, setVisited] = useState<Page[]>(["today"]);
   const [health, setHealth] = useState<Health | null>(null);
@@ -27,7 +27,12 @@ function Shell() {
   const area = areas.find(a => a.id === areaId);
   const [id, setId] = useState<Id>();
   const project = projects.find(p => p.id === id);
-  const [creating, create] = useState<Id>();
+  const [creating, setCreating] = useState<{ areaId: Id; stageId?: Id; revision: number }>();
+  const create = (areaId?: Id, stageId?: Id) =>
+    setCreating(areaId === undefined ? undefined : { areaId, stageId, revision: restoreRevision });
+  const [editing, edit] = useState<{ record: ProjectEditor; revision: number }>();
+  const editor = editing?.revision === restoreRevision ? editing.record : undefined;
+  const closeEditor = () => edit(undefined);
   const [search, showSearch] = useState(false);
   const origin = useRef<HTMLElement | null>(null);
   const lastFocus = useRef<HTMLElement | null>(null);
@@ -127,8 +132,10 @@ function Shell() {
       {!areas.length ? <Welcome start={create}/> : visited.map(key =>
         <motion.div className="page" key={key} hidden={page !== key} initial={{ opacity: 0 }} animate={{ opacity: Number(page === key) }}>
           {key === "today" ? <Today showLate={() => { navigate("projects"); setHealth("late"); }} open={open} add={add()}/> : key === "projects" ?
-            <Projects health={health} setHealth={setHealth} area={area} clear={() => filter(undefined)} add={add(area?.id)} open={open} selected={project?.id}/> :
-            key === "documents" ? <Documents open={open}/> : <Assistants open={open} active={page === "assistants"}/>}
+            <Projects health={health} setHealth={setHealth} area={area} clear={() => filter(undefined)} add={add(area?.id)}
+              open={open} selected={project?.id} create={create}/> :
+            key === "documents" ? <Documents key={restoreRevision} open={open}/> :
+            <Assistants key={restoreRevision} open={open} active={page === "assistants" && !restoring}/>}
         </motion.div>)}
     </main>
     {project && <motion.aside ref={panel} className="project-panel" aria-label={t.projectDetails}
@@ -143,9 +150,15 @@ function Shell() {
       }}
       key={project.id} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }}>
       <Detail project={project} back={close} title={drafts[project.id] ?? ""}
+        edit={record => edit({ record, revision: restoreRevision })}
         updateTitle={value => setDrafts(previous => ({ ...previous, [project.id]: value }))}/>
     </motion.aside>}
-    {creating !== undefined && <ProjectForm areaId={creating} close={() => create(undefined)} created={open}/>}
+    {creating?.revision === restoreRevision && <ProjectForm areaId={creating.areaId} stageId={creating.stageId}
+      close={() => create(undefined)} created={open}/>}
+    {editor?.type === "project" && <ProjectForm project={editor.project} areaId={editor.project.area_id} close={closeEditor}/>}
+    {editor?.type === "task" && <TaskForm {...editor} close={closeEditor}/>}
+    {editor?.type === "deadline" && <DeadlineForm {...editor} close={closeEditor}/>}
+    {editor?.type === "link" && <LinkForm {...editor} close={closeEditor}/>}
     {search && <Search open={open} navigate={navigate} close={() => showSearch(false)}/>}
   </div>;
 }

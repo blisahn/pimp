@@ -2,10 +2,15 @@ import { useSettings } from "@/lib/settings";
 import { getMessages } from "./messages";
 
 function formatters(locale: string) {
+  function display(formatter: Intl.DateTimeFormat, date: Date, raw: string | Date) {
+    return Number.isNaN(date.getTime()) ? String(raw) : formatter.format(date);
+  }
+
   function format(options: Intl.DateTimeFormatOptions) {
     const formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" });
-    return (value: string | Date) => formatter.format(
+    return (value: string | Date) => display(formatter,
       typeof value === "string" ? new Date(value.slice(0, 10) + "T00:00:00Z") : value,
+      value,
     );
   }
 
@@ -22,7 +27,7 @@ function formatters(locale: string) {
     fullDate: format({ dateStyle: "full" }),
     weekday: format({ weekday: "long" }),
     shortWeekday: format({ weekday: "short" }),
-    time: (value: string | Date) => timeFormatter.format(typeof value === "string" ? new Date(value) : value),
+    time: (value: string | Date) => display(timeFormatter, typeof value === "string" ? new Date(value) : value, value),
     fileSize: (bytes: number) => {
       const large = bytes >= 1_000_000;
       return new Intl.NumberFormat(locale, {

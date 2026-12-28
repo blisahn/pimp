@@ -8,10 +8,9 @@ import {
 import { GripVertical, Plus } from "lucide-react";
 import { Countdown, labelColor, Markers, Progress, StagePill, Status } from "@/components/common";
 import { Button } from "@/components/ui/button";
-import { ProjectForm } from "@/components/forms/Forms";
 import type { Area, Id, Project } from "@/lib/model";
 import { projectFieldValues } from "@/lib/fields";
-import { useApp, useRefreshHold } from "@/lib/state";
+import { reportError, useApp, useRefreshHold } from "@/lib/state";
 import { ordered, planMove } from "./moves";
 import { Stages } from "./Stages";
 
@@ -56,16 +55,16 @@ interface Props {
   visible: Set<Id>;
   projects: Project[];
   open: (id: Id) => void;
+  create: (stageId: Id) => void;
 }
 
-export function Columns({ projects, area, visible, open }: Props) {
+export function Columns({ projects, area, visible, open, create }: Props) {
   const { t } = useI18n();
-  const { apply } = useApp();
+  const { applyLatest } = useApp();
   const [pending, setPending] = useState<Project[]>();
   const [active, setActive] = useState<Project>();
   const activeFields = active && projectFieldValues(area, active);
   useRefreshHold(active !== undefined);
-  const [creating, create] = useState<Id>();
   const lanes = useRef<HTMLDivElement>(null);
   const keyboard = useRef<string | undefined>(undefined);
   const lists = area.stages.map(stage => {
@@ -127,7 +126,16 @@ export function Columns({ projects, area, visible, open }: Props) {
     const original = projects.find(p => p.id === id);
     if (original?.stage_id === stage && original.position === move.action.index) return;
     setPending(move.projects);
-    await apply(move.action);
+    await applyLatest(fresh => {
+      const current = fresh.projects.filter(p => p.area_id === area.id);
+      if (!current.some(p => p.id === id)
+        || !fresh.areas.find(a => a.id === area.id)?.stages.some(s => s.id === stage)
+        || (before !== undefined && !current.some(p => p.id === before && p.stage_id === stage))) {
+        reportError({ code: "not_found" });
+        return null;
+      }
+      return planMove(current, id, stage, before).action;
+    });
     setPending(undefined);
   }
   return <>
@@ -173,6 +181,5 @@ export function Columns({ projects, area, visible, open }: Props) {
         <CardBody project={active} subtitle={activeFields?.subtitle}/>
       </div>}</DragOverlay>, document.body)}
     </DndContext>
-    {creating !== undefined && <ProjectForm stageId={creating} areaId={area.id} close={() => create(undefined)} created={open}/>}
   </>;
 }

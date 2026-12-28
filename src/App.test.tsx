@@ -154,7 +154,7 @@ test("the optional task date clamps month navigation and can be cleared", async 
   expect(trigger.textContent).toBe("Tarih seç");
   expect(document.activeElement).toBe(trigger);
   await user.click(screen.getByRole("button", { name: "Kaydet" }));
-  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ type: "save_task", id: 1, due: null }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ type: "save_task", id: 1, due: null }), demo.data_version);
 });
 
 test("deadline forms validate time and zone before saving", async () => {
@@ -176,7 +176,7 @@ test("deadline forms validate time and zone before saving", async () => {
   await user.clear(zone);
   await user.type(zone, "Etc/UTC");
   await user.click(save);
-  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: 1, time: null, zone: "Etc/UTC" }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: 1, time: null, zone: "Etc/UTC" }), demo.data_version);
 });
 
 test("deadline times display and preserve nonzero seconds until the time changes", async () => {
@@ -202,12 +202,12 @@ test("deadline times display and preserve nonzero seconds until the time changes
   await editDeadline();
   expect(screen.getByLabelText("Saat")).toHaveProperty("value", "16:00");
   await saveDeadline();
-  expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ id: 1, time: "16:00:23" }));
+  expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ id: 1, time: "16:00:23" }), demo.data_version);
   await editDeadline();
   await user.clear(screen.getByLabelText("Saat"));
   await user.type(screen.getByLabelText("Saat"), "16:01");
   await saveDeadline();
-  expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ id: 1, time: "16:01:00" }));
+  expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ id: 1, time: "16:01:00" }), demo.data_version);
 });
 
 test("project list names each unverified deadline when the main deadline is verified", async () => {
@@ -251,7 +251,7 @@ test("searching in a task preserves notes for hidden projects", async () => {
       { project_id: 3, note: "Ders içerikleri eklenmeli" }, { project_id: 5, note: "" },
       { project_id: 6, note: "Aslı" },
     ],
-  }));
+  }), demo.data_version);
 });
 
 test("empty database creates the area and opens the first project form", async () => {
@@ -316,7 +316,7 @@ test("editing a project sends the selected stage and preserves the other fields"
   expect(apply).toHaveBeenCalledWith({
     type: "save_project", id: 1, stage_id: 3, area_id: 1, name: "Veri Bilimi",
     values: demo.projects[0]!.values, waiting: "", notes: demo.projects[0]!.notes,
-  });
+  }, demo.data_version);
 });
 
 test("changing stage in the project list keeps the project closed", async () => {
@@ -411,7 +411,7 @@ test("keyboard drag updates immediately and rolls back a failed move without ope
   await user.keyboard("[Space]");
   await user.keyboard("{ArrowLeft}");
   await user.keyboard("[Space]");
-  expect(apply).toHaveBeenCalledWith({ type: "move_project", id: 1, stage_id: 1, index: 0 });
+  expect(apply).toHaveBeenCalledWith({ type: "move_project", id: 1, stage_id: 1, index: 0 }, demo.data_version);
   expect(lane("Araştırılıyor").getByText("Veri Bilimi")).toBeTruthy();
   reject({ code: "storage" });
   await screen.findByText("Veritabanına erişilemedi.");
@@ -476,13 +476,13 @@ test("stage controls reorder by id and save the closed flag", async () => {
   const user = await board(true);
   await user.click(screen.getByRole("button", { name: "Aşamaları yönet" }));
   await user.click(screen.getByRole("button", { name: "Hazırlanıyor sola taşı" }));
-  expect(apply).toHaveBeenCalledWith({ type: "reorder_stages", area_id: 1, stage_ids: [2, 1, 3, 4] });
+  expect(apply).toHaveBeenCalledWith({ type: "reorder_stages", area_id: 1, stage_ids: [2, 1, 3, 4] }, demo.data_version);
   await user.click(screen.getByRole("button", { name: "Hazırlanıyor düzenle" }));
   await user.clear(screen.getByLabelText("Aşama adı"));
   await user.type(screen.getByLabelText("Aşama adı"), "Bitti");
   await user.click(screen.getByRole("checkbox", { name: "Kapalı aşama" }));
   await user.click(screen.getByRole("button", { name: "Kaydet" }));
-  expect(apply).toHaveBeenLastCalledWith({ type: "save_stage", area_id: 1, id: 2, closed: true, name: "Bitti" });
+  expect(apply).toHaveBeenLastCalledWith({ type: "save_stage", area_id: 1, id: 2, closed: true, name: "Bitti" }, demo.data_version);
 });
 
 
@@ -557,11 +557,12 @@ test("area management adds, renames, reorders and confirms deletion of fields", 
   const uncolored = { ...label!, colored: false };
   snapshot.mockResolvedValue(updated([subtitle!, uncolored, renamed]));
   await user.click(screen.getByRole("button", { name: "Kaydet" }));
-  expect(apply).toHaveBeenLastCalledWith({ type: "save_field", id: 3, area_id: 1, name: "Yerleşke", colored: true });
+  expect(apply).toHaveBeenLastCalledWith({ type: "save_field", id: 3, area_id: 1, name: "Yerleşke", colored: true }, demo.data_version);
 
-  snapshot.mockResolvedValue(updated([subtitle!, renamed, uncolored]));
+  snapshot.mockResolvedValueOnce(updated([subtitle!, uncolored, renamed]))
+    .mockResolvedValue(updated([subtitle!, renamed, uncolored]));
   await user.click(screen.getByRole("button", { name: "Yerleşke yukarı taşı" }));
-  expect(apply).toHaveBeenLastCalledWith({ type: "reorder_fields", area_id: 1, field_ids: [1, 3, 2] });
+  expect(apply).toHaveBeenLastCalledWith({ type: "reorder_fields", area_id: 1, field_ids: [1, 3, 2] }, demo.data_version);
 
   await user.click(screen.getByRole("button", { name: "Ülke sil" }));
   const confirmation = within(screen.getByRole("alertdialog"));
@@ -605,7 +606,7 @@ test("the task priority picker displays the stored priority and submits a change
   expect(low.querySelector("[data-priority=low]")).toBeTruthy();
   await user.click(low);
   await user.click(screen.getByRole("button", { name: "Kaydet" }));
-  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ type: "save_task", id: 1, priority: "low" }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ type: "save_task", id: 1, priority: "low" }), demo.data_version);
 });
 
 test("the area filter applies to all four views and can be cleared", async () => {
@@ -745,7 +746,7 @@ test("a timed refresh leaves open menus, event popovers and keyboard drags in pl
   const moved = { ...demo, projects: demo.projects.map(p => p.id === 1 ? { ...p, stage_id: 3 } : p) };
   snapshot.mockResolvedValue(moved);
   await act(() => vi.advanceTimersByTimeAsync(60_000));
-  expect(snapshot).toHaveBeenCalledTimes(4);
+  expect(snapshot).toHaveBeenCalledTimes(1);
   expect(lane.getByRole("button", { name: /Veri Bilimi/ })).toBe(card);
   expect(card.getAttribute("data-dragging")).toBe("true");
   fireEvent.keyDown(card, { key: "Escape", code: "Escape" });
@@ -870,7 +871,7 @@ test("an unrelated edit preserves a multiline waiting note", async () => {
   expect(input).toHaveProperty("value", waiting);
   await user.type(screen.getByLabelText("Üniversite"), " Enstitüsü");
   await user.click(screen.getByRole("button", { name: "Kaydet" }));
-  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ type: "save_project", waiting }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ type: "save_project", waiting }), demo.data_version);
 });
 
 test("failed initial load explains the failure and can be retried", async () => {
@@ -1139,7 +1140,7 @@ test("keyboard moves count filtered cards in the destination", async () => {
   expect(screen.queryByRole("button", { name: /Bilişsel Bilimler/ })).toBeNull();
   screen.getByRole("button", { name: /Etkileşim Tasarımı/ }).focus();
   await user.keyboard("[Space]{ArrowLeft}[Space]");
-  expect(apply).toHaveBeenCalledWith({ type: "move_project", id: 2, stage_id: 1, index: 2 });
+  expect(apply).toHaveBeenCalledWith({ type: "move_project", id: 2, stage_id: 1, index: 2 }, demo.data_version);
 });
 
 test("switching views keeps the project panel and the health filter", async () => {
@@ -1948,7 +1949,7 @@ test("a save keeps an assistant's changes to fields the user did not touch", asy
   await user.click(screen.getByRole("button", { name: "Kaydet" }));
   expect(apply).toHaveBeenCalledWith(expect.objectContaining({
     type: "save_project", id: 1, name: "Yeni ad", notes: "Codex notu", waiting: "Yanıt",
-  }));
+  }), demo.data_version);
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -1968,7 +1969,7 @@ test("a field changed on both sides asks first, and keeping mine checks once mor
   expect(apply).not.toHaveBeenCalled();
   expect(screen.getByRole("alert").textContent).toContain("Daha yeni");
   await user.click(screen.getByRole("button", { name: "Benimkini kaydet" }));
-  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ notes: "Benim notum", waiting: "Yanıt" }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ notes: "Benim notum", waiting: "Yanıt" }), demo.data_version);
 });
 
 test("taking the newer value fills the form and saves without asking again", async () => {
@@ -1980,7 +1981,7 @@ test("taking the newer value fills the form and saves without asking again", asy
   await user.click(screen.getByRole("button", { name: "Yeni hâlini al" }));
   expect(screen.getByLabelText("Notlar")).toHaveProperty("value", "Codex notu");
   await user.click(screen.getByRole("button", { name: "Kaydet" }));
-  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ name: "Veri Bilimi 2", notes: "Codex notu" }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ name: "Veri Bilimi 2", notes: "Codex notu" }), demo.data_version);
 });
 
 test("saving a removed item keeps the typed text", async () => {
@@ -2017,6 +2018,7 @@ test("another program's write refreshes within seconds and announces new entries
   expect(snapshot).toHaveBeenCalledTimes(1);
   history.mockResolvedValue(demoHistory);
   dataVersion.mockResolvedValue(2);
+  snapshot.mockResolvedValue({ ...demo, data_version: 2 });
   await act(() => vi.advanceTimersByTimeAsync(2_000));
   expect(snapshot).toHaveBeenCalledTimes(2);
   await act(() => vi.advanceTimersByTimeAsync(10_000));
@@ -2095,4 +2097,275 @@ test("a filtered board shows what is hidden and how to clear the filter", async 
   expect(screen.queryByText(/filtre nedeniyle gizli/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Filtreyi temizle" })).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Tümü/ }));
+});
+
+test("safe saves silently retry a stale write with freshly merged values and version", async () => {
+  const user = await editProject();
+  const error = vi.spyOn(toast, "error");
+  snapshot.mockResolvedValueOnce({ ...demo, data_version: 7 })
+    .mockResolvedValue({ ...editedProject({ notes: "Yeni asistan notu" }), data_version: 8 });
+  apply.mockRejectedValueOnce({ code: "stale" });
+  await user.type(screen.getByLabelText("Proje adı"), " taslak");
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(apply).toHaveBeenNthCalledWith(1, expect.objectContaining({ name: "Veri Bilimi taslak" }), 7);
+  expect(apply).toHaveBeenNthCalledWith(2, expect.objectContaining({
+    name: "Veri Bilimi taslak", notes: "Yeni asistan notu",
+  }), 8);
+  expect(error).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a stale retry shows a new conflict and keeps the draft", async () => {
+  const user = await editProject();
+  const error = vi.spyOn(toast, "error");
+  snapshot.mockResolvedValueOnce(demo).mockResolvedValue({ ...editedProject({ notes: "Asistanın notu" }), data_version: 2 });
+  apply.mockRejectedValueOnce({ code: "stale" });
+  const notes = screen.getByLabelText("Notlar");
+  await user.clear(notes);
+  await user.type(notes, "Benim notum");
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(apply).toHaveBeenCalledTimes(1);
+  expect(error).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain("Asistanın notu");
+  expect(notes).toHaveProperty("value", "Benim notum");
+});
+
+test("three stale retries exhaust the limit, show one error and keep the draft", async () => {
+  const user = await editProject();
+  const error = vi.spyOn(toast, "error");
+  apply.mockRejectedValue({ code: "stale" });
+  await user.type(screen.getByLabelText("Notlar"), " Taslak");
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(apply).toHaveBeenCalledTimes(4);
+  expect(error).toHaveBeenCalledExactlyOnceWith("Kaydederken veriler değişti. Tekrar dene.");
+  expect(screen.getByLabelText("Notlar")).toHaveProperty("value", expect.stringContaining(" Taslak"));
+});
+
+const withoutTask = (id: number): Snapshot => ({
+  ...demo,
+  data_version: 3,
+  today: { ...demo.today, due_today: demo.today.due_today.filter(task => task !== id) },
+  tasks: demo.tasks.filter(task => task.id !== id),
+  projects: demo.projects.map(p => ({ ...p, tasks: p.tasks.filter(link => link.task_id !== id) })),
+});
+
+test("a document draft survives search, completion and deletion of its task", async () => {
+  await timedApp();
+  fireEvent.click(screen.getByRole("button", { name: "Ortak belgeler" }));
+  const search = screen.getByRole("searchbox", { name: "Ortak belgelerde ara" });
+  fireEvent.click(screen.getByRole("button", { name: "Transkripti talep et düzenle" }));
+  const notes = screen.getByLabelText("Notlar");
+  fireEvent.change(notes, { target: { value: "Taslak metin" } });
+  fireEvent.change(search, { target: { value: "eşleşme yok" } });
+  expect(screen.getByLabelText("Notlar")).toBe(notes);
+  fireEvent.change(search, { target: { value: "" } });
+
+  dataVersion.mockResolvedValue(2);
+  snapshot.mockResolvedValue({
+    ...demo, data_version: 2,
+    tasks: demo.tasks.map(task => task.id === 1 ? { ...task, done_at: "2027-01-04T10:00:00Z" } : task),
+  });
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(screen.getByLabelText("Notlar")).toBe(notes);
+
+  dataVersion.mockResolvedValue(3);
+  snapshot.mockResolvedValue(withoutTask(1));
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(screen.getByLabelText("Notlar")).toBe(notes);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Kaydet" })); });
+  expect(screen.getByRole("alert").textContent).toContain("artık mevcut değil");
+  expect(notes).toHaveProperty("value", "Taslak metin");
+  expect(apply).not.toHaveBeenCalled();
+});
+
+test("a detail form keeps the opening record after it disappears from the panel", async () => {
+  await timedApp();
+  fireEvent.click(screen.getByRole("button", { name: "Projeler" }));
+  fireEvent.click(within(screen.getByRole("list", { name: "Projeler" })).getByText("Veri Bilimi"));
+  fireEvent.click(screen.getByRole("button", { name: "Transkripti talep et kaydını düzenle" }));
+  const notes = screen.getByLabelText("Notlar");
+  fireEvent.change(notes, { target: { value: "Silinmesin" } });
+  dataVersion.mockResolvedValue(3);
+  snapshot.mockResolvedValue(withoutTask(1));
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Kaydet" })); });
+  expect(screen.getByRole("alert").textContent).toContain("artık mevcut değil");
+  expect(notes).toHaveProperty("value", "Silinmesin");
+  expect(apply).not.toHaveBeenCalled();
+});
+
+const editedDeadline = (changes: Partial<Snapshot["projects"][number]["deadlines"][number]>) =>
+  editedProject({ deadlines: demo.projects[0]!.deadlines.map(d => ({ ...d, ...changes })) });
+
+test.each([true, false])("verification stays with the accepted deadline moment (user verified: %s)", async userVerified => {
+  snapshot.mockResolvedValue(editedDeadline({ verified: false }));
+  const user = await detail();
+  await user.click(screen.getByRole("button", { name: "Başvuru kaydını düzenle" }));
+  const checkbox = screen.getByRole("checkbox", { name: "Tarih doğrulandı" });
+  if (userVerified) {
+    await user.click(checkbox);
+    snapshot.mockResolvedValue(editedDeadline({ date: "2027-01-14", verified: false }));
+  } else {
+    await user.click(screen.getByRole("button", { name: /^Tarih / }));
+    await user.keyboard("{ArrowRight}{Enter}");
+    snapshot.mockResolvedValue(editedDeadline({ verified: true }));
+  }
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(apply).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain("Tarih doğrulandı");
+  await user.click(screen.getByRole("button", { name: "Yeni hâlini al" }));
+  expect(checkbox.getAttribute("aria-checked")).toBe(String(!userVerified));
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({
+    date: userVerified ? "2027-01-14" : "2027-01-02", verified: !userVerified,
+  }), demo.data_version);
+});
+
+test("editing a deadline label keeps the stored fractional seconds", async () => {
+  snapshot.mockResolvedValue(editedDeadline({ time: "16:00:23.123456" }));
+  const user = await detail();
+  await user.click(screen.getByRole("button", { name: "Başvuru kaydını düzenle" }));
+  await user.type(screen.getByLabelText("Başlık"), " ek");
+  await user.click(screen.getByRole("button", { name: "Kaydet" }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ time: "16:00:23.123456" }), demo.data_version);
+});
+
+test("unformattable dates are shown as raw text", async () => {
+  snapshot.mockResolvedValue({
+    ...demo, tasks: demo.tasks.map(task => task.id === 1 ? { ...task, due: "+10000-01-01" } : task),
+  });
+  await home();
+  expect(screen.getByText("+10000-01-01")).toBeTruthy();
+});
+
+test("history from the previous database is removed even when the restored history fails to load", async () => {
+  backupStatus.mockResolvedValue({ backups: sampleBackups, last_failure: false });
+  const user = await assistants();
+  const page = screen.getByRole("heading", { name: "Yapay zekâ" }).closest("section")!;
+  await within(page).findAllByRole("button", { name: "Geri al" });
+  const historyReads = history.mock.calls.length;
+  const snapshotReads = snapshot.mock.calls.length;
+  history.mockRejectedValue(new Error("History unavailable"));
+  await restoreFirstBackup(user);
+  expect(await screen.findByText("Değişiklik geçmişi yüklenemedi.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Geri al" })).toBeNull();
+  expect(history.mock.invocationCallOrder[historyReads]).toBeLessThan(snapshot.mock.invocationCallOrder[snapshotReads]!);
+});
+
+test("a late short history reload cannot undo pagination", async () => {
+  const entries = Array.from({ length: 70 }, (_, i) => ({ ...demoHistory[0]!, id: 70 - i }));
+  const user = await assistants(entries);
+  const count = () => screen.getAllByRole("button", { name: "Geri al" }).length;
+  await waitFor(() => expect(count()).toBe(50));
+  let finish!: (entries: Change[]) => void;
+  let firstPages = 0;
+  history.mockImplementation((limit, before) =>
+    limit === 50 && !before && ++firstPages === 2
+      ? new Promise(resolve => { finish = resolve; })
+      : Promise.resolve(entries.filter(c => !before || c.id < before).slice(0, limit)));
+  await act(async () => { fireEvent.focus(window); });
+  expect(finish).toBeTypeOf("function");
+  await user.click(screen.getByRole("button", { name: "Daha fazla göster" }));
+  await waitFor(() => expect(count()).toBe(70));
+  await act(async () => { finish(entries.slice(0, 50)); });
+  expect(count()).toBe(70);
+});
+
+test.each([true, false])("assistant undo dismisses the deletion offer only for creations (%s)", async created => {
+  const user = await detail();
+  const success = vi.spyOn(toast, "success");
+  const dismiss = vi.spyOn(toast, "dismiss");
+  apply.mockResolvedValueOnce(42);
+  await user.click(screen.getByRole("button", { name: "Transkripti talep et kaydını sil" }));
+  await user.click(within(screen.getByRole("alertdialog")).getByText("Sil"));
+  const deletion = success.mock.results[0]!.value;
+  history.mockResolvedValue([{ ...demoHistory[0]!, created }]);
+  await user.click(screen.getByRole("button", { name: "Yapay zekâ" }));
+  const row = (await screen.findByRole("heading", { name: "Yapay zekâ" })).closest("section")!;
+  await user.click(await within(row).findByRole("button", { name: "Geri al" }));
+  expect(dismiss.mock.calls.some(([id]) => id === deletion)).toBe(created);
+});
+
+test("a hold that starts during a poll leaves the version for the next poll", async () => {
+  await timedApp();
+  dataVersion.mockResolvedValue(2);
+  let finish!: (data: Snapshot) => void;
+  snapshot.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  fireEvent.click(screen.getByRole("button", { name: "Ara" }));
+  const fresh = { ...demo, data_version: 2 };
+  await act(async () => { finish(fresh); });
+  expect(snapshot).toHaveBeenCalledTimes(2);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  snapshot.mockResolvedValue(fresh);
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(snapshot).toHaveBeenCalledTimes(3);
+});
+
+test("an app write that invalidates an unfinished history check leaves the assistant version pending", async () => {
+  const info = vi.spyOn(toast, "info");
+  await timedApp();
+  const fresh = { ...demo, data_version: 2 };
+  dataVersion.mockResolvedValue(2);
+  snapshot.mockResolvedValue(fresh);
+  let finish!: (changes: Change[]) => void;
+  history.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  await act(async () => { fireEvent.click(screen.getByRole("checkbox", { name: "Portfolyoyu yükle" })); });
+  await act(async () => { finish(demoHistory); });
+  expect(info).not.toHaveBeenCalled();
+  history.mockResolvedValue(demoHistory);
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(snapshot).toHaveBeenCalledTimes(4);
+  expect(info).toHaveBeenCalledTimes(1);
+});
+
+test("startup reads history first and catches a change already in the initial snapshot", async () => {
+  const info = vi.spyOn(toast, "info");
+  dataVersion.mockResolvedValue(2);
+  snapshot.mockResolvedValue({ ...demo, data_version: 2 });
+  history.mockResolvedValueOnce([]).mockResolvedValue(demoHistory);
+  await timedApp();
+  expect(history.mock.invocationCallOrder[0]).toBeLessThan(snapshot.mock.invocationCallOrder[0]!);
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(snapshot).toHaveBeenCalledTimes(1);
+  expect(info).toHaveBeenCalledTimes(1);
+});
+
+test("a board drop recalculates the position after a concurrent write", async () => {
+  const user = await board(true);
+  const card = within(screen.getByRole("region", { name: "Hazırlanıyor" }))
+    .getByRole("button", { name: /Veri Bilimi/ });
+  card.focus();
+  await user.keyboard("[Space]{ArrowLeft}");
+  const added = { ...demo.projects[0]!, id: 99, stage_id: 1, position: 0 };
+  snapshot.mockResolvedValue({
+    ...demo, data_version: 2,
+    projects: [added, ...demo.projects.map(p => p.stage_id === 1 ? { ...p, position: p.position + 1 } : p)],
+  });
+  await user.keyboard("[Space]");
+  expect(apply).toHaveBeenCalledWith({ type: "move_project", id: 1, stage_id: 1, index: 1 }, 2);
+});
+
+test("a new project draft survives its board lane leaving the screen", async () => {
+  const second = { ...demo.areas[0]!, id: 2, name: "Diğer alan", stages: [{ id: 5, name: "Açık", closed: false }] };
+  snapshot.mockResolvedValue({ ...demo, areas: [...demo.areas, second] });
+  const user = await board(true);
+  const filter = screen.getByRole("button", { name: "Diğer alan" });
+  await user.click(within(screen.getByRole("region", { name: "Hazırlanıyor" })).getByRole("button", { name: /proje ekle/i }));
+  const name = screen.getByLabelText("Proje adı");
+  await user.type(name, "Pano taslağı");
+  fireEvent.click(filter);
+  expect(screen.getByLabelText("Proje adı")).toBe(name);
+  expect(name).toHaveProperty("value", "Pano taslağı");
+});
+
+test("background refresh records the displayed snapshot version even if it is newer than the probe", async () => {
+  await timedApp();
+  dataVersion.mockResolvedValue(2);
+  snapshot.mockResolvedValue({ ...demo, data_version: 3 });
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  dataVersion.mockResolvedValue(3);
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(snapshot).toHaveBeenCalledTimes(2);
 });
