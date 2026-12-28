@@ -3,9 +3,9 @@
 
 The agent runs in its own worktree outside this repository, so ignored personal
 files are not there. Codex answers in the session open in its tmux pane when there is
-one (state/codex.live holds its id); otherwise it runs in the background. Claude Code and
-Antigravity always run in the background; the same pane then shows their live output.
-The conversation goes to state/conversation.jsonl, which the bottom pane displays.
+one (state/codex.live holds its id); otherwise it runs in the background. Claude Code
+opens in the same pane. Antigravity always runs in the background; the pane then shows
+its live output. The conversation goes to state/conversation.jsonl, which the bottom pane displays.
 """
 import argparse
 import fcntl
@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -62,6 +63,13 @@ def prepare(agent, ref, keep):
     return tree
 
 
+def claude_options(write, model, effort, settings=None):
+    options = ["--model", model, "--effort", effort, "--strict-mcp-config",
+               "--permission-mode", "acceptEdits" if write else "dontAsk",
+               "--settings", json.dumps({**CLAUDE_SETTINGS, **(settings or {})})]
+    return options if write else [*options, "--disallowedTools=Edit,Write,NotebookEdit"]
+
+
 def command(agent, prompt, thread, write, model, effort):
     if agent == "codex":
         sandbox = "workspace-write" if write else "read-only"
@@ -71,11 +79,7 @@ def command(agent, prompt, thread, write, model, effort):
             return ["codex", "exec", "resume", *options, thread, prompt]
         return ["codex", "exec", *options, prompt]
     if agent == "claude-code":
-        options = ["--output-format", "stream-json", "--verbose", "--model", model, "--effort", effort,
-                   "--permission-mode", "acceptEdits" if write else "dontAsk", "--strict-mcp-config",
-                   "--settings", json.dumps(CLAUDE_SETTINGS)]
-        if not write:
-            options += ["--disallowedTools", "Edit,Write,NotebookEdit"]
+        options = ["--output-format", "stream-json", "--verbose", *claude_options(write, model, effort)]
         if thread:
             options += ["--resume", thread]
         return ["claude", *options, "-p", prompt]
@@ -209,6 +213,37 @@ def open_live(pane, tree, model, effort, new):
     sys.exit("Codex did not become ready in its pane.")
 
 
+def ask_claude(pane, tree, thread, message, minutes, write, model, effort):
+    """Run Claude Code's own screen in the pane; a hook reports the end of the turn."""
+    done = STATE / "claude-code.done"
+    done.unlink(missing_ok=True)
+    save = {"type": "command", "command": "cat > " + shlex.quote(str(done) + ".tmp")
+            + " && " + shlex.join(["mv", str(done) + ".tmp", str(done)])}
+    hooks = {event: [{"hooks": [save]}] for event in ("Stop", "StopFailure")}
+    session = thread or str(uuid.uuid4())
+    shell = shlex.join([
+        "env", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "claude",
+        *(["--resume", session] if thread else ["--session-id", session]),
+        *claude_options(write, model, effort, {"hooks": hooks}), "--", f"[Claude] {message}"])
+    subprocess.run(["tmux", "respawn-pane", "-k", "-t", pane, "-c", str(tree), shell], check=True)
+    label(pane, *VIEWERS["claude-code"])
+    (STATE / "claude-code.thread").write_text(session)
+    started = time.monotonic()
+    while time.monotonic() - started < minutes * 60:
+        time.sleep(0.5)
+        if done.exists():
+            event = json.loads(done.read_text())
+            reply = event.get("last_assistant_message") or ""
+            if event.get("hook_event_name") == "StopFailure":
+                return None, f"{event.get('error')}: {reply}"
+            return reply, None
+        dead = subprocess.run(["tmux", "display", "-p", "-t", pane, "#{pane_dead} #{pane_current_command}"],
+                              capture_output=True, text=True).stdout
+        if not dead.startswith("0"):
+            return None, "Claude Code closed in its pane."
+    return None, f"No reply within {minutes:g} minutes; Claude Code may still be working in its pane."
+
+
 def ask_live(pane, thread, message, minutes, model, effort):
     """Queue a message into the open session and wait for the end of its turn.
 
@@ -286,7 +321,7 @@ def main():
     parser.add_argument("--new", action="store_true",
                         help="start a new Codex session in the pane instead of continuing")
     parser.add_argument("--background", action="store_true",
-                        help="run Codex apart from its pane, with no earlier context")
+                        help="run apart from the pane, with no earlier context")
     parser.add_argument("--write", action="store_true", help="let Claude Code or a background Codex run edit its worktree; the Codex pane always can")
     parser.add_argument("--keep", action="store_true", help="keep the worktree as it is")
     parser.add_argument("--ref", default="main", help="commit to work on (default: main)")
@@ -314,9 +349,16 @@ def main():
     tree = prepare(args.agent, args.ref, args.keep)
 
     pane = None
-    if args.agent == "codex" and not (args.background or args.resume):
+    if args.agent == "claude-code" and not args.background or (
+            args.agent == "codex" and not (args.background or args.resume)):
         pane = agent_pane()
-    if pane:
+    if pane and args.agent == "claude-code":
+        busy = (STATE / "codex.lock").open("a")  # held until this process ends
+        try:
+            fcntl.flock(busy, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("Codex is working in the pane. Wait for it or use --background.")
+    elif pane:
         live = open_live(pane, tree, args.model, args.effort, args.new)
     elif args.agent in VIEWERS and (viewer := agent_pane()):
         # Codex may be working in this pane, or start to: hold its lock while taking the pane.
@@ -333,9 +375,13 @@ def main():
     choice = f"[{' · '.join(filter(None, (args.model, args.effort)))}]\n" if args.model else ""
     record("claude", args.agent, choice + args.message)
     if pane:
-        reply, problem = ask_live(pane, live, args.message, args.minutes, args.model, args.effort)
+        if args.agent == "claude-code":
+            reply, problem = ask_claude(pane, tree, thread, args.message, args.minutes, args.write,
+                                        args.model, args.effort)
+        else:
+            reply, problem = ask_live(pane, live, args.message, args.minutes, args.model, args.effort)
         if not problem and not (reply or "").strip():
-            problem = "Codex returned an empty reply."
+            problem = "The agent returned an empty reply."
         record(args.agent, "claude", f"FAILED: {problem}" if problem else reply)
         if problem:
             sys.exit(f"FAILED: {problem}")

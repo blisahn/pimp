@@ -9,10 +9,11 @@ Claude Code in the side pane instead, with a lighter model than the orchestrator
 ## Decision
 Codex stays the main implementer. When its limit is reached, `.orchestra/ask.py claude-code`
 gives the task to Claude Code with a chosen model and effort, by default Claude Sonnet 5.6.
-It has its own worktree and runs headless in Claude Code's sandbox, without the
-orchestrator's memory or MCP servers. The side pane shows its live output.
+It has its own worktree and runs in Claude Code's sandbox, without the orchestrator's
+memory or MCP servers. Its normal screen opens in the side pane, so the user can watch,
+answer or stop it. A hook reports the end of the turn to the orchestrator.
 
 ## Consequences
 - Work continues, but the worker spends the same Claude plan as the orchestrator.
-- The user can watch this worker in the pane but not write to it.
+- Codex and Claude Code share one pane and take turns in it.
 - The orchestrator reviews the diff as it does for Codex.
