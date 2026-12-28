@@ -1,3 +1,4 @@
+import { backendNames, type ChatBackend } from "../chat";
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { getMessages, type Language } from "../i18n/messages";
 import { translateNotifications } from "../i18n/notifications";
@@ -9,6 +10,11 @@ export const groups = ["starred", "overdue", "due_today", "upcoming", "done_toda
 export type Group = typeof groups[number];
 
 export interface Settings {
+  chatOpen?: boolean;
+  docked?: boolean;
+  backend?: ChatBackend;
+  open_ai_api?: string;
+  anthropic_api?: string;
   language: Language;
   folded: Group[];
   view: typeof views[number];
@@ -24,6 +30,11 @@ export function readSettings(): Settings {
   try {
     const stored = JSON.parse(localStorage.getItem(key) ?? "{}");
     return {
+      chatOpen: stored?.chatOpen === true,
+      docked: stored?.docked === true,
+      backend: typeof stored?.backend === "string" && Object.hasOwn(backendNames, stored.backend) ? stored.backend : undefined,
+      open_ai_api: typeof stored?.open_ai_api === "string" ? stored.open_ai_api : undefined,
+      anthropic_api: typeof stored?.anthropic_api === "string" ? stored.anthropic_api : undefined,
       language: stored?.language === "en" ? "en" : defaults.language,
       folded: Array.isArray(stored?.folded) ? groups.filter(group => stored.folded.includes(group)) : [],
       theme: themes.find(theme => theme === stored?.theme) ?? defaults.theme,

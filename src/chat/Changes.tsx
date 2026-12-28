@@ -1,0 +1,53 @@
+import { useEffect, useState } from "react";
+import { useI18n } from "@/lib/i18n";
+import type { Change, Id } from "@/lib/model";
+import { useApp } from "@/lib/state";
+import { Button } from "@/components/ui/button";
+import { ChangeRow } from "@/screens/assistants/Assistants";
+import { useWords } from "./words";
+
+export function Changes({ ids, open }: { ids: Id[]; open: (id: Id) => void }) {
+  const { client, historyRevision, writeRevision, apply, loading } = useApp();
+  const [entries, setEntries] = useState<Change[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [stopped, setStopped] = useState(false);
+  const [reload, refresh] = useState(0);
+  const { t } = useI18n();
+  const w = useWords();
+  useEffect(() => {
+    let active = true;
+    client.changes(ids).then(data => {
+      if (!active) return;
+      setEntries(data.sort((a, b) => b.id - a.id));
+      setFailed(false);
+    }, () => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [ids, historyRevision, writeRevision, client, reload]);
+
+  async function undo(changes: Change[]) {
+    setBusy(true);
+    setStopped(false);
+    for (const change of changes) {
+      // An earlier change can become reversible after undoing a later one.
+      const result = await apply({ type: "undo_change", id: change.id }, {
+        undoingCreation: change.created,
+        onError: error => {
+          if (error?.code === "changed_since") setStopped(true);
+        },
+      });
+      if (result === undefined) break;
+    }
+    refresh(n => n + 1);
+    setBusy(false);
+  }
+  const remaining = entries.filter(e => !e.undone);
+  if (failed) return <p role="alert">{t.historyLoadFailed} <Button onClick={() => refresh(n => n + 1)}>{t.retry}</Button></p>;
+  return <div className="chat-changes">
+    <ul>{entries.map(change => <ChangeRow key={change.id} change={change} open={open}
+      undoing={busy} onUndo={item => undo([item])}/>)}</ul>
+    {remaining.length > 1 && <Button variant="outline" size="sm" disabled={busy || loading}
+      onClick={() => undo(remaining)}>{w("Tümünü geri al", "Undo all")}</Button>}
+    {stopped && <p role="alert">{w("Kayıt sonradan değişti. Geri alma durdu.", "A record changed since. Undo stopped.")}</p>}
+  </div>;
+}

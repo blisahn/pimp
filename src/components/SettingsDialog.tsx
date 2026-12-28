@@ -1,16 +1,20 @@
+import { ChatSettings } from "@/chat/ChatSettings";
+import type { Options } from "@/chat/options";
 import { useI18n } from "@/lib/i18n";
-import { useId, useState } from "react";
+import { useWords } from "@/chat/words";
+import { useId } from "react";
 import { Settings } from "lucide-react";
 import { accents, themes, useSettings } from "@/lib/settings";
 import { useApp } from "@/lib/state";
 import { Backups } from "./Backups";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
 
-export function SettingsDialog({ onRestored }: { onRestored: () => void }) {
+export function SettingsDialog({ options, onRestored }: { options: Options; onRestored: () => void }) {
+  const w = useWords();
   const { t } = useI18n();
   const { settings, update } = useSettings();
   const { snapshot, loading, backupStatus, restoreBackup } = useApp();
-  const [open, setOpen] = useState(false);
+  const { dialog: open, setDialog: setOpen } = options;
   const accentHint = useId();
   const black = settings.theme === "black";
   return <Dialog open={open} onOpenChange={setOpen}>
@@ -45,7 +49,10 @@ export function SettingsDialog({ onRestored }: { onRestored: () => void }) {
               onChange={() => update({ language })}/>{t.languages[language]}
           </label>)}
       </fieldset>
-      <Backups snapshot={snapshot} loadStatus={backupStatus} busy={loading} restore={async day => {
+      <ChatSettings options={options}/>
+      {options.running && <p role="status">{w("Yedeği geri yüklemek için sohbet yanıtının bitmesini bekle veya yanıtı durdur.",
+        "Wait for the chat to finish or stop it before restoring a backup.")}</p>}
+      <Backups snapshot={snapshot} loadStatus={backupStatus} busy={loading || options.running} restore={async day => {
         const restored = await restoreBackup(day);
         if (restored) { onRestored(); setOpen(false); }
         return restored;

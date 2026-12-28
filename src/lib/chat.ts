@@ -102,3 +102,7 @@ export interface ChatApi {
   chatStatusTurn(): Promise<ChatTurnStatus>;
   chatCancel(): Promise<void>;
 }
+
+export const backendNames: Record<ChatBackend, string> = {
+  codex: "Codex", claude: "Claude Code", open_ai_api: "OpenAI API", anthropic_api: "Anthropic API",
+};

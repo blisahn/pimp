@@ -12,6 +12,8 @@ export function reportError(error: unknown) {
 }
 
 interface State {
+  client: Api;
+  chatWrites: React.RefObject<{ pending: boolean; ids: Set<Id> }>;
   snapshot: Snapshot;
   loading: boolean;
   restoring: boolean;
@@ -59,6 +61,7 @@ export function useRefreshHold(active: boolean) {
 export function Provider({ children }: { children: ReactNode }) {
   const { t } = useI18n();
   const api = useRef<Api | null>(null);
+  const chatWrites = useRef({ pending: false, ids: new Set<Id>() });
   const writing = useRef(false);
   const generation = useRef(0);
   const database = useRef(0);
@@ -123,6 +126,8 @@ export function Provider({ children }: { children: ReactNode }) {
     let checkInitialHistory = true;
     const checkAssistantChanges = async (isCurrent: () => boolean): Promise<boolean> => {
       try {
+        // Wait for exact turn IDs before announcing concurrent external writes.
+        if (chatWrites.current.pending) return false;
         const seen = seenChangeIdRef.current;
         if (seen === undefined) {
           const latest = await latestChangeId(client);
@@ -143,12 +148,16 @@ export function Provider({ children }: { children: ReactNode }) {
               break;
             }
             newest ??= entry.id;
-            if (!entry.undone) batch.push(entry);
+            if (!entry.undone && !chatWrites.current.ids.has(entry.id)) batch.push(entry);
           }
           if (reachedSeen || page.length < 50) break;
           before = page[page.length - 1]!.id;
         }
+        if (chatWrites.current.pending) return false;
         seenChangeIdRef.current = newest ?? seen;
+        for (const id of chatWrites.current.ids) {
+          if (id <= seenChangeIdRef.current) chatWrites.current.ids.delete(id);
+        }
         if (batch.length > 0) {
           const agents = [...new Set(batch.map(entry => entry.agent))];
           notifyAssistantChanges(
@@ -236,6 +245,7 @@ export function Provider({ children }: { children: ReactNode }) {
     setRestoring(true);
     try {
       await client.restoreBackup(day);
+      chatWrites.current.ids.clear();
       database.current++;
       setRestoreRevision(database.current);
       dismissUndoNotifications();
@@ -333,7 +343,7 @@ export function Provider({ children }: { children: ReactNode }) {
       {api.current && <Backups loadStatus={backupStatus} restore={restoreBackup} busy={restoring}/>}
     </>}
   </div>;
-  return <Context.Provider value={{ snapshot, loading: loading || restoring, restoring, writeRevision, historyRevision,
+  return <Context.Provider value={{ client: api.current!, chatWrites, snapshot, loading: loading || restoring, restoring, writeRevision, historyRevision,
     restoreRevision, finishedId, holdRefresh, applyLatest, history, onShowAssistants,
     apply, undo, backupStatus, restoreBackup }}>{children}</Context.Provider>;
 }

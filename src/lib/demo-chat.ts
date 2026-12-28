@@ -1,6 +1,6 @@
 import catalog from "../../chat/model-catalog.json";
 import type { Api } from "./api";
-import type { ApiBackend, ApiModels, ChatMessage, Conversation } from "./chat";
+import type { ApiBackend, ApiModels, ChatMessage, Conversation, InstalledBackend } from "./chat";
 import { demoHistory } from "./demo";
 import type { Change } from "./model";
 
@@ -15,7 +15,14 @@ function message(role: ChatMessage["role"], text: string, context: string | null
   return { role, text, context, backend: null, model: null, error: null, steps: [], notices: [], change_ids: [] };
 }
 
-export function demoChat(): Omit<Api, "snapshot" | "backupStatus" | "dataVersion"> {
+interface DemoOptions {
+  damaged?: boolean;
+  remaining?: InstalledBackend[];
+  correctedText?: string;
+  allowRestore?: boolean;
+}
+
+export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "backupStatus" | "dataVersion"> {
   const initialChange = demoHistory[1]!;
   const created = Date.parse(initialChange.at);
   const conversations = new Map<string, Conversation>([[starterId, {
@@ -49,9 +56,12 @@ export function demoChat(): Omit<Api, "snapshot" | "backupStatus" | "dataVersion
       keys.add(backend);
     },
     chatClearKey: async backend => { keys.delete(backend); },
-    chatList: async () => [...conversations.values()]
-      .sort((a, b) => b.updated - a.updated)
-      .map(({ id, title, created, updated }) => ({ type: "summary", id, title, created, updated })),
+    chatList: async () => [
+      ...[...conversations.values()]
+        .sort((a, b) => b.updated - a.updated)
+        .map(({ id, title, created, updated }) => ({ type: "summary" as const, id, title, created, updated })),
+      ...(options.damaged ? [{ type: "damaged" as const, id: null }] : []),
+    ],
     chatOpen: async id => {
       const conversation = conversations.get(id);
       if (!conversation) throw { code: "chat_not_found" };
@@ -60,7 +70,7 @@ export function demoChat(): Omit<Api, "snapshot" | "backupStatus" | "dataVersion
     chatDelete: async id => {
       if (active) throw { code: "chat_busy" };
       if (!conversations.delete(id)) throw { code: "chat_not_found" };
-      return { remaining_programs: [] };
+      return { remaining_programs: options.remaining ?? [] };
     },
     chatSend: async (request, onEvent) => {
       if (active) throw { code: "chat_busy" };
@@ -110,6 +120,10 @@ export function demoChat(): Omit<Api, "snapshot" | "backupStatus" | "dataVersion
           emit({ type: "text", data: fragment });
           await wait();
         }
+        if (!turn.cancelled && options.correctedText !== undefined) {
+          answer.text = options.correctedText;
+          emit({ type: "text_replaced", data: answer.text });
+        }
         answer.error = turn.cancelled ? "cancelled" : null;
         conversation.updated = Date.now();
         emit(turn.cancelled ? { type: "failed", data: "cancelled" } : { type: "done" });
@@ -138,6 +152,12 @@ export function demoChat(): Omit<Api, "snapshot" | "backupStatus" | "dataVersion
       history.set(change.id, { ...change, can_undo: false, undone: true });
       return null;
     },
-    restoreBackup: async () => { throw { code: active ? "chat_busy" : "backup" }; },
+    restoreBackup: async () => {
+      if (active || !options.allowRestore) throw { code: active ? "chat_busy" : "backup" };
+      history.clear();
+      for (const conversation of conversations.values()) {
+        for (const item of conversation.messages) item.change_ids = [];
+      }
+    },
   };
 }

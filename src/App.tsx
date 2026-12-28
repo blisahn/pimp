@@ -4,7 +4,10 @@ import { SettingsDialog } from "@/components/SettingsDialog";
 import { Search, pageIds, type Page } from "@/components/Search";
 import { motion, MotionConfig } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Plus, SearchIcon } from "lucide-react";
+import { Chat } from "./chat/Chat";
+import { useChatOptions } from "./chat/options";
+import { useWords } from "./chat/words";
+import { MessageCircle, Plus, SearchIcon } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
 import { DeadlineForm, LinkForm, ProjectForm, TaskForm } from "@/components/forms/Forms";
@@ -20,6 +23,18 @@ import { Detail, type ProjectEditor } from "@/screens/detail/Detail";
 function Shell() {
   const { t } = useI18n();
   const { snapshot: { areas, projects, tasks, today }, onShowAssistants, restoreRevision, restoring } = useApp();
+  const { settings, update } = useSettings();
+  const options = useChatOptions();
+  const w = useWords();
+  const chatButton = useRef<HTMLButtonElement>(null);
+  const [signal, setSignal] = useState<"running" | "new" | null>(null);
+  const docked = settings.chatOpen && settings.docked;
+  const [returningToChat, setReturningToChat] = useState(false);
+  function closeChat() {
+    setReturningToChat(true);
+    update({ chatOpen: false });
+    chatButton.current?.focus();
+  }
   const [page, setPage] = useState<Page>("today");
   const [visited, setVisited] = useState<Page[]>(["today"]);
   const [health, setHealth] = useState<Health | null>(null);
@@ -39,7 +54,7 @@ function Shell() {
   const [drafts, setDrafts] = useState<Record<Id, string>>({});
   const panel = useRef<HTMLElement>(null);
   const [narrow, setNarrow] = useState(() => matchMedia("(width < 1150px)").matches);
-  const covered = narrow && !!project;
+  const covered = narrow && !!project && !settings.chatOpen && !returningToChat;
   const restore = useRef(false);
   useEffect(() => {
     const media = matchMedia("(width < 1150px)");
@@ -96,22 +111,33 @@ function Shell() {
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
       if (e.defaultPrevented || document.querySelector('[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-dragging=true]')) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        chatButton.current?.click();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         showSearch(true);
-      } else if (e.key === "Escape" && panel.current) close();
+      } else if (e.key === "Escape" && panel.current && !(e.target instanceof Element && e.target.closest(".chat"))) close();
     }
     window.addEventListener("keydown", shortcut, true);
     return () => window.removeEventListener("keydown", shortcut, true);
   }, []);
 
   const add = (selected?: Id) => <Button size="lg" onClick={() => create(selected ?? areas[0]?.id)}><Plus/>{t.newProject}</Button>;
-  return <div className="shell" onFocusCapture={e => {
+  return <div className="shell" data-chat-docked={!!docked} onFocusCapture={e => {
+    if (returningToChat && !chatButton.current?.contains(e.target)) setReturningToChat(false);
     if (e.currentTarget.contains(e.target) && !panel.current?.contains(e.target)) lastFocus.current = e.target;
   }}>
     <aside className="rail" inert={covered}>
       <div className="brand"><span/>{t.brand}</div>
       <button aria-label={t.search} aria-keyshortcuts="Control+k" onClick={() => showSearch(true)}><SearchIcon size={16}/>{t.search}<kbd>Ctrl K</kbd></button>
+      <button ref={chatButton} aria-label={w("Sohbet", "Chat")} aria-keyshortcuts="Control+j" aria-expanded={!!settings.chatOpen}
+        onClick={() => settings.chatOpen ? closeChat() : update({ chatOpen: true })}>
+        <MessageCircle size={16}/>{w("Sohbet", "Chat")}
+        {signal && <span className="size-2 rounded-full bg-primary" role="status"
+          aria-label={signal === "running" ? w("Yanıtlıyor", "Answering") : w("Yeni yanıt", "New answer")}/>}
+        <kbd>Ctrl J</kbd>
+      </button>
       <nav aria-label={t.mainMenu}>
         {pageIds.map(key => <button key={key} aria-label={t.pages[key]}
           aria-describedby={counts[key] !== undefined ? "count-" + key : undefined}
@@ -126,7 +152,7 @@ function Shell() {
           <span className="truncate">{a.name}</span><small id={"area-" + a.id}>{projects.filter(p => p.area_id === a.id).length}</small>
         </button>)}
       </nav>
-      <SettingsDialog onRestored={() => setDrafts({})}/>
+      <SettingsDialog options={options} onRestored={() => setDrafts({})}/>
     </aside>
     <main inert={covered}>
       {!areas.length ? <Welcome start={create}/> : visited.map(key =>
@@ -153,6 +179,7 @@ function Shell() {
         edit={record => edit({ record, revision: restoreRevision })}
         updateTitle={value => setDrafts(previous => ({ ...previous, [project.id]: value }))}/>
     </motion.aside>}
+    <Chat options={options} project={project} open={open} close={closeChat} signal={setSignal}/>
     {creating?.revision === restoreRevision && <ProjectForm areaId={creating.areaId} stageId={creating.stageId}
       close={() => create(undefined)} created={open}/>}
     {editor?.type === "project" && <ProjectForm project={editor.project} areaId={editor.project.area_id} close={closeEditor}/>}

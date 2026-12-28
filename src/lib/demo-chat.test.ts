@@ -53,3 +53,12 @@ test("can cancel after the change commits and keeps its card", async () => {
   await expect(api.chatDelete(conversation.id)).resolves.toEqual({ remaining_programs: [] });
   await expect(api.chatOpen(conversation.id)).rejects.toMatchObject({ code: "chat_not_found" });
 });
+
+test("the corrected answer replaces streamed text in storage", async () => {
+  const { demoChat } = await import("./demo-chat");
+  const api = demoChat({ correctedText: "Corrected" });
+  const events: ChatEvent[] = [];
+  const conversation = await api.chatSend({ backend: "codex", text: "Question" }, e => events.push(e));
+  expect(events.at(-2)).toEqual({ type: "text_replaced", data: "Corrected" });
+  expect((await api.chatOpen(conversation.id)).messages.at(-1)?.text).toBe("Corrected");
+});

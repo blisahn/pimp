@@ -29,7 +29,7 @@ function ExpandableText({ text, className }: { text: string; className?: string 
   </span>;
 }
 
-function ChangeRow({ change, open, undoing, onUndo }: {
+export function ChangeRow({ change, open, undoing, onUndo }: {
   change: Change;
   open: (id: Id) => void;
   undoing: boolean;
