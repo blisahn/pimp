@@ -21,6 +21,8 @@ pub struct Conversation {
     pub(crate) sessions: Vec<Session>,
     #[serde(skip)]
     pub(crate) claude_dir: Option<PathBuf>,
+    #[serde(skip)]
+    pub(crate) recorded_turns: Vec<RecordedTurn>,
 }
 
 // The disk representation includes provider state that the web view must never receive.
@@ -35,6 +37,31 @@ struct SavedConversation {
     api: Option<api::Session>,
     sessions: Vec<Session>,
     claude_dir: Option<PathBuf>,
+    recorded_turns: Vec<RecordedTurn>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecordedTurn {
+    pub id: String,
+    pub database: i32,
+    pub message: usize,
+}
+
+impl Conversation {
+    pub(crate) fn refresh_changes(&mut self, database: Option<&AgentStore>) -> io::Result<()> {
+        for message in &mut self.messages {
+            message.change_ids.clear();
+        }
+        if let Some(database) = database {
+            for turn in &self.recorded_turns {
+                self.messages[turn.message].change_ids = database
+                    .turn_change_ids(turn.database, &turn.id)
+                    .map_err(io::Error::other)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Serialize)]
@@ -48,7 +75,8 @@ pub(crate) struct Session {
     pub seen: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum Entry {
     Summary {
         id: Uuid,
@@ -57,6 +85,8 @@ pub enum Entry {
         updated: u64,
     },
     Damaged {
+        id: Option<Uuid>,
+        #[serde(skip)]
         file: PathBuf,
     },
 }
@@ -119,7 +149,13 @@ impl Conversations {
 
     pub fn create(&self) -> io::Result<Conversation> {
         let _lock = self.lock()?;
-        let mut c = Conversation {
+        let (mut c, mut file) = self.draft();
+        file.save(&mut c)?;
+        Ok(c)
+    }
+
+    pub(crate) fn draft(&self) -> (Conversation, Snapshot) {
+        let c = Conversation {
             id: Uuid::new_v4(),
             title: String::new(),
             created: now(),
@@ -128,13 +164,21 @@ impl Conversations {
             api: None,
             sessions: vec![],
             claude_dir: None,
+            recorded_turns: vec![],
         };
-        Snapshot::new(self.path(c.id), None).save(&mut c)?;
-        Ok(c)
+        let file = Snapshot::new(self.path(c.id), None);
+        (c, file)
     }
 
     pub fn open(&self, id: Uuid) -> io::Result<Conversation> {
-        self.load(id).map(|(c, _)| c)
+        let (mut c, _) = self.load(id)?;
+        let database = if c.recorded_turns.is_empty() {
+            None
+        } else {
+            AgentStore::open(&self.programs.database).ok()
+        };
+        c.refresh_changes(database.as_ref())?;
+        Ok(c)
     }
 
     pub(crate) fn load(&self, id: Uuid) -> io::Result<(Conversation, Snapshot)> {
@@ -157,6 +201,11 @@ impl Conversations {
                 .any(|m| m[0].role != Role::User || m[1].role != Role::Assistant)
             || c.api.as_ref().is_some_and(|api| !api.valid(&c.messages))
             || c.sessions.iter().any(|s| s.seen > c.messages.len())
+            || c.recorded_turns.iter().any(|turn| {
+                c.messages
+                    .get(turn.message)
+                    .is_none_or(|msg| msg.role != Role::Assistant)
+            })
         {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -170,12 +219,12 @@ impl Conversations {
             if path.extension().is_none_or(|ext| ext != "json") {
                 continue;
             }
-            let c = path
+            let id = path
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .and_then(|s| Uuid::parse_str(s).ok())
-                .filter(|&id| self.path(id) == path)
-                .and_then(|id| self.open(id).ok());
+                .filter(|&id| self.path(id) == path);
+            let c = id.and_then(|id| self.load(id).ok().map(|(c, _)| c));
             entries.push(match c {
                 Some(c) => Entry::Summary {
                     id: c.id,
@@ -183,7 +232,7 @@ impl Conversations {
                     created: c.created,
                     updated: c.updated,
                 },
-                None => Entry::Damaged { file: path },
+                None => Entry::Damaged { id, file: path },
             });
         }
         entries.sort_by_key(|x| {

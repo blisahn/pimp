@@ -1020,3 +1020,25 @@ fn a_relative_xdg_data_home_is_ignored() {
     assert_eq!(output["projects"].as_array().unwrap().len(), 2);
     assert!(client.close_and_wait().success());
 }
+
+#[test]
+fn tracked_mcp_writes_attach_only_the_committed_history_row() {
+    const TURN: &str = "1234567890abcdef1234567890abcdef";
+    let fixture = Fixture::new();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pimp-mcp"));
+    cmd.arg("--db")
+        .arg(&fixture.db_path)
+        .args(["--chat-turn", TURN]);
+    let mut chat = McpClient::spawn_command(cmd);
+    let mut external = McpClient::spawn(Some(&fixture.db_path), fixture.dir.path());
+    chat.initialize("same-assistant", None);
+    external.initialize("same-assistant", None);
+    external.call_ok("save_project", json!({"id": 1, "name": "External edit"}));
+    chat.call_ok("save_project", json!({"id": 2, "name": "Chat edit"}));
+    let agent = pimp_core::agent::AgentStore::open(&fixture.db_path).unwrap();
+    let ids = agent
+        .turn_change_ids(agent.application_id().unwrap(), TURN)
+        .unwrap();
+    assert_eq!(ids, [2]);
+    assert_eq!(fixture.store().changes(&ids).unwrap()[0].title, "Chat edit");
+}

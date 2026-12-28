@@ -434,7 +434,7 @@ fn an_assistant_never_creates_or_upgrades_a_database() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     drop(Store::open(&path).unwrap());
     let db = Connection::open(&path).unwrap();
-    for (version, older) in [(3, true), (5, false)] {
+    for (version, older) in [(3, true), (6, false)] {
         db.pragma_update(None, "user_version", version).unwrap();
         match AgentStore::open(&path).err().unwrap() {
             Error::OlderVersion => assert!(older),
@@ -731,4 +731,93 @@ fn null_clear_flags_keep_the_due_date_and_deadline_time() {
     f.agent(json!({"type":"save_deadline","id":1,"clear_time":null}));
     assert_eq!(f.data(), before);
     assert!(f.history().is_empty());
+}
+
+#[test]
+fn chat_history_tracks_commits_from_concurrent_writers() {
+    let f = fixture();
+    let path = f.path();
+    let day = now().date_naive();
+    f.app.backup_daily(&path, day).unwrap();
+    let writer = AgentStore::open(&path).unwrap();
+    let database = writer.application_id().unwrap();
+    assert_ne!(database, 0);
+
+    let write = |title: &str| {
+        serde_json::from_value(json!({
+            "type": "save_project", "stage_id": 1, "name": title,
+        }))
+        .unwrap()
+    };
+    let start = std::sync::Barrier::new(2);
+    let item_ids = thread::scope(|scope| {
+        let workers = [("first", "Alpha turn"), ("second", "Beta turn")].map(|(turn, title)| {
+            let path = &path;
+            let start = &start;
+            let write = &write;
+            scope.spawn(move || {
+                let mut agent = AgentStore::open(path).unwrap();
+                start.wait();
+                agent
+                    .apply_for_turn("Same agent", write(title), now(), || false, Some(turn))
+                    .unwrap()
+            })
+        });
+        workers.map(|worker| worker.join().unwrap())
+    });
+
+    let mut writer = writer;
+    // Cancel after the history row has been written inside the transaction.
+    let checks = std::cell::Cell::new(0);
+    let cancelled = || {
+        checks.set(checks.get() + 1);
+        checks.get() == 2
+    };
+    assert!(matches!(
+        writer.apply_for_turn(
+            "Same agent",
+            write("Cancelled"),
+            now(),
+            cancelled,
+            Some("first")
+        ),
+        Err(Error::Cancelled)
+    ));
+    let [first, second] = ["first", "second"].map(|turn| {
+        let ids = writer.turn_change_ids(database, turn).unwrap();
+        assert_eq!(ids.len(), 1);
+        ids[0]
+    });
+    assert_ne!(first, second);
+    let entries = f.app.changes(&[first, 999, second]).unwrap();
+    assert_eq!(entries, [f.change(first), f.change(second)]);
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry.item_id)
+            .collect::<Vec<_>>(),
+        item_ids
+    );
+
+    drop(writer);
+    let mut app = Some(f.app);
+    backup::restore_store(&mut app, &path, day, now()).unwrap();
+    let mut writer = AgentStore::open(&path).unwrap();
+    writer
+        .apply_for_turn(
+            "Same agent",
+            write("New database"),
+            now(),
+            || false,
+            Some("first"),
+        )
+        .unwrap();
+    assert_ne!(writer.application_id().unwrap(), database);
+    assert!(
+        writer
+            .turn_change_ids(database, "first")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(app.unwrap().history(10, None).unwrap()[0].id, 1);
 }

@@ -1,0 +1,27 @@
+[
+  {
+    "backend": "open_ai_api",
+    "default": "gpt-6.3-astra",
+    "prices_checked": "2026-12-28",
+    "choices": [
+      { "id": "gpt-6.3-astra", "pricing": { "input_usd_per_million": 8, "output_usd_per_million": 40 }, "long_prompt": null },
+      { "id": "gpt-6.2-sol", "pricing": { "input_usd_per_million": 2, "output_usd_per_million": 10 }, "long_prompt": null },
+      { "id": "gpt-6.1-terra", "pricing": { "input_usd_per_million": 1, "output_usd_per_million": 5 }, "long_prompt": null },
+      { "id": "gpt-6-luna", "pricing": { "input_usd_per_million": 0.10, "output_usd_per_million": 0.50 }, "long_prompt": null }
+    ]
+  },
+  {
+    "backend": "anthropic_api",
+    "default": "claude-opus-5-6",
+    "prices_checked": "2026-12-28",
+    "choices": [
+      { "id": "claude-opus-5-6", "pricing": { "input_usd_per_million": 4, "output_usd_per_million": 20 }, "long_prompt": null },
+      { "id": "claude-sonnet-5-6", "pricing": { "input_usd_per_million": 2, "output_usd_per_million": 10 }, "long_prompt": null },
+      {
+        "id": "claude-haiku-5-5",
+        "pricing": { "input_usd_per_million": 0.10, "output_usd_per_million": 0.50 },
+        "long_prompt": { "above_input_tokens": 100000, "pricing": { "input_usd_per_million": 0.50, "output_usd_per_million": 2.50 } }
+      }
+    ]
+  }
+]

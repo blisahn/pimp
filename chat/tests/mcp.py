@@ -7,6 +7,9 @@ from pathlib import Path
 
 assert "OPENAI_API_KEY" not in os.environ and "ANTHROPIC_API_KEY" not in os.environ
 directory = Path(sys.argv[2])
+if len(sys.argv) > 3:
+    assert len(sys.argv) == 5 and sys.argv[3] == "--chat-turn"
+    (directory / "turn").write_text(sys.argv[4])
 calls = 0
 for line in sys.stdin:
     request = json.loads(line)

@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import App from "./App";
 import { loadApi, type Api } from "./lib/api";
+import { demoChat } from "./lib/demo-chat";
 import { demo, demoHistory } from "./lib/demo";
 import type { Change, Snapshot } from "./lib/model";
 
@@ -31,7 +32,7 @@ beforeEach(() => {
   restoreBackup.mockReset().mockResolvedValue(undefined);
   history.mockReset().mockResolvedValue([]);
   dataVersion.mockReset().mockResolvedValue(1);
-  vi.mocked(loadApi).mockResolvedValue({ apply, snapshot, backupStatus, restoreBackup, history, dataVersion });
+  vi.mocked(loadApi).mockResolvedValue({ ...demoChat(), apply, snapshot, backupStatus, restoreBackup, history, dataVersion });
 });
 afterEach(() => {
   localStorage.removeItem("pimp.settings");

@@ -1,0 +1,428 @@
+use std::{
+    io,
+    path::PathBuf,
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use pimp_chat::{
+    ApiModels, Backend, Conversation, Conversations, Entry, Event, Failure, Programs, Status, Uuid,
+};
+use serde::Serialize;
+use tauri::{AppHandle, Manager, State, ipc::Channel};
+use zeroize::Zeroizing;
+
+use crate::Db;
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(crate) enum ChatError {
+    Core(pimp_core::Error),
+    Code { code: ErrorCode },
+    Backend { code: ErrorCode, failure: Failure },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum ErrorCode {
+    #[serde(rename = "chat_busy")]
+    Busy,
+    #[serde(rename = "chat_failure")]
+    Failure,
+    #[serde(rename = "chat_storage")]
+    Storage,
+    #[serde(rename = "chat_damaged")]
+    Damaged,
+    #[serde(rename = "chat_not_found")]
+    NotFound,
+    #[serde(rename = "chat_worker")]
+    Worker,
+}
+
+impl From<pimp_core::Error> for ChatError {
+    fn from(error: pimp_core::Error) -> Self {
+        Self::Core(error)
+    }
+}
+
+impl From<io::Error> for ChatError {
+    fn from(error: io::Error) -> Self {
+        let code = match error.kind() {
+            io::ErrorKind::WouldBlock => ErrorCode::Busy,
+            io::ErrorKind::InvalidData => ErrorCode::Damaged,
+            io::ErrorKind::NotFound => ErrorCode::NotFound,
+            _ => ErrorCode::Storage,
+        };
+        Self::Code { code }
+    }
+}
+
+impl From<Failure> for ChatError {
+    fn from(failure: Failure) -> Self {
+        Self::Backend {
+            code: ErrorCode::Failure,
+            failure,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Chat {
+    folder: PathBuf,
+    database: PathBuf,
+    gate: Arc<Gate>,
+}
+
+impl Chat {
+    pub(crate) fn new(folder: PathBuf, database: PathBuf) -> Self {
+        Self {
+            folder,
+            database,
+            gate: Arc::default(),
+        }
+    }
+
+    fn conversations(&self) -> Result<Conversations, ChatError> {
+        let programs = Programs::desktop(
+            &self.folder,
+            self.database.clone(),
+            &std::env::current_exe()?,
+        )?;
+        Ok(Conversations::new(
+            self.folder.join("conversations"),
+            programs,
+        )?)
+    }
+
+    pub(crate) fn restore(&self) -> Result<Guard, ChatError> {
+        self.gate.acquire(Activity::Restore)
+    }
+
+    pub(crate) fn shutdown(&self) {
+        self.gate.shutdown(Duration::from_secs(2));
+    }
+}
+
+#[derive(Default)]
+struct Gate {
+    state: Mutex<GateState>,
+    finished: Condvar,
+}
+
+#[derive(Default)]
+struct GateState {
+    closing: bool,
+    activity: Option<Activity>,
+}
+
+enum Activity {
+    Turn {
+        cancel: Arc<AtomicBool>,
+        id: Option<Uuid>,
+    },
+    Restore,
+}
+
+pub(crate) struct Guard(Arc<Gate>);
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        self.0.lock().activity = None;
+        self.0.finished.notify_all();
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum TurnStatus {
+    Idle,
+    Running { id: Option<Uuid> },
+}
+
+impl Gate {
+    fn lock(&self) -> MutexGuard<'_, GateState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn acquire(self: &Arc<Self>, activity: Activity) -> Result<Guard, ChatError> {
+        let mut state = self.lock();
+        if state.closing || state.activity.is_some() {
+            return Err(ChatError::Code {
+                code: ErrorCode::Busy,
+            });
+        }
+        state.activity = Some(activity);
+        Ok(Guard(self.clone()))
+    }
+
+    fn start(self: &Arc<Self>, id: Option<Uuid>) -> Result<(Guard, Arc<AtomicBool>), ChatError> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let guard = self.acquire(Activity::Turn {
+            cancel: cancel.clone(),
+            id,
+        })?;
+        Ok((guard, cancel))
+    }
+
+    fn set_id(&self, id: Uuid) {
+        if let Some(Activity::Turn { id: current, .. }) = &mut self.lock().activity {
+            *current = Some(id);
+        }
+    }
+
+    fn status(&self) -> TurnStatus {
+        match &self.lock().activity {
+            Some(Activity::Turn { id, .. }) => TurnStatus::Running { id: *id },
+            _ => TurnStatus::Idle,
+        }
+    }
+
+    fn cancel(&self) {
+        Self::cancel_turn(&self.lock());
+    }
+
+    fn cancel_turn(state: &GateState) {
+        if let Some(Activity::Turn { cancel, .. }) = &state.activity {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn shutdown(&self, timeout: Duration) {
+        let mut state = self.lock();
+        state.closing = true;
+        Self::cancel_turn(&state);
+        let _ = self.finished.wait_timeout_while(state, timeout, |state| {
+            matches!(state.activity, Some(Activity::Turn { .. }))
+        });
+    }
+}
+
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, ChatError> + Send + 'static,
+) -> Result<T, ChatError> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|_| ChatError::Code {
+            code: ErrorCode::Worker,
+        })?
+}
+
+#[tauri::command]
+pub(crate) async fn chat_status(
+    chat: State<'_, Chat>,
+    backend: Backend,
+) -> Result<Status, ChatError> {
+    let chat = chat.inner().clone();
+    blocking(move || Ok(chat.conversations()?.programs.status(backend)?)).await
+}
+
+#[tauri::command]
+pub(crate) async fn chat_set_key(backend: Backend, key: String) -> Result<(), ChatError> {
+    let key = Zeroizing::new(key);
+    blocking(move || Ok(backend.set_key(&key)?)).await
+}
+
+#[tauri::command]
+pub(crate) async fn chat_clear_key(backend: Backend) -> Result<(), ChatError> {
+    blocking(move || Ok(backend.clear_key()?)).await
+}
+
+#[tauri::command]
+pub(crate) fn chat_models() -> &'static [ApiModels; 2] {
+    pimp_chat::models()
+}
+
+#[tauri::command]
+pub(crate) async fn chat_list(chat: State<'_, Chat>) -> Result<Vec<Entry>, ChatError> {
+    let chat = chat.inner().clone();
+    blocking(move || Ok(chat.conversations()?.list()?)).await
+}
+
+#[tauri::command]
+pub(crate) async fn chat_open(chat: State<'_, Chat>, id: Uuid) -> Result<Conversation, ChatError> {
+    let chat = chat.inner().clone();
+    blocking(move || Ok(chat.conversations()?.open(id)?)).await
+}
+
+#[derive(Serialize)]
+pub(crate) struct Deleted {
+    remaining_programs: Vec<Backend>,
+}
+
+#[tauri::command]
+pub(crate) async fn chat_delete(chat: State<'_, Chat>, id: Uuid) -> Result<Deleted, ChatError> {
+    let chat = chat.inner().clone();
+    blocking(move || {
+        Ok(Deleted {
+            remaining_programs: chat.conversations()?.delete(id)?,
+        })
+    })
+    .await
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct SendRequest {
+    id: Option<Uuid>,
+    backend: Backend,
+    model: Option<String>,
+    text: String,
+    context: Option<String>,
+}
+
+#[tauri::command]
+pub(crate) async fn chat_send(
+    app: AppHandle,
+    chat: State<'_, Chat>,
+    request: SendRequest,
+    channel: Channel<Event>,
+) -> Result<Conversation, ChatError> {
+    let chat = chat.inner().clone();
+    let (guard, cancel) = chat.gate.start(request.id)?;
+    blocking(move || {
+        let _guard = guard;
+        let db = app.state::<Db>();
+        db.with(|state, path| state.open(&db.folder, path).map(|_| ()))?;
+        Ok(chat.conversations()?.send_turn(
+            request.id,
+            request.backend,
+            request.model.as_deref().unwrap_or_default(),
+            &request.text,
+            request.context.as_deref(),
+            |event| {
+                if let Event::Started(id) = &event {
+                    chat.gate.set_id(*id);
+                }
+                // Reloading the web view can disconnect this receiver.
+                let _ = channel.send(event);
+            },
+            &cancel,
+        )?)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) fn chat_status_turn(chat: State<'_, Chat>) -> TurnStatus {
+    chat.gate.status()
+}
+
+#[tauri::command]
+pub(crate) fn chat_cancel(chat: State<'_, Chat>) {
+    chat.gate.cancel();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn busy(error: ChatError) {
+        assert!(matches!(
+            error,
+            ChatError::Code {
+                code: ErrorCode::Busy
+            }
+        ));
+    }
+
+    #[test]
+    fn turns_and_restore_exclude_each_other_and_allow_cancellation_after_reload() {
+        let chat = Chat::new(PathBuf::new(), PathBuf::new());
+        let (turn, cancel) = chat.gate.start(None).unwrap();
+        busy(chat.gate.start(None).err().unwrap());
+        busy(chat.restore().err().unwrap());
+        assert_eq!(chat.gate.status(), TurnStatus::Running { id: None });
+        let id = Uuid::new_v4();
+        chat.gate.set_id(id);
+        assert_eq!(
+            chat.clone().gate.status(),
+            TurnStatus::Running { id: Some(id) }
+        );
+        chat.clone().gate.cancel();
+        assert!(cancel.load(Ordering::Relaxed));
+        drop(turn);
+        let restore = chat.restore().unwrap();
+        busy(chat.gate.start(None).err().unwrap());
+        drop(restore);
+        assert!(chat.gate.start(None).is_ok());
+    }
+
+    #[test]
+    fn chat_wire_values_are_tagged_and_catalog_matches_api_defaults() {
+        let models = serde_json::to_value(chat_models()).unwrap();
+        assert_eq!(models[0]["backend"], "open_ai_api");
+        assert_eq!(models[0]["default"], "gpt-6.3-astra");
+        assert_eq!(models[1]["default"], "claude-opus-5-6");
+        for group in models.as_array().unwrap() {
+            assert_eq!(group["prices_checked"], "2026-12-28");
+            assert_eq!(group["default"], group["choices"][0]["id"]);
+        }
+        assert_eq!(
+            models[1]["choices"][2]["long_prompt"]["above_input_tokens"],
+            100_000
+        );
+        let damaged = Entry::Damaged {
+            id: None,
+            file: PathBuf::from("/fictional/path"),
+        };
+        assert_eq!(
+            serde_json::to_value(damaged).unwrap(),
+            serde_json::json!({"type": "damaged", "id": null})
+        );
+        let id = Uuid::new_v4();
+        assert_eq!(
+            serde_json::to_value(Event::Started(id)).unwrap(),
+            serde_json::json!({"type":"started", "data":id})
+        );
+    }
+
+    #[test]
+    fn shutdown_cancels_and_waits_for_the_worker() {
+        let gate = Arc::new(Gate::default());
+        let (turn, cancel) = gate.start(None).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let until = std::time::Instant::now() + Duration::from_secs(2);
+                while !cancel.load(Ordering::Relaxed) {
+                    assert!(std::time::Instant::now() < until);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                drop(turn);
+            });
+            gate.shutdown(Duration::from_secs(2));
+            assert_eq!(gate.status(), TurnStatus::Idle);
+            busy(gate.start(None).err().unwrap());
+        });
+    }
+
+    #[tokio::test]
+    async fn blocking_turn_can_run_its_own_runtime_and_releases_after_panic() {
+        let gate = Arc::new(Gate::default());
+        let (turn, _) = gate.start(None).unwrap();
+        let result = blocking::<()>(move || {
+            let _turn = turn;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            runtime.block_on(async { tokio::task::yield_now().await });
+            Ok(())
+        })
+        .await;
+        assert!(result.is_ok());
+
+        let (turn, _) = gate.start(None).unwrap();
+        let result = blocking::<()>(move || {
+            let _turn = turn;
+            panic!("fictional worker panic");
+        })
+        .await;
+        assert!(matches!(
+            result,
+            Err(ChatError::Code {
+                code: ErrorCode::Worker
+            })
+        ));
+        assert!(gate.start(None).is_ok());
+    }
+}

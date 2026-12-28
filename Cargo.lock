@@ -2809,11 +2809,16 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "iana-time-zone",
+ "pimp-chat",
  "pimp-core",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -2822,6 +2827,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "keyring",
+ "pimp-core",
  "reqwest",
  "rustix",
  "serde",

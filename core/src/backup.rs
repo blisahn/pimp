@@ -491,17 +491,21 @@ pub(crate) fn application_id(db: &Connection) -> Result<i32> {
 
 fn renew_application_id(live: Option<i32>, candidate: &Path) -> BackupResult<()> {
     let db = Connection::open(candidate)?;
-    let previous = application_id(&db)?;
+    assign_application_id(&db, live)?;
+    drop(db);
+    File::open(candidate)?.sync_all()?;
+    Ok(())
+}
+
+pub(crate) fn assign_application_id(db: &Connection, live: Option<i32>) -> Result<()> {
+    let previous = application_id(db)?;
     loop {
         let id = db.query_row("SELECT random() & 2147483647", [], |r| r.get::<_, i32>(0))?;
         if id != 0 && Some(id) != live && id != previous {
             db.pragma_update(None, "application_id", id)?;
-            break;
+            return Ok(());
         }
     }
-    drop(db);
-    File::open(candidate)?.sync_all()?;
-    Ok(())
 }
 
 #[cfg(test)]

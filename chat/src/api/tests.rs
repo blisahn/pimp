@@ -857,7 +857,12 @@ fn alternate_openai_key_restarts_once() {
 fn mcp_reports_unknown_tools_and_bad_arguments_without_running_them() {
     let root = tempfile::tempdir().unwrap();
     let chat = chat(root.path());
-    let mut process = Mcp::start(&chat.programs, &NEVER).unwrap();
+    let turn = "1234567890abcdef1234567890abcdef";
+    let mut process = Mcp::start(&chat.programs, &NEVER, Some(turn)).unwrap();
+    assert_eq!(
+        fs::read_to_string(root.path().join("fixture/turn")).unwrap(),
+        turn
+    );
     for (name, arguments) in [("unknown", Some(json!({}))), ("read", None)] {
         let call = Call {
             id: "call_1".into(),
@@ -913,12 +918,14 @@ fn checkpoints_round_trip_private_json_and_interrupted_batch_without_http() {
                     model: None,
                     backend: (role == Role::Assistant).then(|| backend(provider)),
                     notices: vec![],
+                    change_ids: vec![],
                 });
             }
         };
         push_turn(&mut c);
         let mut turn = Turn {
             programs: &conversations.programs,
+            turn_id: None,
             c: &mut c,
             file: &mut file,
             on_event: &mut on_event,

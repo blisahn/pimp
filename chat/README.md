@@ -11,9 +11,17 @@ baseline is the local CLI and schema inspected for this adapter (Claude Code
 the effective configuration cannot be isolated. A ready status does not guarantee
 that the thread or Claude init checks will pass.
 
-Call `Conversations::new`, then `create` or `open`. Run `send` on a worker with
-the conversation ID, an empty model string for the default, and an `AtomicBool`
-that another thread can set to cancel. Return promptly from the event callback.
+For desktop turns, call `Conversations::send_turn` with an existing conversation
+ID or `None` to save a new conversation with its first message. The first event
+carries the conversation ID. Run it on a blocking worker and pass an
+`AtomicBool` that another thread can set to cancel. Return promptly from the
+event callback. Installed programs choose their own model. For an API default
+pass an empty model string. `models()` exposes the API model catalog.
+
+The assistant reply includes the exact IDs of its committed history entries,
+even after cancellation. Reopening a conversation resolves them against the
+current database identity. Clear cached change cards after restoring a backup
+before fetching or undoing history entries again.
 One writer holds the folder lock during a turn. Other writers get `WouldBlock`.
 The returned conversation includes failed replies. Storage errors are I/O errors.
 `delete` returns the programs whose copies could not be confirmed removed.

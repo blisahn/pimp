@@ -3,9 +3,12 @@ mod api;
 mod claude;
 mod codex;
 mod keys;
+mod models;
 mod process;
 mod store;
 
+pub use models::{ApiModels, Model, Pricing, models};
+use pimp_core::{agent::AgentStore, model::Id};
 use process::Process;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -37,6 +40,7 @@ pub struct Programs {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+#[serde(rename_all = "snake_case")]
 pub enum Backend {
     Codex,
     Claude,
@@ -45,6 +49,7 @@ pub enum Backend {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Role {
     User,
     Assistant,
@@ -61,6 +66,7 @@ pub struct Message {
     pub backend: Option<Backend>,
     pub model: Option<String>,
     pub notices: Vec<Notice>,
+    pub change_ids: Vec<Id>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -71,6 +77,7 @@ pub struct Step {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum State {
     Running,
     Finished,
@@ -78,6 +85,7 @@ pub enum State {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Failure {
     Interrupted,
     Cancelled,
@@ -106,7 +114,8 @@ pub enum Failure {
 }
 type Result<T> = std::result::Result<T, Failure>;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Status {
     NotInstalled,
     NotSignedIn,
@@ -117,8 +126,10 @@ pub enum Status {
     KeyRejected,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Event {
+    Started(Uuid),
     Text(String),
     /// Replace the full answer, for example when inline citations arrive.
     TextReplaced(String),
@@ -130,6 +141,7 @@ pub enum Event {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Notice {
     HistoryShortened,
     SessionLost,
@@ -139,6 +151,14 @@ pub enum Notice {
 }
 
 impl Programs {
+    fn mcp_args(&self, turn_id: Option<&str>) -> Vec<String> {
+        let mut args = vec!["--db".into(), self.database.to_string_lossy().into_owned()];
+        if let Some(id) = turn_id {
+            args.extend(["--chat-turn".into(), id.into()]);
+        }
+        args
+    }
+
     fn validate(&self) -> Result<()> {
         if ![&self.mcp, &self.database, &self.work]
             .iter()
@@ -201,11 +221,82 @@ impl Conversations {
         model: &str,
         text: &str,
         context: Option<&str>,
-        mut on_event: impl FnMut(Event),
+        on_event: impl FnMut(Event),
         cancel: &AtomicBool,
     ) -> io::Result<Conversation> {
+        self.send_inner(
+            Some(id),
+            backend,
+            model,
+            text,
+            context,
+            on_event,
+            cancel,
+            None,
+        )
+    }
+
+    /// Run an attributed turn against an existing database. A new conversation is
+    /// first saved with its opening turn. The first event identifies it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_turn(
+        &self,
+        id: Option<Uuid>,
+        backend: Backend,
+        model: &str,
+        text: &str,
+        context: Option<&str>,
+        on_event: impl FnMut(Event),
+        cancel: &AtomicBool,
+    ) -> io::Result<Conversation> {
+        // Hold the shared database lock through the last history read.
+        let database = AgentStore::open(&self.programs.database).map_err(io::Error::other)?;
+        let model = if api::Provider::from_backend(backend).is_some() {
+            model
+        } else {
+            ""
+        };
+        self.send_inner(
+            id,
+            backend,
+            model,
+            text,
+            context,
+            on_event,
+            cancel,
+            Some(&database),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn send_inner(
+        &self,
+        id: Option<Uuid>,
+        backend: Backend,
+        model: &str,
+        text: &str,
+        context: Option<&str>,
+        mut on_event: impl FnMut(Event),
+        cancel: &AtomicBool,
+        database: Option<&AgentStore>,
+    ) -> io::Result<Conversation> {
         let _lock = self.lock()?;
-        let (mut c, mut file) = self.load(id)?;
+        let (mut c, mut file) = match id {
+            Some(id) => self.load(id)?,
+            None => self.draft(),
+        };
+        c.refresh_changes(database)?;
+        let turn_id = if let Some(database) = database {
+            let id = Uuid::new_v4().simple().to_string();
+            c.recorded_turns.push(store::RecordedTurn {
+                id: id.clone(),
+                database: database.application_id().map_err(io::Error::other)?,
+                message: c.messages.len() + 1,
+            });
+            Some(id)
+        } else {
+            None
+        };
         if c.messages.is_empty() {
             c.title = text.trim().chars().take(64).collect();
         }
@@ -236,6 +327,7 @@ impl Conversations {
             backend: None,
             model: None,
             notices: vec![],
+            change_ids: vec![],
         });
         c.messages.push(Message {
             role: Role::Assistant,
@@ -248,10 +340,15 @@ impl Conversations {
                 .map(|p| p.model(model).to_owned())
                 .or_else(|| (!model.is_empty()).then(|| model.to_owned())),
             notices: vec![],
+            change_ids: vec![],
         });
         file.save(&mut c)?;
+        if database.is_some() {
+            on_event(Event::Started(c.id));
+        }
         let mut turn = Turn {
             programs: &self.programs,
+            turn_id: turn_id.as_deref(),
             c: &mut c,
             file: &mut file,
             on_event: &mut on_event,
@@ -276,6 +373,8 @@ impl Conversations {
             step.state = State::Failed;
             on_event(Event::StepFinished(index, step.clone()));
         }
+        // Opening the conversation reads them again, so a failure must not lose the answer.
+        let _ = c.refresh_changes(database);
         c.messages.last_mut().unwrap().error = result.err();
         if let Err(e) = file.save(&mut c) {
             on_event(Event::Failed(Failure::Storage));
@@ -291,6 +390,7 @@ impl Conversations {
 
 struct Turn<'a> {
     programs: &'a Programs,
+    turn_id: Option<&'a str>,
     c: &'a mut Conversation,
     file: &'a mut Snapshot,
     on_event: &'a mut dyn FnMut(Event),

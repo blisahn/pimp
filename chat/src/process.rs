@@ -4,7 +4,9 @@ use rustix::{
     process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid},
 };
 use std::{
+    ffi::OsStr,
     io::{BufRead, BufReader, Read, Write},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     os::unix::process::CommandExt,
     process::{Child, ChildStdout, Command, Stdio},
     sync::atomic::Ordering,
@@ -23,17 +25,72 @@ pub(crate) struct Process<'a> {
     deadline: Option<Instant>,
 }
 
+fn directories(path: &OsStr) -> impl Iterator<Item = PathBuf> + '_ {
+    std::env::split_paths(path).filter(|dir| !dir.as_os_str().is_empty())
+}
+
+fn locate(name: &str, path: &OsStr, home: Option<&Path>, cwd: &Path) -> PathBuf {
+    directories(path)
+        .map(|directory| cwd.join(directory))
+        .chain(
+            home.into_iter().flat_map(|home| {
+                [".local/bin", ".npm-global/bin", "bin"].map(|dir| home.join(dir))
+            }),
+        )
+        .chain([PathBuf::from("/usr/local/bin")])
+        .map(|directory| directory.join(name))
+        .find(|program| {
+            program
+                .metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        })
+        .unwrap_or_else(|| name.into())
+}
+
+fn script_path(program: &Path, path: &OsStr) -> Option<std::ffi::OsString> {
+    let parent = program.parent().filter(|dir| dir.is_absolute());
+    std::env::join_paths(
+        parent
+            .into_iter()
+            .map(Path::to_path_buf)
+            .chain(directories(path)),
+    )
+    .ok()
+}
+
 impl Programs {
+    pub fn desktop(chat: &Path, database: PathBuf, executable: &Path) -> io::Result<Self> {
+        let mut dirs = std::fs::DirBuilder::new();
+        dirs.recursive(true).mode(0o700).create(chat)?;
+        store::private(chat)?;
+        let work = chat.join("work");
+        dirs.create(&work)?;
+        store::private(&work)?;
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let cwd = std::env::current_dir()?;
+        Ok(Self {
+            work,
+            database,
+            mcp: executable.with_file_name("pimp-mcp"),
+            codex: locate("codex", &path, home.as_deref(), &cwd),
+            claude: locate("claude", &path, home.as_deref(), &cwd),
+        })
+    }
+
     pub(crate) fn command(&self, backend: Backend, cwd: &Path) -> Command {
-        let mut cmd = Command::new(match backend {
+        let program = match backend {
             Backend::Claude => &self.claude,
             Backend::Codex => &self.codex,
             _ => unreachable!(),
-        });
+        };
+        let mut cmd = Command::new(program);
         cmd.current_dir(cwd).env_clear();
+        if let Some(path) = script_path(program, &std::env::var_os("PATH").unwrap_or_default()) {
+            cmd.env("PATH", path);
+        }
         // In particular, no provider keys, auth tokens, API endpoints or debug flags.
         for name in [
-            "PATH",
             "HOME",
             "LANG",
             "XDG_RUNTIME_DIR",
@@ -221,4 +278,50 @@ pub(crate) fn lost(s: &str) -> bool {
     ]
     .iter()
     .any(|v| s.contains(v))
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn desktop_location_prefers_path_and_keeps_script_interpreters_reachable() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let fallback = root.join(".npm-global/bin");
+        fs::create_dir_all(&fallback).unwrap();
+        let executable = |path: &Path, script| {
+            fs::write(path, script).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        let program = fallback.join("claude");
+        executable(&program, "#!/usr/bin/env node\n");
+        executable(
+            &fallback.join("node"),
+            "#!/bin/sh\nprintf 'fictional node\n'\n",
+        );
+
+        let system = root.join("path");
+        fs::create_dir(&system).unwrap();
+        let path = system.as_os_str();
+        fs::write(system.join("claude"), "not executable").unwrap();
+        let found = locate("claude", path, Some(root), root);
+        assert_eq!(found, program);
+        let programs = Programs {
+            work: root.into(),
+            mcp: root.into(),
+            database: root.into(),
+            codex: root.into(),
+            claude: found,
+        };
+        let output = programs.command(Backend::Claude, root).output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"fictional node\n");
+        executable(&system.join("claude"), "#!/bin/sh\n");
+        assert_eq!(
+            locate("claude", path, Some(root), root),
+            system.join("claude")
+        );
+    }
 }

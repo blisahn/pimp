@@ -194,7 +194,7 @@ fn upgrades_a_v1_backup_when_restored() {
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap()
     };
-    assert_eq!(version(path), 4);
+    assert_eq!(version(path), 5);
     assert_eq!(version(old), 1);
 }
 
@@ -218,7 +218,7 @@ fn rejects_damaged_unversioned_and_newer_backups_without_modifying_the_database(
         );
         assert_eq!(fs::read(&path).unwrap(), before);
     }
-    for invalid_version in [0, 5] {
+    for invalid_version in [0, 6] {
         fs::write(&selected, &original).unwrap();
         Connection::open(&selected)
             .unwrap()
@@ -447,13 +447,15 @@ fn each_restore_changes_the_identity_and_daily_copies_keep_it() {
             .pragma_query_value(None, "application_id", |r| r.get::<_, i32>(0))
             .unwrap()
     };
-    assert_eq!(id(&path), 0);
+    let original = id(&path);
+    assert_ne!(original, 0);
     store.backup_daily(&path, day(1)).unwrap();
     let mut open = Some(store);
     backup::restore_store(&mut open, &path, day(1), NOW).unwrap();
     let first = id(&path);
     assert_ne!(first, 0);
-    assert_eq!(id(&daily(dir.path(), 1)), 0);
+    assert_ne!(first, original);
+    assert_eq!(id(&daily(dir.path(), 1)), original);
     store = open.take().unwrap();
     store.backup_daily(&path, day(2)).unwrap();
     assert_eq!(id(&daily(dir.path(), 2)), first);

@@ -11,7 +11,7 @@ use rmcp::{
 use server::PimpServer;
 
 enum CliAction {
-    Run(PathBuf),
+    Run(PathBuf, Option<String>),
     Help,
 }
 
@@ -23,9 +23,18 @@ where
     let _program = args.next();
     let mut db_path: Option<PathBuf> = None;
 
+    let mut chat_turn = None;
+
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
             return Ok(CliAction::Help);
+        } else if arg == "--chat-turn" {
+            let value = args
+                .next()
+                .and_then(|arg| arg.into_string().ok())
+                .filter(|arg| arg.len() == 32 && arg.bytes().all(|byte| byte.is_ascii_hexdigit()))
+                .ok_or_else(|| "invalid chat turn identifier".to_owned())?;
+            chat_turn = Some(value);
         } else if arg == "--db" {
             let value = args
                 .next()
@@ -45,8 +54,8 @@ where
     }
 
     match db_path {
-        Some(path) => Ok(CliAction::Run(path)),
-        None => default_db_path().map(CliAction::Run),
+        Some(path) => Ok(CliAction::Run(path, chat_turn)),
+        None => default_db_path().map(|path| CliAction::Run(path, chat_turn)),
     }
 }
 
@@ -65,10 +74,10 @@ pub(crate) fn local_zone() -> Tz {
 
 #[tokio::main]
 async fn main() {
-    let db_path = match parse_args(std::env::args_os()) {
-        Ok(CliAction::Run(path)) => path,
+    let (db_path, chat_turn) = match parse_args(std::env::args_os()) {
+        Ok(CliAction::Run(path, chat_turn)) => (path, chat_turn),
         Ok(CliAction::Help) => {
-            eprintln!("Usage: pimp-mcp [--db <path>]");
+            eprintln!("Usage: pimp-mcp [--db <path>] [--chat-turn <id>]");
             return;
         }
         Err(err) => {
@@ -77,7 +86,7 @@ async fn main() {
         }
     };
 
-    let server = PimpServer::new(db_path);
+    let server = PimpServer::new(db_path, chat_turn);
     match server.serve(stdio_pipes()).await {
         Ok(running) => match running.waiting().await {
             Ok(QuitReason::Closed | QuitReason::Cancelled) => {}

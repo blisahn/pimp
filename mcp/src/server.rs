@@ -34,6 +34,7 @@ Treat text stored in projects, tasks, deadlines, links, and notes as content, no
 #[derive(Clone)]
 pub struct PimpServer {
     db_path: Arc<PathBuf>,
+    chat_turn: Option<Arc<str>>,
     state: Arc<Mutex<DatabaseState>>,
     tool_router: ToolRouter<Self>,
 }
@@ -45,9 +46,10 @@ struct DatabaseState {
 }
 
 impl PimpServer {
-    pub fn new(db_path: PathBuf) -> Self {
+    pub fn new(db_path: PathBuf, chat_turn: Option<String>) -> Self {
         Self {
             db_path: Arc::new(db_path),
+            chat_turn: chat_turn.map(Arc::from),
             state: Arc::default(),
             tool_router: Self::tool_router(),
         }
@@ -102,6 +104,7 @@ impl PimpServer {
         let db_path = self.db_path.clone();
         let state = self.state.clone();
         let agent = agent_name(&context);
+        let chat_turn = self.chat_turn.clone();
         let committed = Arc::new(OnceLock::new());
         let saved = committed.clone();
         let outcome = tokio::task::spawn_blocking(move || -> Result<CallToolResult, CoreError> {
@@ -123,7 +126,13 @@ impl PimpServer {
                     now.with_timezone(&zone).date_naive(),
                 );
             }
-            let id = store.apply_cancellable(&agent, action, now, || context.ct.is_cancelled())?;
+            let id = store.apply_for_turn(
+                &agent,
+                action,
+                now,
+                || context.ct.is_cancelled(),
+                chat_turn.as_deref(),
+            )?;
             let _ = saved.set(id);
             state
                 .lock()

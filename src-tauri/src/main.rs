@@ -2,6 +2,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod chat;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -37,12 +39,16 @@ impl DbState {
 }
 
 impl Db {
+    fn path(&self) -> PathBuf {
+        self.folder.join("pimp.db")
+    }
+
     fn with<T>(
         &self,
         run: impl FnOnce(&mut DbState, &Path) -> Result<T, Error>,
     ) -> Result<T, Error> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        run(&mut state, &self.folder.join("pimp.db"))
+        run(&mut state, &self.path())
     }
 }
 
@@ -82,14 +88,24 @@ fn backup_status(db: State<'_, Db>) -> Result<BackupStatus, Error> {
     db.with(|state, path| state.backups.status(path))
 }
 
-#[tauri::command(async)]
-fn restore_backup(db: State<'_, Db>, day: NaiveDate) -> Result<(), Error> {
-    db.with(|state, path| backup::restore_store(&mut state.store, path, day, Utc::now()))
+#[tauri::command]
+async fn restore_backup(app: tauri::AppHandle, day: NaiveDate) -> Result<(), chat::ChatError> {
+    chat::blocking(move || {
+        let _restore = app.state::<chat::Chat>().restore()?;
+        let db = app.state::<Db>();
+        Ok(db.with(|state, path| backup::restore_store(&mut state.store, path, day, Utc::now()))?)
+    })
+    .await
 }
 
 #[tauri::command(async)]
 fn history(db: State<'_, Db>, limit: usize, before: Option<Id>) -> Result<Vec<Change>, Error> {
     db.with(|state, path| state.open(&db.folder, path)?.history(limit, before))
+}
+
+#[tauri::command(async)]
+fn changes(db: State<'_, Db>, ids: Vec<Id>) -> Result<Vec<Change>, Error> {
+    db.with(|state, path| state.open(&db.folder, path)?.changes(&ids))
 }
 
 #[tauri::command(async)]
@@ -109,10 +125,12 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let folder = app.path().app_data_dir()?;
-            app.manage(Db {
+            let db = Db {
                 folder,
                 state: Mutex::default(),
-            });
+            };
+            app.manage(chat::Chat::new(db.folder.join("chat"), db.path()));
+            app.manage(db);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -121,8 +139,24 @@ fn main() {
             backup_status,
             restore_backup,
             history,
-            data_version
+            changes,
+            data_version,
+            chat::chat_status,
+            chat::chat_set_key,
+            chat::chat_clear_key,
+            chat::chat_models,
+            chat::chat_list,
+            chat::chat_open,
+            chat::chat_delete,
+            chat::chat_send,
+            chat::chat_status_turn,
+            chat::chat_cancel,
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to start the app");
+        .build(tauri::generate_context!())
+        .expect("failed to start the app")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<chat::Chat>().shutdown();
+            }
+        });
 }

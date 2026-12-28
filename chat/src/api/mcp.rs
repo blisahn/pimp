@@ -8,13 +8,16 @@ pub(super) struct Mcp<'a> {
 }
 
 impl<'a> Mcp<'a> {
-    pub fn start(programs: &Programs, cancel: &'a AtomicBool) -> Result<Self> {
+    pub fn start(
+        programs: &Programs,
+        cancel: &'a AtomicBool,
+        turn_id: Option<&str>,
+    ) -> Result<Self> {
         let mut command = Command::new(&programs.mcp);
         command
             .env_clear()
             .current_dir(&programs.work)
-            .arg("--db")
-            .arg(&programs.database);
+            .args(programs.mcp_args(turn_id));
         let mut mcp = Self {
             process: Process::spawn(&mut command, cancel)?,
             tools: vec![],

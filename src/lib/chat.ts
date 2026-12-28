@@ -1,0 +1,104 @@
+import type { ApiError, Id } from "./model";
+
+export type ApiBackend = "open_ai_api" | "anthropic_api";
+export type InstalledBackend = "codex" | "claude";
+export type ChatBackend = ApiBackend | InstalledBackend;
+export type ConversationId = string;
+
+export type ChatFailure =
+  | "interrupted" | "cancelled" | "missing" | "timeout" | "protocol" | "unsafe"
+  | "program" | "lost_session" | "storage" | "not_signed_in" | "no_key"
+  | "key_rejected" | "no_credit" | "rate_limited" | "provider_unreachable"
+  | "provider_overloaded" | "refused" | "answer_cut_off" | "context_window_exceeded"
+  | "unknown_stop_reason" | "too_many_steps" | "keyring_unavailable" | "invalid_key"
+  | "encrypted_reasoning_rejected";
+
+export type ChatError =
+  | ApiError
+  | { code: "chat_storage" | "chat_damaged" | "chat_not_found" | "chat_worker" }
+  | { code: "chat_failure"; failure: ChatFailure };
+
+export type ChatStatus =
+  | { type: "ready"; data: string }
+  | { type: "not_installed" | "not_signed_in" | "too_old" | "api_ready" | "no_key" | "key_rejected" };
+
+export interface Pricing {
+  input_usd_per_million: number;
+  output_usd_per_million: number;
+}
+
+export interface ApiModels {
+  backend: ApiBackend;
+  default: string;
+  prices_checked: string;
+  choices: {
+    id: string;
+    pricing: Pricing;
+    long_prompt: { above_input_tokens: number; pricing: Pricing } | null;
+  }[];
+}
+
+export interface ChatStep {
+  tool: string;
+  state: "running" | "finished" | "failed";
+}
+
+export type ChatNotice = "history_shortened" | "session_lost" | "retrying" | "compacted" | "api_session_restarted";
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  text: string;
+  context: string | null;
+  steps: ChatStep[];
+  error: ChatFailure | null;
+  backend: ChatBackend | null;
+  model: string | null;
+  notices: ChatNotice[];
+  change_ids: Id[];
+}
+
+export interface ChatSummary {
+  id: ConversationId;
+  title: string;
+  created: number;
+  updated: number;
+}
+
+export interface Conversation extends ChatSummary {
+  messages: ChatMessage[];
+}
+
+export type ChatEntry =
+  | ({ type: "summary" } & ChatSummary)
+  | { type: "damaged"; id: ConversationId | null };
+
+export type ChatEvent =
+  | { type: "started"; data: ConversationId }
+  | { type: "text" | "text_replaced"; data: string }
+  | { type: "step_started" | "step_finished"; data: [index: number, step: ChatStep] }
+  | { type: "notice"; data: ChatNotice }
+  | { type: "failed"; data: ChatFailure }
+  | { type: "done" };
+
+export type ChatTurnStatus = { type: "idle" } | { type: "running"; id: ConversationId | null };
+
+export interface ChatSendRequest {
+  id?: ConversationId | null;
+  backend: ChatBackend;
+  model?: string | null;
+  text: string;
+  context?: string | null;
+}
+
+export interface ChatApi {
+  chatStatus(backend: ChatBackend): Promise<ChatStatus>;
+  chatSetKey(backend: ApiBackend, key: string): Promise<void>;
+  chatClearKey(backend: ApiBackend): Promise<void>;
+  chatModels(): Promise<ApiModels[]>;
+  chatList(): Promise<ChatEntry[]>;
+  chatOpen(id: ConversationId): Promise<Conversation>;
+  chatDelete(id: ConversationId): Promise<{ remaining_programs: InstalledBackend[] }>;
+  chatSend(request: ChatSendRequest, onEvent: (event: ChatEvent) => void): Promise<Conversation>;
+  chatStatusTurn(): Promise<ChatTurnStatus>;
+  chatCancel(): Promise<void>;
+}

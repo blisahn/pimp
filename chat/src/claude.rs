@@ -98,7 +98,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
     {
         return Err(Failure::Unsafe);
     }
-    let mcp = json!({"mcpServers":{"projelerim":{"command":programs.mcp,"args":["--db",programs.database]}}});
+    let mcp = json!({"mcpServers":{"projelerim":{"command":programs.mcp,"args":programs.mcp_args(turn.turn_id)}}});
     let mut cmd = programs.command(Backend::Claude, &dir);
     cmd.args([
         "-p",

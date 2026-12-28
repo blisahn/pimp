@@ -39,10 +39,11 @@ impl Provider {
         if !chosen.is_empty() {
             return chosen;
         }
-        match self {
-            Self::OpenAi => "gpt-6.3-astra",
-            Self::Anthropic => "claude-opus-5-6",
-        }
+        let backend = match self {
+            Self::OpenAi => Backend::OpenAiApi,
+            Self::Anthropic => Backend::AnthropicApi,
+        };
+        models::default_model(backend)
     }
 
     fn base(self) -> &'static str {
@@ -249,7 +250,7 @@ pub(super) fn status(provider: Provider) -> Result<Status> {
 
 pub(super) fn run(turn: &mut Turn<'_>, provider: Provider) -> Result<()> {
     let http = Http::new(provider)?;
-    let mut mcp = Mcp::start(turn.programs, turn.cancel)?;
+    let mut mcp = Mcp::start(turn.programs, turn.cancel, turn.turn_id)?;
     let mut tools = mcp.provider_tools(provider);
     tools.push(match provider {
         Provider::OpenAi => json!({"type":"web_search"}),

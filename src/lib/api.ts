@@ -1,13 +1,16 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { Action, BackupStatus, Change, DateString, Id, Snapshot } from "./model";
 
-export interface Api {
+import type { ChatApi, ChatEvent } from "./chat";
+
+export interface Api extends ChatApi {
   snapshot(): Promise<Snapshot>;
   /** Resolves to the created id or deletion token, if any. Rejects with an ApiError. */
   apply(action: Action, expected?: number): Promise<Id | null>;
   backupStatus(): Promise<BackupStatus>;
   restoreBackup(day: DateString): Promise<void>;
   history(limit: number, before?: Id | null): Promise<Change[]>;
+  changes(ids: Id[]): Promise<Change[]>;
   dataVersion(): Promise<number>;
 }
 
@@ -17,21 +20,31 @@ const native: Api = {
   backupStatus: () => invoke("backup_status"),
   restoreBackup: (day) => invoke("restore_backup", { day }),
   history: (limit, before = null) => invoke("history", { limit, before }),
+  changes: ids => invoke("changes", { ids }),
   dataVersion: () => invoke("data_version"),
+  chatStatus: backend => invoke("chat_status", { backend }),
+  chatSetKey: (backend, key) => invoke("chat_set_key", { backend, key }),
+  chatClearKey: backend => invoke("chat_clear_key", { backend }),
+  chatModels: () => invoke("chat_models"),
+  chatList: () => invoke("chat_list"),
+  chatOpen: id => invoke("chat_open", { id }),
+  chatDelete: id => invoke("chat_delete", { id }),
+  chatSend: (request, onEvent) => {
+    const channel = new Channel<ChatEvent>(onEvent);
+    return invoke("chat_send", { request, channel });
+  },
+  chatStatusTurn: () => invoke("chat_status_turn"),
+  chatCancel: () => invoke("chat_cancel"),
 };
 
-/** In a plain browser during development, a read-only demo replaces the Rust core. */
+/** In a plain browser during development, use fictional local data. */
 export async function loadApi(): Promise<Api> {
   if (isTauri() || !import.meta.env.DEV) return native;
-  const { demo, demoHistory } = await import("./demo");
+  const [{ demo }, { demoChat }] = await Promise.all([import("./demo"), import("./demo-chat")]);
   return {
+    ...demoChat(),
     snapshot: async () => demo,
     backupStatus: async () => ({ backups: [], last_failure: false }),
-    restoreBackup: async () => { throw { code: "backup" }; },
-    apply: async () => {
-      throw { code: "invalid", message: "The browser demo is read-only." };
-    },
-    history: async (limit, before) => before ? [] : demoHistory.slice(0, limit),
     dataVersion: async () => 1,
   };
 }

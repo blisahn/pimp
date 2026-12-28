@@ -161,6 +161,14 @@ impl AgentStore {
         crate::backup::application_id(&self.store.db)
     }
 
+    /// A chat's committed history entries, only in the database where it ran.
+    pub fn turn_change_ids(&self, application_id: i32, turn: &str) -> Result<Vec<Id>> {
+        if self.application_id()? != application_id {
+            return Ok(vec![]);
+        }
+        history::turn_change_ids(&self.store.db, turn)
+    }
+
     pub fn backup_daily(&self, backups: &mut DailyBackups, path: &Path, day: NaiveDate) {
         backups.ensure(&self.store, path, day);
     }
@@ -176,6 +184,17 @@ impl AgentStore {
         action: AgentAction,
         now: DateTime<Utc>,
         cancelled: impl Fn() -> bool,
+    ) -> Result<Id> {
+        self.apply_for_turn(agent, action, now, cancelled, None)
+    }
+
+    pub fn apply_for_turn(
+        &mut self,
+        agent: &str,
+        action: AgentAction,
+        now: DateTime<Utc>,
+        cancelled: impl Fn() -> bool,
+        chat_turn: Option<&str>,
     ) -> Result<Id> {
         let tx = self
             .store
@@ -201,7 +220,14 @@ impl AgentStore {
             AgentAction::SaveLink(patch) => link(&mut state, patch)?,
         }
         let id = history::write(&tx, item, id, &state, now)?;
-        history::record(&tx, agent, item, id, before, now)?;
+        history::record(
+            &tx,
+            history::Origin { agent, chat_turn },
+            item,
+            id,
+            before,
+            now,
+        )?;
         if cancelled() {
             return Err(Error::Cancelled);
         }

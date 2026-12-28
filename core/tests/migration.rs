@@ -99,7 +99,7 @@ fn upgrades_v1_and_keeps_a_versioned_backup() {
     assert_eq!(project(1).links[0].url, "https://example.org");
     assert_eq!(snap.tasks[0].project_ids, [1, 2]);
     let updated = Connection::open(&path).unwrap();
-    assert_eq!(version(&updated), 4);
+    assert_eq!(version(&updated), 5);
     counts(&updated);
     let columns = updated
         .prepare("SELECT * FROM projects")
@@ -193,7 +193,7 @@ fn rejects_a_newer_version_before_writing() {
     let path = dir.path().join("sample.db");
     v1_file(&path, "DELETE");
     let db = Connection::open(&path).unwrap();
-    db.pragma_update(None, "user_version", 5).unwrap();
+    db.pragma_update(None, "user_version", 6).unwrap();
     drop(db);
     let before = fs::read(&path).unwrap();
     assert!(matches!(Store::open(&path), Err(Error::NewerVersion)));
@@ -226,7 +226,7 @@ fn upgrades_v2_without_losing_rows_or_replacing_a_backup() {
         snap.projects.iter().find(|p| p.id == 1).unwrap().values[0].value,
         "Blue"
     );
-    assert_eq!(version(&db), 4);
+    assert_eq!(version(&db), 5);
     counts(&db);
     assert_eq!(fs::read_to_string(existing).unwrap(), "Old");
     let backup = Connection::open(dir.path().join("sample.db.v2.bak.1")).unwrap();
@@ -242,13 +242,13 @@ fn upgrades_v3_and_keeps_every_row() {
     v1_file(&path, "WAL");
     drop(Store::open(&path).unwrap());
     let db = Connection::open(&path).unwrap();
-    db.execute_batch("UPDATE tasks SET starred=1; DROP TABLE changes; PRAGMA user_version=3;")
+    db.execute_batch("UPDATE tasks SET starred=1; DROP TABLE changes; PRAGMA application_id=0; PRAGMA user_version=3;")
         .unwrap();
     let before = snapshot_of(&db);
     let store = Store::open(&path).unwrap();
     assert!(snapshot(&store).tasks[0].starred);
     assert!(store.history(10, None).unwrap().is_empty());
-    assert_eq!(version(&db), 4);
+    assert_eq!(version(&db), 5);
     counts(&db);
     assert_eq!(snapshot_of(&db), before);
     let backup = Connection::open(dir.path().join("sample.db.v3.bak")).unwrap();
@@ -279,4 +279,37 @@ fn snapshot_of(db: &Connection) -> Vec<String> {
         .collect::<Vec<_>>()
     })
     .collect()
+}
+
+#[test]
+fn upgrades_v4_history_without_losing_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.db");
+    drop(Store::open(&path).unwrap());
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "DROP INDEX changes_chat_turn;
+         ALTER TABLE changes DROP COLUMN chat_turn;
+         PRAGMA user_version=4;
+         PRAGMA application_id=0;
+         INSERT INTO changes(id,at,agent,item,item_id,title,after)
+         VALUES (17,'2030-02-03T10:00:00Z','Fixture','project',99,'Example','{}');",
+    )
+    .unwrap();
+    drop(db);
+
+    let store = Store::open(&path).unwrap();
+    assert_eq!(
+        store.changes(&[17]).unwrap(),
+        store.history(1, None).unwrap()
+    );
+    assert_eq!(store.changes(&[17]).unwrap()[0].id, 17);
+    assert!(dir.path().join("sample.db.v4.bak").is_file());
+    assert_ne!(
+        pimp_core::agent::AgentStore::open(&path)
+            .unwrap()
+            .application_id()
+            .unwrap(),
+        0
+    );
 }

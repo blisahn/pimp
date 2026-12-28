@@ -390,3 +390,100 @@ fn cleanup_refuses_an_unexpected_project() {
     assert!(file.exists());
     assert!(!f.tmp.path().join("purged").exists());
 }
+
+#[test]
+fn cancelled_turns_keep_only_their_committed_changes_until_restore() {
+    use pimp_core::{
+        Store,
+        agent::{AgentAction, AgentStore, ProjectPatch},
+        backup,
+        model::{Action, NewStage},
+    };
+    for backend in [Claude, Codex] {
+        let fixture = Fixture::new();
+        fixture.case("hang");
+        let db = &fixture.store.programs.database;
+        let mut store = Store::open(db).unwrap();
+        let now = chrono::Utc::now();
+        let day = now.date_naive();
+        store
+            .apply(
+                Action::CreateArea {
+                    name: "Fictional applications".into(),
+                    stages: vec![NewStage {
+                        name: "Researching".into(),
+                        closed: false,
+                    }],
+                },
+                now,
+                None,
+            )
+            .unwrap();
+        store.backup_daily(db, day).unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let mut started = None;
+        let response = fixture
+            .store
+            .send_turn(
+                None,
+                backend,
+                "",
+                "A fictional question",
+                Some("quoted"),
+                |event| match event {
+                    Event::Started(id) => {
+                        assert!(started.replace(id).is_none());
+                        assert_eq!(fixture.store.open(id).unwrap().messages.len(), 2);
+                    }
+                    Event::StepStarted(..) => {
+                        assert!(started.is_some());
+                        let turn = fs::read_to_string(fixture.tmp.path().join("turn")).unwrap();
+                        let mut agent = AgentStore::open(db).unwrap();
+                        for (title, origin) in [
+                            ("Other assistant's edit", None),
+                            ("This turn's edit", Some(turn.as_str())),
+                        ] {
+                            agent
+                                .apply_for_turn(
+                                    "Same assistant",
+                                    AgentAction::SaveProject(ProjectPatch {
+                                        stage_id: Some(1),
+                                        name: Some(title.into()),
+                                        ..Default::default()
+                                    }),
+                                    now,
+                                    || false,
+                                    origin,
+                                )
+                                .unwrap();
+                        }
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                    _ => assert!(started.is_some()),
+                },
+                &cancel,
+            )
+            .unwrap();
+        assert_eq!(started, Some(response.id));
+        fixture.child_gone();
+        let reply = &response.messages[1];
+        assert_eq!(reply.error, Some(Failure::Cancelled));
+        assert_eq!(reply.change_ids, [2]);
+        assert_eq!(
+            fixture.store.open(response.id).unwrap().messages[1].change_ids,
+            [2]
+        );
+        let wire = serde_json::to_value(response).unwrap();
+        let id: Uuid = serde_json::from_value(wire["id"].clone()).unwrap();
+        assert_eq!(wire["messages"][1]["error"], "cancelled");
+        for field in ["sessions", "claude_dir", "recorded_turns", "api"] {
+            assert!(wire.get(field).is_none());
+        }
+
+        let mut store = Some(store);
+        backup::restore_store(&mut store, db, day, now).unwrap();
+        let reopened = fixture.store.open(id).unwrap();
+        assert!(reopened.messages[1].change_ids.is_empty());
+    }
+}

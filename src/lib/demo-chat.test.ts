@@ -1,0 +1,55 @@
+import { afterEach, expect, test, vi } from "vitest";
+import type { ChatEvent } from "./chat";
+import { loadApi } from "./api";
+
+afterEach(() => vi.useRealTimers());
+
+test("opens the fictional chat and resolves its change card", async () => {
+  const api = await loadApi();
+  const [entry] = await api.chatList();
+  if (entry?.type !== "summary") throw new Error("Demo conversation missing");
+  const conversation = await api.chatOpen(entry.id);
+  const answer = conversation.messages[1]!;
+  expect(answer.steps).toEqual([{ tool: "save_deadline", state: "finished" }]);
+  expect(answer.text).toContain("[Başvuru kılavuzu](https://example.org/basvuru-kilavuzu)");
+  const changes = await api.changes([...answer.change_ids, -1]);
+  expect(changes).toEqual([expect.objectContaining({ title: "Referans", can_undo: true })]);
+  await api.apply({ type: "undo_change", id: changes[0]!.id });
+  expect(await api.changes(answer.change_ids)).toEqual([expect.objectContaining({ undone: true })]);
+});
+
+test("starts with an id, streams in chunks and saves the conversation", async () => {
+  vi.useFakeTimers();
+  const api = await loadApi();
+  const initial = await api.chatList();
+  const events: ChatEvent[] = [];
+  const pending = api.chatSend({ backend: "codex", text: "Referans tarihini ekle." }, event => events.push(event));
+  expect(events.map(event => event.type)).toEqual(["started", "step_started"]);
+  await expect(api.chatSend({ backend: "codex", text: "Bir soru daha" }, vi.fn())).rejects.toMatchObject({ code: "chat_busy" });
+  await expect(api.restoreBackup("2027-02-03")).rejects.toMatchObject({ code: "chat_busy" });
+  await vi.runAllTimersAsync();
+  const conversation = await pending;
+  expect(events[0]).toEqual({ type: "started", data: conversation.id });
+  expect(events.map(event => event.type)).toEqual(["started", "step_started", "step_finished", "text", "text", "done"]);
+  expect(await api.chatList()).toHaveLength(initial.length + 1);
+  expect(await api.chatOpen(conversation.id)).toEqual(conversation);
+  expect(await api.chatStatusTurn()).toEqual({ type: "idle" });
+});
+
+test("can cancel after the change commits and keeps its card", async () => {
+  vi.useFakeTimers();
+  const api = await loadApi();
+  const events: ChatEvent[] = [];
+  const pending = api.chatSend({ backend: "anthropic_api", text: "Tarihi ekle." }, event => events.push(event));
+  await vi.advanceTimersByTimeAsync(80);
+  expect(await api.chatStatusTurn()).toMatchObject({ type: "running" });
+  await api.chatCancel();
+  await vi.runAllTimersAsync();
+  const conversation = await pending;
+  const answer = conversation.messages[1]!;
+  expect(events.at(-1)).toEqual({ type: "failed", data: "cancelled" });
+  expect(answer.error).toBe("cancelled");
+  expect(await api.changes(answer.change_ids)).toHaveLength(1);
+  await expect(api.chatDelete(conversation.id)).resolves.toEqual({ remaining_programs: [] });
+  await expect(api.chatOpen(conversation.id)).rejects.toMatchObject({ code: "chat_not_found" });
+});

@@ -45,7 +45,7 @@ def prompt(text, resumed):
     if case in ("lost", "switch", "after_crash"):
         assert not resumed and "Quoted history" in text and "first fictional" in text
     if case == "after_crash":
-        assert '"error":"Program"' in text and '"text":"answer"' in text
+        assert '"error":"program"' in text and '"text":"answer"' in text
     if case == "truncate":
         assert "first fictional" not in text and "second fictional" in text
     if case in ("hang", "orphan"):
@@ -80,14 +80,29 @@ if args[0] == "purge":
     (root / "purged").touch()
     sys.exit(case == "keep")
 
+def mcp_args(args):
+    assert args[:2] == ["--db", str(root / "db")]
+    if len(args) > 2:
+        assert len(args) == 4 and args[2] == "--chat-turn"
+        assert uuid.UUID(hex=args[3]).hex == args[3]
+        (root / "turn").write_text(args[3])
+        return True
+    return False
+
+
 if claude:
     assert "--restricted" in args and "--strict-mcp-config" in args and "--disable-slash-commands" in args
     assert option("--setting-sources") == "" and option("--permission-mode") == "dontAsk"
     assert option("--tools") == "WebSearch" and option("--allowedTools") == "WebSearch,mcp__projelerim"
-    assert option("--model") == "demo"
     assert "Projelerim" in option("--append-system-prompt")
-    assert json.loads(option("--mcp-config"))["mcpServers"] == {
-        "projelerim": {"command": str(root / "mcp"), "args": ["--db", str(root / "db")]}}
+    servers = json.loads(option("--mcp-config"))["mcpServers"]
+    assert set(servers) == {"projelerim"}
+    assert servers["projelerim"]["command"] == str(root / "mcp")
+    tracked = mcp_args(servers["projelerim"]["args"])
+    if tracked:
+        assert "--model" not in args
+    else:
+        assert option("--model") == "demo"
     text = sys.stdin.read()
     if "--resume" in args:
         sid = option("--resume")
@@ -118,7 +133,7 @@ if claude:
 assert args[0] == "app-server" and option("--forced-login-method") == "chatgpt"
 flags = [args[i+1] for i, a in enumerate(args) if a == "--disable"]
 config = tomllib.loads("\n".join(args[i+1] for i, a in enumerate(args) if a == "-c"))
-assert config["mcp_servers"]["projelerim"]["args"] == ["--db", str(root / "db")]
+tracked = mcp_args(config["mcp_servers"]["projelerim"]["args"])
 assert config["mcp_servers"]["projelerim"]["default_tools_approval_mode"] == "approve"
 assert "Projelerim" in config["developer_instructions"]
 assert set("shell_tool unified_exec apps plugins hooks computer_use browser_use browser_use_external in_app_browser image_generation view_image".split()) <= set(flags)
@@ -145,7 +160,8 @@ for line in sys.stdin:
         if case == "keep":
             sys.exit(1)
     elif m in ("thread/start", "thread/resume"):
-        assert p["sandbox"] == "read-only" and p["approvalPolicy"] == "never" and p["model"] == "demo"
+        assert p["sandbox"] == "read-only" and p["approvalPolicy"] == "never"
+        assert p.get("model") == (None if tracked else "demo")
         assert p["config"]["web_search"] == "live"
         resumed = m == "thread/resume"
         if resumed:

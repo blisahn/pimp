@@ -252,6 +252,7 @@ export const en = {
     low: "Low",
   },
   errors: {
+    chat_busy: "A chat turn or backup restore is in progress.",
     stale: "The data changed while saving. Try again.",
     duplicate_name: "An area with this name already exists.",
     not_found: "Item not found.",

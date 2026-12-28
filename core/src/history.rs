@@ -189,10 +189,15 @@ pub(crate) fn write(
     Ok(id)
 }
 
+pub(crate) struct Origin<'a> {
+    pub agent: &'a str,
+    pub chat_turn: Option<&'a str>,
+}
+
 /// Compares with what was really stored, so trimmed or ignored input leaves no entry.
 pub(crate) fn record(
     tx: &Transaction,
-    agent: &str,
+    origin: Origin<'_>,
     item: Item,
     id: Id,
     before: Option<State>,
@@ -232,9 +237,9 @@ pub(crate) fn record(
             Some(serde_json::to_string(&before)?)
         }
     };
-    let agent: String = agent.trim().chars().take(100).collect();
+    let agent: String = origin.agent.trim().chars().take(100).collect();
     tx.execute(
-        "INSERT INTO changes(at,agent,item,item_id,title,before,after) VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO changes(at,agent,item,item_id,title,before,after,chat_turn) VALUES (?,?,?,?,?,?,?,?)",
         params![
             now.to_rfc3339(),
             agent,
@@ -242,7 +247,8 @@ pub(crate) fn record(
             id,
             title,
             before,
-            serde_json::to_string(&after)?
+            serde_json::to_string(&after)?,
+            origin.chat_turn
         ],
     )?;
     Ok(())
@@ -269,6 +275,13 @@ struct Entry {
 
 impl Entry {
     const COLUMNS: &str = "id,at,agent,item,item_id,title,before,after,undone_at IS NOT NULL";
+
+    fn by_id(tx: &Transaction, id: Id) -> Result<Option<Self>> {
+        let mut stmt =
+            tx.prepare_cached(&format!("SELECT {} FROM changes WHERE id=?", Self::COLUMNS))?;
+        let mut rows = stmt.query([id])?;
+        rows.next()?.map(Self::read).transpose()
+    }
 
     fn read(row: &rusqlite::Row) -> Result<Self> {
         Ok(Self {
@@ -351,14 +364,7 @@ fn restorable(tx: &Transaction, before: &State) -> Result<bool> {
 
 /// Returns whether this undo deleted an item.
 pub(crate) fn undo(tx: &Transaction, id: Id, now: DateTime<Utc>) -> Result<bool> {
-    let entry = {
-        let mut stmt = tx.prepare(&format!(
-            "SELECT {} FROM changes WHERE id=?",
-            Entry::COLUMNS
-        ))?;
-        let mut rows = stmt.query([id])?;
-        Entry::read(rows.next()?.ok_or(Error::NotFound)?)?
-    };
+    let entry = Entry::by_id(tx, id)?.ok_or(Error::NotFound)?;
     let mut current = entry.undoable(tx)?.ok_or(Error::ChangedSince)?;
     let id = entry.item_id;
     if let Some(before) = &entry.before {
@@ -401,6 +407,18 @@ fn name(tx: &Transaction, table: &str, id: Id) -> Result<Option<String>> {
 }
 
 impl Store {
+    /// Describe the requested changes in input order, omitting missing ids.
+    pub fn changes(&self, ids: &[Id]) -> Result<Vec<Change>> {
+        let tx = self.db.unchecked_transaction()?;
+        let mut changes = Vec::new();
+        for &id in ids {
+            if let Some(entry) = Entry::by_id(&tx, id)? {
+                changes.push(describe(&tx, entry)?);
+            }
+        }
+        Ok(changes)
+    }
+
     /// Newest first; `before` continues after the last entry of an earlier page.
     pub fn history(&self, limit: usize, before: Option<Id>) -> Result<Vec<Change>> {
         let tx = self.db.unchecked_transaction()?;
@@ -415,6 +433,13 @@ impl Store {
         }
         Ok(changes)
     }
+}
+
+pub(crate) fn turn_change_ids(db: &rusqlite::Connection, turn: &str) -> Result<Vec<Id>> {
+    let mut stmt = db.prepare_cached("SELECT id FROM changes WHERE chat_turn=? ORDER BY id")?;
+    Ok(stmt
+        .query_map([turn], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 fn describe(tx: &Transaction, entry: Entry) -> Result<Change> {

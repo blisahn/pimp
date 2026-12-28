@@ -251,6 +251,7 @@ export const tr = {
     low: "Düşük",
   },
   errors: {
+    chat_busy: "Sohbet yanıtı veya yedek geri yükleme işlemi sürüyor.",
     stale: "Kaydederken veriler değişti. Tekrar dene.",
     duplicate_name: "Bu adla bir alan zaten var.",
     not_found: "Kayıt bulunamadı.",

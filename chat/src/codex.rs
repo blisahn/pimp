@@ -26,14 +26,19 @@ struct Server<'a> {
 }
 
 impl<'a> Server<'a> {
-    fn connect(programs: &Programs, cwd: &Path, cancel: &'a AtomicBool) -> Result<Self> {
+    fn connect(
+        programs: &Programs,
+        cwd: &Path,
+        cancel: &'a AtomicBool,
+        turn_id: Option<&str>,
+    ) -> Result<Self> {
         let mut cmd = programs.command(Backend::Codex, cwd);
         // app-server does not accept exec's --ignore-user-config. Override the
         // whole table, then check the effective configuration before loading a thread.
         let table = format!(
-            "mcp_servers={{projelerim={{command={},args=[\"--db\",{}],default_tools_approval_mode=\"approve\",required=true}}}}",
+            "mcp_servers={{projelerim={{command={},args={},default_tools_approval_mode=\"approve\",required=true}}}}",
             json!(programs.mcp),
-            json!(programs.database)
+            json!(programs.mcp_args(turn_id))
         );
         cmd.args(["app-server", "--stdio", "--forced-login-method", "chatgpt"]);
         for flag in OFF {
@@ -109,7 +114,7 @@ impl<'a> Server<'a> {
             return Ok(v["result"].take());
         }
     }
-    fn preflight(&mut self, programs: &Programs, cwd: &Path) -> Result<()> {
+    fn preflight(&mut self, programs: &Programs, cwd: &Path, turn_id: Option<&str>) -> Result<()> {
         let account = self.call("account/read", json!({"refreshToken":false}))?;
         if account["account"]["type"] != "chatgpt" {
             return Err(Failure::NotSignedIn);
@@ -117,7 +122,7 @@ impl<'a> Server<'a> {
         let result = self.call("config/read", json!({"cwd":cwd,"excludeOrigins":true}))?;
         let config = &result["config"];
         let servers = config["mcp_servers"].as_object().ok_or(Failure::Unsafe)?;
-        let mut expected = json!({"command":programs.mcp,"args":["--db",programs.database],
+        let mut expected = json!({"command":programs.mcp,"args":programs.mcp_args(turn_id),
             "default_tools_approval_mode":"approve","required":true});
         // Defaults that Codex fills in. Any other setting is refused.
         let defaults = json!({"environment_id":"local","enabled":true,"tool_timeout_sec":null});
@@ -194,13 +199,13 @@ impl<'a> Server<'a> {
 }
 
 pub(super) fn probe(programs: &Programs) -> Result<()> {
-    let mut s = Server::connect(programs, &programs.work, &NEVER)?;
-    s.preflight(programs, &programs.work)?;
+    let mut s = Server::connect(programs, &programs.work, &NEVER, None)?;
+    s.preflight(programs, &programs.work, None)?;
     s.features(None)
 }
 pub(super) fn delete(programs: &Programs, id: Uuid) -> Result<()> {
     programs.validate()?;
-    let mut s = Server::connect(programs, &programs.work, &NEVER)?;
+    let mut s = Server::connect(programs, &programs.work, &NEVER, None)?;
     s.call("thread/delete", json!({"threadId":id}))?;
     Ok(())
 }
@@ -221,8 +226,8 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
     {
         return Err(Failure::Unsafe);
     }
-    let mut server = Server::connect(programs, &cwd, turn.cancel)?;
-    server.preflight(programs, &cwd)?;
+    let mut server = Server::connect(programs, &cwd, turn.cancel, turn.turn_id)?;
+    server.preflight(programs, &cwd, turn.turn_id)?;
     let mut params = json!({
         "cwd": cwd,
         "sandbox": "read-only",
