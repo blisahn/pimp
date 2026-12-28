@@ -1707,7 +1707,7 @@ test("switching language translates an open session and its undo toast, then per
   expect(within(language).getByRole("radio", { name: "English", checked: true })).toBeTruthy();
   expect(within(dialog).getByRole("group", { name: "Theme" })).toBeTruthy();
   expect(document.documentElement.lang).toBe("en");
-  expect(document.title).toBe("Projelerim");
+  expect(document.title).toBe("pimp");
   expect(JSON.parse(localStorage.getItem("pimp.settings")!)).toMatchObject({ language: "en" });
   const notification = (await screen.findByText("Niyet mektubunu tamamla completed")).closest("li")!;
   expect(screen.queryByText("Niyet mektubunu tamamla tamamlandı")).toBeNull();

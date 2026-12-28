@@ -17,7 +17,7 @@ export const tr = {
   area: "Alan",
   areaName: "Alan adı",
   areas: "Alanlar",
-  brand: "Projelerim",
+  brand: "pimp",
   cancel: "Vazgeç",
   chooseDate: "Tarih seç",
   close: "Kapat",

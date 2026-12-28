@@ -1,7 +1,7 @@
 # Product spec
 
 A local desktop app that shows the state of one person's projects, with shared
-tasks that count toward several projects. `pimp` is a working title.
+tasks that count toward several projects. The app is called pimp.
 
 The first real use is managing master's applications across several countries.
 Software project tracking comes later on the same core.

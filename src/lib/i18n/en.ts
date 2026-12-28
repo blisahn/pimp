@@ -18,7 +18,7 @@ export const en = {
   area: "Area",
   areaName: "Area name",
   areas: "Areas",
-  brand: "Projelerim",
+  brand: "pimp",
   cancel: "Cancel",
   chooseDate: "Choose a date",
   close: "Close",

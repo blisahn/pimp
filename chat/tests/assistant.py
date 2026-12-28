@@ -96,12 +96,12 @@ def mcp_args(args):
 if claude:
     assert "--restricted" in args and "--strict-mcp-config" in args and "--disable-slash-commands" in args
     assert option("--setting-sources") == "" and option("--permission-mode") == "dontAsk"
-    assert option("--tools") == "WebSearch" and option("--allowedTools") == "WebSearch,mcp__projelerim"
-    assert "Projelerim" in option("--append-system-prompt")
+    assert option("--tools") == "WebSearch" and option("--allowedTools") == "WebSearch,mcp__pimp"
+    assert "pimp" in option("--append-system-prompt")
     servers = json.loads(option("--mcp-config"))["mcpServers"]
-    assert set(servers) == {"projelerim"}
-    assert servers["projelerim"]["command"] == str(root / "mcp")
-    tracked = mcp_args(servers["projelerim"]["args"])
+    assert set(servers) == {"pimp"}
+    assert servers["pimp"]["command"] == str(root / "mcp")
+    tracked = mcp_args(servers["pimp"]["args"])
     if tracked:
         assert "--model" not in args
     else:
@@ -113,8 +113,8 @@ if claude:
             print("No conversation found with session ID", file=sys.stderr)
             sys.exit(1)
     malformed()
-    tools = ["WebSearch", "mcp__projelerim__list"]
-    servers = [dict(name="projelerim", status="connected")]
+    tools = ["WebSearch", "mcp__pimp__list"]
+    servers = [dict(name="pimp", status="connected")]
     if case == "extra":
         tools.append("Bash")
     if case == "server":
@@ -143,9 +143,9 @@ if claude:
 assert args[0] == "app-server" and option("--forced-login-method") == "chatgpt"
 flags = [args[i+1] for i, a in enumerate(args) if a == "--disable"]
 config = tomllib.loads("\n".join(args[i+1] for i, a in enumerate(args) if a == "-c"))
-tracked = mcp_args(config["mcp_servers"]["projelerim"]["args"])
-assert config["mcp_servers"]["projelerim"]["default_tools_approval_mode"] == "approve"
-assert "Projelerim" in config["developer_instructions"]
+tracked = mcp_args(config["mcp_servers"]["pimp"]["args"])
+assert config["mcp_servers"]["pimp"]["default_tools_approval_mode"] == "approve"
+assert "pimp" in config["developer_instructions"]
 assert set("shell_tool unified_exec apps plugins hooks computer_use browser_use browser_use_external in_app_browser image_generation view_image".split()) <= set(flags)
 features = inventory = resumed = False
 for line in sys.stdin:
@@ -192,7 +192,7 @@ for line in sys.stdin:
     elif m == "mcpServerStatus/list":
         assert p["threadId"] == sid
         inventory = True
-        result = dict(data=[dict(name="projelerim", runtimeStatus="connected", tools=dict(list={}))])
+        result = dict(data=[dict(name="pimp", runtimeStatus="connected", tools=dict(list={}))])
         if case == "server":
             result["data"].append(dict(name="other"))
         if case == "page":
@@ -213,7 +213,7 @@ for line in sys.stdin:
         assert denied["id"] == 100 and "error" in denied
         ids = dict(threadId=sid, turnId="turn")
         item = dict(id="t", type="commandExecution" if case == "extra" else "mcpToolCall",
-                    server="projelerim", tool="list", status="completed")
+                    server="pimp", tool="list", status="completed")
         for action in ("started", "completed"):
             emit(method="item/"+action, params=dict(**ids, item=item))
         emit(method="item/agentMessage/delta", params=dict(**ids, itemId="a", delta="answer"))

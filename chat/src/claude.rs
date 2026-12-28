@@ -57,7 +57,7 @@ pub(super) fn purge(programs: &Programs, c: &Conversation) -> bool {
 fn allowed(name: &str) -> bool {
     name == "WebSearch"
         || name
-            .strip_prefix("mcp__projelerim__")
+            .strip_prefix("mcp__pimp__")
             .is_some_and(|s| !s.is_empty())
 }
 
@@ -68,7 +68,7 @@ fn validate(init: &Value) -> Result<()> {
         || init["subtype"] != "init"
         || !tools.iter().all(|v| v.as_str().is_some_and(allowed))
         || servers.len() != 1
-        || servers[0]["name"] != "projelerim"
+        || servers[0]["name"] != "pimp"
         || servers[0]["status"] != "connected"
     {
         return Err(Failure::Unsafe);
@@ -108,7 +108,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
         turn.c.claude_dir = Some(dir.clone());
         turn.save()?;
     }
-    let mcp = json!({"mcpServers":{"projelerim":{"command":programs.mcp,"args":programs.mcp_args(turn.turn_id)}}});
+    let mcp = json!({"mcpServers":{"pimp":{"command":programs.mcp,"args":programs.mcp_args(turn.turn_id)}}});
     let mut cmd = programs.command(Backend::Claude, &dir);
     cmd.args([
         "-p",
@@ -121,7 +121,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
         "--tools",
         "WebSearch",
         "--allowedTools",
-        "WebSearch,mcp__projelerim",
+        "WebSearch,mcp__pimp",
         "--disable-slash-commands",
         "--permission-mode",
         "dontAsk",

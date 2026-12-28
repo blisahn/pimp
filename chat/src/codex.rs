@@ -36,7 +36,7 @@ impl<'a> Server<'a> {
         // app-server does not accept exec's --ignore-user-config. Override the
         // whole table, then check the effective configuration before loading a thread.
         let table = format!(
-            "mcp_servers={{projelerim={{command={},args={},default_tools_approval_mode=\"approve\",required=true}}}}",
+            "mcp_servers={{pimp={{command={},args={},default_tools_approval_mode=\"approve\",required=true}}}}",
             json!(programs.mcp),
             json!(programs.mcp_args(turn_id))
         );
@@ -67,7 +67,7 @@ impl<'a> Server<'a> {
         };
         s.call(
             "initialize",
-            json!({"clientInfo":{"name":"projelerim","version":env!("CARGO_PKG_VERSION")},
+            json!({"clientInfo":{"name":"pimp","version":env!("CARGO_PKG_VERSION")},
             "capabilities":{"experimentalApi":true}}),
         )?;
         s.write(json!({"method":"initialized"}))?;
@@ -127,12 +127,12 @@ impl<'a> Server<'a> {
         // Defaults that Codex fills in. Any other setting is refused.
         let defaults = json!({"environment_id":"local","enabled":true,"tool_timeout_sec":null});
         for (key, value) in defaults.as_object().unwrap() {
-            if servers["projelerim"].get(key).is_some() {
+            if servers["pimp"].get(key).is_some() {
                 expected[key] = value.clone();
             }
         }
         if servers.len() != 1
-            || servers.get("projelerim") != Some(&expected)
+            || servers.get("pimp") != Some(&expected)
             || config["developer_instructions"] != SYSTEM
             || config["project_doc_max_bytes"] != 0
             || config["web_search"] != "live"
@@ -185,7 +185,7 @@ impl<'a> Server<'a> {
         let data = list["data"].as_array().ok_or(Failure::Unsafe)?;
         if !list["nextCursor"].is_null()
             || data.len() != 1
-            || data[0]["name"] != "projelerim"
+            || data[0]["name"] != "pimp"
             || data[0]["runtimeStatus"] != "connected"
             || !data[0]["toolsError"].is_null()
             || !data[0]["tools"]
@@ -330,7 +330,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
                         let name = if item["type"] == "webSearch" {
                             "WebSearch"
                         } else {
-                            if item["server"] != "projelerim" {
+                            if item["server"] != "pimp" {
                                 return Err(Failure::Unsafe);
                             }
                             string(&item["tool"])?

@@ -61,7 +61,7 @@ const steps = new Map<string, Labels>([
 const generic: Labels = [["Bir adım tamamladı", "Completed a step"], ["Çalışıyor…", "Working…"], ["Adım başarısız", "Step failed"]];
 
 export function stepLabel(tool: string, state: ChatStep["state"]): Pair {
-  const labels = steps.get(tool.replace(/^mcp__projelerim__/, "").replace(/^web_search$/, "WebSearch")) ?? generic;
+  const labels = steps.get(tool.replace(/^mcp__pimp__/, "").replace(/^web_search$/, "WebSearch")) ?? generic;
   return labels[state === "finished" ? 0 : state === "running" ? 1 : 2];
 }
 

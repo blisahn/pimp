@@ -2,7 +2,7 @@ use super::*;
 use keyring::v1::{Entry, Error};
 use zeroize::Zeroizing;
 
-const SERVICE: &str = "com.projelerim.chat";
+const SERVICE: &str = "com.pimp.chat";
 
 impl Backend {
     /// Save a direct API credential in the desktop Secret Service.

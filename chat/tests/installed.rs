@@ -47,7 +47,7 @@ fn installed(backend: Backend) {
             .unwrap()
     };
     let first = send(
-        "Remember the word tulip. Call projelerim overview once, make no changes, then reply only OK.",
+        "Remember the word tulip. Call pimp overview once, make no changes, then reply only OK.",
     );
     let second = if first.messages[1].error.is_none() {
         Some(send(
