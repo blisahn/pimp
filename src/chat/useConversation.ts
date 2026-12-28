@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ChatEvent, ChatMessage, Conversation } from "@/lib/chat";
+import type { ChatError, ChatEvent, ChatMessage, Conversation } from "@/lib/chat";
 import { useApp, reportError } from "@/lib/state";
 import { failureOf, type Options } from "./options";
+import { failures, sendFailures } from "./words";
 
 function message(role: ChatMessage["role"], text: string): ChatMessage {
   return { role, text, context: null, backend: null, model: null, steps: [], notices: [], error: null, change_ids: [] };
@@ -30,6 +31,7 @@ export function useConversation(options: Options, visible: boolean, signal: (val
   const { running, setRunning } = options;
   const [loading, setLoading] = useState(true);
   const [announcement, announce] = useState("");
+  const [sendError, setSendError] = useState<[string, string]>();
   const [id, setId] = useState<string>();
   const [revision, setRevision] = useState(restoreRevision);
   const current = useRef(id);
@@ -98,6 +100,7 @@ export function useConversation(options: Options, visible: boolean, signal: (val
   async function select(next?: string) {
     if (running || loading || restoring) return;
     setLoading(true);
+    setSendError(undefined);
     const request = ++selection.current;
     try {
       const data = next ? await client.chatOpen(next) : undefined;
@@ -114,37 +117,48 @@ export function useConversation(options: Options, visible: boolean, signal: (val
   const selection = useRef(0);
   useLayoutEffect(() => { selection.current++; }, [restoreRevision]);
 
-  async function send(text: string, context: string | null) {
+  async function send(text: string, context: string | null, restoreDraft: () => void) {
     const { backend } = options;
     if (!backend || !text.trim() || live.current || running || loading || restoring) return;
     live.current = true;
     chatWrites.current.pending = shown.current;
     setRunning(true);
     announce("");
+    setSendError(undefined);
     const model = backend === "codex" || backend === "claude" ? null : options.model(backend) ?? null;
     const prior = [...messages, { ...message("user", text), context }];
     let accepting = true;
+    let started = false;
     let reply: ChatMessage = { ...message("assistant", ""), backend, model };
     setMessages(prior);
     setPartial(reply);
     try {
       const conversation = await client.chatSend({ id, text, context, backend, model }, event => {
         if (!accepting) return;
-        if (event.type === "started") setId(event.data);
-        else {
+        if (event.type === "started") {
+          started = true;
+          setId(event.data);
+        } else {
           reply = receive(reply, event);
           setPartial(reply);
         }
       });
       finish(conversation);
     } catch (error) {
-      reply = { ...reply, error: failureOf(error) };
-      setMessages([...prior, reply]);
+      if (started) {
+        reply = { ...reply, error: failureOf(error) };
+        setMessages([...prior, reply]);
+      } else {
+        const code = (error as ChatError | null)?.code;
+        setSendError((code && sendFailures[code]) || failures[failureOf(error)]);
+        setMessages(messages);
+        restoreDraft();
+      }
       finish();
     } finally {
       accepting = false;
       live.current = false;
     }
   }
-  return { id, partial, messages: revision === restoreRevision ? messages : [], loading, running, select, send, announcement };
+  return { id, partial, messages: !loading && revision === restoreRevision ? messages : [], loading, running, select, send, announcement, sendError };
 }

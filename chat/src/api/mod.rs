@@ -5,12 +5,13 @@ mod stream;
 mod tests;
 
 use super::*;
-use http::Http;
+use http::{Http, RequestError};
 use mcp::Mcp;
 use std::{collections::HashSet, sync::atomic::Ordering};
 use stream::{Call, Next, Reply, Stream};
 
 const REQUEST_LIMIT: usize = 30;
+const JSON_DEPTH: usize = 64;
 const INTERRUPTED: &str = "interrupted, outcome unknown, read the data again";
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,7 +156,7 @@ impl Session {
         }
     }
 
-    fn append_reply(&mut self, mut items: Vec<Value>) -> bool {
+    fn append_reply(&mut self, mut items: Vec<Value>, earlier_items: &mut bool) -> bool {
         let compacted = match self.provider {
             Provider::OpenAi => {
                 if let Some(index) = items.iter().rposition(|v| v["type"] == "compaction") {
@@ -164,6 +165,7 @@ impl Session {
                         .any(|item| item["type"] == "function_call")
                     {
                         self.items.clear();
+                        *earlier_items = false;
                         items.drain(..index);
                     }
                     true
@@ -219,6 +221,7 @@ impl Session {
                     }
                     if earlier.is_empty() {
                         self.items.clear();
+                        *earlier_items = false;
                         blocks.drain(..index);
                     }
                 }
@@ -260,7 +263,7 @@ pub(super) fn run(turn: &mut Turn<'_>, provider: Provider) -> Result<()> {
         }),
     });
     let model = provider.model(turn.model).to_string();
-    prepare(turn, provider, &model, &tools, false)?;
+    let mut earlier_items = prepare(turn, provider, &model, &tools, false)?;
     let mut remaining = REQUEST_LIMIT;
     let mut ran_tools = false;
     let mut restarted = false;
@@ -268,16 +271,27 @@ pub(super) fn run(turn: &mut Turn<'_>, provider: Provider) -> Result<()> {
         turn.new_paragraph = true;
         let start = turn.answer().text.len();
         let mut reply = match request(&http, turn, &mut remaining) {
-            Err(Failure::EncryptedReasoningRejected)
-                if provider == Provider::OpenAi && !ran_tools && !restarted =>
+            Err(error)
+                if !ran_tools
+                    && !restarted
+                    && ((provider == Provider::OpenAi
+                        && error.failure == Failure::EncryptedReasoningRejected)
+                        || (error.rejected_history
+                            && earlier_items
+                            && !turn
+                                .answer()
+                                .steps
+                                .iter()
+                                .any(|step| step.tool == "web_search"))) =>
             {
                 restarted = true;
-                prepare(turn, provider, &model, &tools, true)?;
+                earlier_items = prepare(turn, provider, &model, &tools, true)?;
                 continue;
             }
-            other => other?,
+            Err(error) => return Err(error.failure),
+            Ok(reply) => reply,
         };
-        let next = checkpoint(turn, start, &mut reply)?;
+        let next = checkpoint(turn, start, &mut reply, &mut earlier_items)?;
         match next {
             Next::Done => return Ok(()),
             Next::Continue => {}
@@ -307,7 +321,7 @@ fn prepare(
     model: &str,
     tools: &[Value],
     restart: bool,
-) -> Result<()> {
+) -> Result<bool> {
     let past = turn.c.messages.len() - 2;
     let mut notice = false;
     let resume = !restart
@@ -328,6 +342,13 @@ fn prepare(
         let previous = &turn.c.messages[session.seen - 1];
         let fragment = &previous.text[session.visible..];
         let mut prefix = String::new();
+        if let Some(error) = turn.c.messages[past - 1].error {
+            let code = json!(error);
+            prefix.push_str(&format!(
+                "The previous request ended unfinished ({}); do not continue it unless the user asks again.\n",
+                code.as_str().unwrap()
+            ));
+        }
         if !fragment.is_empty() {
             prefix.push_str(&format!(
                 "Quoted partial reply shown to the user: {}\n",
@@ -366,18 +387,22 @@ fn prepare(
     if restart || notice {
         (turn.on_event)(Event::Notice(Notice::ApiSessionRestarted));
     }
-    Ok(())
+    Ok(resume)
 }
 
 fn backoff(server: Duration, attempt: u32) -> Duration {
     server.max(Duration::from_millis(250 * (1 << attempt)))
 }
 
-fn request(http: &Http, turn: &mut Turn<'_>, remaining: &mut usize) -> Result<Reply> {
+fn request(
+    http: &Http,
+    turn: &mut Turn<'_>,
+    remaining: &mut usize,
+) -> std::result::Result<Reply, RequestError> {
     let body = turn.c.api.as_ref().unwrap().request();
     for attempt in 0.. {
         if *remaining == 0 {
-            return Err(Failure::TooManySteps);
+            return Err(Failure::TooManySteps.into());
         }
         *remaining -= 1;
         let answer = http
@@ -390,14 +415,19 @@ fn request(http: &Http, turn: &mut Turn<'_>, remaining: &mut usize) -> Result<Re
                     (turn.on_event)(Event::Notice(Notice::Retrying));
                     http.delay(backoff(delay, attempt), turn.cancel)?;
                 }
-                _ => return Err(error.failure),
+                _ => return Err(error),
             },
         }
     }
     unreachable!()
 }
 
-fn checkpoint(turn: &mut Turn<'_>, start: usize, reply: &mut Reply) -> Result<Next> {
+fn checkpoint(
+    turn: &mut Turn<'_>,
+    start: usize,
+    reply: &mut Reply,
+    earlier_items: &mut bool,
+) -> Result<Next> {
     let correction = if let Some(display) = &reply.display {
         let text = &mut turn.answer().text;
         let separator = if start > 0 && !display.is_empty() {
@@ -437,6 +467,13 @@ fn checkpoint(turn: &mut Turn<'_>, start: usize, reply: &mut Reply) -> Result<Ne
     let keep = !empty && reply.end.is_ok() && (!has_calls || reply.end == Ok(Next::Tools));
     let mut compacted = false;
     if keep {
+        if !reply
+            .items
+            .iter()
+            .all(|item| within_depth(item, JSON_DEPTH - 1))
+        {
+            return Err(Failure::Protocol);
+        }
         if reply
             .calls
             .iter()
@@ -446,7 +483,7 @@ fn checkpoint(turn: &mut Turn<'_>, start: usize, reply: &mut Reply) -> Result<Ne
         }
         session.pending = reply.calls.iter().map(|call| call.id.clone()).collect();
         session.results = None;
-        compacted = session.append_reply(std::mem::take(&mut reply.items));
+        compacted = session.append_reply(std::mem::take(&mut reply.items), earlier_items);
         session.visible = visible;
         if compacted {
             turn.answer().notices.push(Notice::Compacted);
@@ -462,5 +499,23 @@ fn checkpoint(turn: &mut Turn<'_>, start: usize, reply: &mut Reply) -> Result<Ne
     if has_calls && matches!(reply.end, Ok(Next::Continue | Next::Done)) {
         return Err(Failure::Protocol);
     }
+    if !keep && reply.end == Ok(Next::Continue) {
+        return Err(Failure::EmptyAnswer);
+    }
     reply.end
+}
+
+fn within_depth(value: &Value, remaining: usize) -> bool {
+    match value {
+        Value::Array(items) => {
+            remaining > 0 && items.iter().all(|item| within_depth(item, remaining - 1))
+        }
+        Value::Object(fields) => {
+            remaining > 0
+                && fields
+                    .values()
+                    .all(|item| within_depth(item, remaining - 1))
+        }
+        _ => true,
+    }
 }

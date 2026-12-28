@@ -24,7 +24,7 @@ export function Chat({ options, project, open, close, signal }: {
   const { t } = useI18n();
   const w = useWords();
   const { backend, status } = options;
-  const { messages, partial, id, running, loading, send, select, announcement } = useConversation(options, !!chatOpen, signal);
+  const { messages, partial, id, running, loading, send, select, announcement, sendError } = useConversation(options, !!chatOpen, signal);
   const [draft, setDraft] = useState("");
   const [earlier, showEarlier] = useState(false);
   const [removed, remove] = useState(false);
@@ -35,6 +35,7 @@ export function Chat({ options, project, open, close, signal }: {
   const area = snapshot.areas.find(a => a.id === project?.area_id);
   const context = removed ? undefined : project;
   const busy = running || loading || restoring;
+  const changingKey = backend && options.saving[backend];
   const checking = backends.some(b => !status[b]);
   const configure = () => options.setDialog(true);
   const end = () => {
@@ -65,28 +66,29 @@ export function Chat({ options, project, open, close, signal }: {
   useLayoutEffect(() => { if (!away) end(); }, [messages, partial, away]);
 
   function submit(text: string, name = context?.name ?? null, clearDraft = false) {
-    if (busy || !text.trim()) return;
+    if (busy || changingKey || !text.trim()) return;
     // An unfinished check must not hold back a known choice; the turn reports a problem itself.
     if (!backend && checking) return;
     if (!backend || (status[backend] && !ready(status[backend]))) return configure();
     if (clearDraft) setDraft("");
     setAway(false);
-    void send(text, name);
+    void send(text, name, () => setDraft(current => current ? text + "\n" + current : text));
     input.current?.focus();
   }
 
   // Streaming updates only the partial reply, leaving the transcript untouched.
   const rows = useMemo(() => messages.map((item, index) => {
     const previous = messages[index - 1];
-    return item.role === "user" ? <div key={index} className="max-w-[88%] justify-self-end">
+    const key = `${id}:${index}`;
+    return item.role === "user" ? <div key={key} className="max-w-[88%] justify-self-end">
       {item.context && <small className="mb-1 block text-right">{item.context}</small>}
       <p className="rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap">{item.text}</p>
-    </div> : <div key={index} className="grid min-w-0 gap-2">
+    </div> : <div key={key} className="grid min-w-0 gap-2">
       <Answer item={item} active={false} configure={configure}
-        retry={!busy && previous ? () => submit(previous.text, previous.context) : undefined}/>
+        retry={!busy && !changingKey && previous ? () => submit(previous.text, previous.context) : undefined}/>
       {!!item.change_ids.length && <Changes ids={item.change_ids} open={open}/>}
     </div>;
-  }), [messages, busy, options, open, id]);
+  }), [messages, busy, changingKey, options, open, id]);
 
   if (!chatOpen) return null;
   const suggestions = context ? [
@@ -138,6 +140,7 @@ export function Chat({ options, project, open, close, signal }: {
       {away && <Button className="self-center" size="sm" variant="outline"
         onClick={() => { end(); setAway(false); }}><ArrowDown/>{w("Sona git", "To the end")}</Button>}
       <div className="m-3 grid grid-cols-1 gap-2 rounded-2xl border bg-background p-3 focus-within:border-ring">
+        {sendError && <p role="alert">{w(...sendError)}</p>}
         {context && <button className="flex max-w-full min-w-0 items-center gap-2 justify-self-start rounded-full bg-muted px-2 py-1"
           aria-label={w("Projeyi kaldır", "Remove project") + " " + context.name} onClick={() => remove(true)}>
           <i className="size-2 shrink-0 rounded-full" style={{ background: labelColor(area && projectFieldValues(area, context).colorLabel) }}/>
@@ -159,13 +162,13 @@ export function Chat({ options, project, open, close, signal }: {
               else configure();
             }}>
             {!backend && <option value="" disabled>{w("Asistan seç", "Choose assistant")}</option>}
-            {backends.filter(b => ready(status[b]) || b === backend).map(b =>
+            {backends.filter(b => b === backend || (ready(status[b]) && !options.saving[b])).map(b =>
               <option key={b} value={b}>{names[b]}{b.endsWith("_api") && w(" · ücretli", " · billed")}</option>)}
             <option value="settings">{t.settings}…</option>
           </select>
-          {checking && !(backend && ready(status[backend])) ? <small>{w("Kontrol ediliyor…", "Checking…")}</small> :
+          {changingKey || (checking && !(backend && ready(status[backend]))) ? <small>{w("Kontrol ediliyor…", "Checking…")}</small> :
             (!backend || !ready(status[backend])) && <Button size="sm" variant="ghost" onClick={configure}>{t.settings}</Button>}
-          <Button size="icon" className="ml-auto rounded-full" disabled={!running && (busy || !draft.trim())}
+          <Button size="icon" className="ml-auto rounded-full" disabled={!running && (busy || changingKey || !draft.trim())}
             aria-label={running ? w("Durdur", "Stop") : w("Gönder", "Send")}
             onClick={() => running ? client.chatCancel().catch(reportError) : submit(draft, context?.name ?? null, true)}>
             {running ? <Square fill="currentColor"/> : <ArrowUp/>}

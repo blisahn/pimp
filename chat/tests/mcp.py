@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 assert "OPENAI_API_KEY" not in os.environ and "ANTHROPIC_API_KEY" not in os.environ
-directory = Path(sys.argv[2])
+directory = Path(sys.argv[2]).parent
 if len(sys.argv) > 3:
     assert len(sys.argv) == 5 and sys.argv[3] == "--chat-turn"
     (directory / "turn").write_text(sys.argv[4])

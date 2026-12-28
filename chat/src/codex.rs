@@ -210,6 +210,17 @@ pub(super) fn delete(programs: &Programs, id: Uuid) -> Result<()> {
     Ok(())
 }
 
+fn failure(error: &Value) -> Failure {
+    match error["codexErrorInfo"].as_str() {
+        Some("usageLimitExceeded") => Failure::UsageLimit,
+        Some("rateLimitExceeded") => Failure::RateLimited,
+        Some("serverOverloaded") => Failure::ProviderOverloaded,
+        Some("contextWindowExceeded") => Failure::ContextWindowExceeded,
+        Some("unauthorized") => Failure::NotSignedIn,
+        _ => Failure::Program,
+    }
+}
+
 pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result<()> {
     let programs = turn.programs;
     let cwd = programs.work.join(format!("codex-{}", turn.c.id));
@@ -269,7 +280,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
         json!({"threadId":id,"input":[{"type":"text","text":prompt}]}),
     )?;
     let turn_id = string(&response["turn"]["id"])?;
-    server.p.begin_turn();
+    server.p.begin_turn(INSTALLED_IDLE);
     let mut streamed = HashMap::<String, String>::new();
     loop {
         let v = server.next()?;
@@ -285,7 +296,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
             return if p["turn"]["status"] == "completed" {
                 Ok(())
             } else {
-                Err(Failure::Program)
+                Err(failure(&p["turn"]["error"]))
             };
         }
         if p["turnId"] != turn_id {
@@ -337,7 +348,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
                 }
             }
             "error" if p["willRetry"] == true => (turn.on_event)(Event::Notice(Notice::Retrying)),
-            "error" => return Err(Failure::Program),
+            "error" => return Err(failure(&p["error"])),
             _ => {}
         }
     }

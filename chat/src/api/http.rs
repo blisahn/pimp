@@ -17,6 +17,7 @@ pub(super) struct Http {
 pub(super) struct RequestError {
     pub failure: Failure,
     pub retry: Option<Duration>,
+    pub rejected_history: bool,
 }
 
 impl From<Failure> for RequestError {
@@ -24,6 +25,7 @@ impl From<Failure> for RequestError {
         Self {
             failure,
             retry: None,
+            rejected_history: false,
         }
     }
 }
@@ -122,9 +124,10 @@ impl Http {
         };
         let mut response = self
             .wait(request.send(), cancel)?
-            .map_err(|_| RequestError {
+            .map_err(|error| RequestError {
                 failure: Failure::ProviderUnreachable,
-                retry: Some(Duration::ZERO),
+                retry: (body.is_none() || error.is_connect()).then_some(Duration::ZERO),
+                rejected_history: false,
             })?;
         if response.status().is_success() {
             return Ok(response);
@@ -155,12 +158,7 @@ impl Http {
         let mut received = false;
         loop {
             let chunk = self.wait(response.chunk(), turn.cancel)?;
-            let Some(chunk) = chunk.map_err(|_| RequestError {
-                failure: Failure::ProviderUnreachable,
-                retry: (!received && buffer.is_empty() && data.is_empty())
-                    .then_some(Duration::ZERO),
-            })?
-            else {
+            let Some(chunk) = chunk.map_err(|_| Failure::ProviderUnreachable)? else {
                 return Err(Failure::Protocol.into());
             };
             buffer.extend_from_slice(&chunk);
@@ -272,5 +270,9 @@ fn classify(status: u16, error: &Value, delay: Option<Duration>) -> RequestError
     };
     let retry = matches!(failure, Failure::RateLimited | Failure::ProviderOverloaded)
         .then_some(delay.unwrap_or(Duration::ZERO));
-    RequestError { failure, retry }
+    RequestError {
+        failure,
+        retry,
+        rejected_history: status == 400 && failure == Failure::Protocol,
+    }
 }

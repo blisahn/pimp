@@ -39,7 +39,7 @@ impl Call {
         Ok(Self {
             id: string(&item[id])?.into(),
             name: string(&item["name"])?.into(),
-            arguments: arguments.filter(Value::is_object),
+            arguments: arguments.filter(|args| args.is_object() && within_depth(args, JSON_DEPTH)),
         })
     }
 }

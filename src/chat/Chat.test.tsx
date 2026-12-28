@@ -7,7 +7,7 @@ import type { ChatEvent, Conversation } from "@/lib/chat";
 import { demo, demoHistory } from "@/lib/demo";
 import { demoChat } from "@/lib/demo-chat";
 import { AnswerText } from "./Answer";
-import { failures, notices } from "./words";
+import { failures, notices, sendFailures } from "./words";
 
 vi.mock("@/lib/api", () => ({ loadApi: vi.fn() }));
 let api: Api;
@@ -152,7 +152,8 @@ test("Markdown limits elements and destinations, all codes have two translations
   expect(container.querySelectorAll("a")).toHaveLength(1);
   expect(container.querySelector("a")?.title).toBe("https://example.org/");
   expect(container.querySelector("del")?.textContent).toBe("old");
-  for (const [tr, en] of Object.values({ ...failures, ...notices })) {
+  for (const pair of Object.values({ ...failures, ...notices, ...sendFailures })) {
+    const [tr, en] = pair!;
     expect(tr && en).toBeTruthy();
     expect(tr).not.toBe(en);
   }
@@ -197,4 +198,121 @@ test("refresh announces concurrent external writes but skips the visible chat's 
   fireEvent.focus(window);
   await waitFor(() => expect(info).toHaveBeenCalledWith("Codex 1 değişiklik yaptı", expect.anything()));
   expect(info).toHaveBeenCalledTimes(1);
+});
+
+test("switching conversations hides old changes during loading and ignores unrelated rows", async () => {
+  const second = structuredClone(saved);
+  second.id = "second-chat";
+  second.title = "Second conversation";
+  second.messages[1]!.text = "Second answer";
+  second.messages[1]!.change_ids = [99];
+  const list = await api.chatList();
+  api.chatList = async () => [...list, { ...second, type: "summary" }];
+  let finishOpen!: (value: Conversation) => void;
+  api.chatOpen = async id => id === saved.id ? saved : new Promise(done => { finishOpen = done; });
+  let finishChanges!: (value: typeof demoHistory) => void;
+  const change = demoHistory[1]!;
+  api.changes = ids => ids.includes(99) ? new Promise(done => { finishChanges = done; }) : Promise.resolve([change]);
+  const apply = vi.spyOn(api, "apply");
+  await earlier();
+  click("Önceki sohbetler");
+  fireEvent.click(await screen.findByText(second.title));
+  const log = within(screen.getByRole("log"));
+  expect(log.queryByText("Geri al")).toBeNull();
+  await act(async () => finishOpen(second));
+  expect(log.getByText("Second answer")).toBeTruthy();
+  expect(log.queryByText("Geri al")).toBeNull();
+  await act(async () => finishChanges([change, { ...change, id: 99 }]));
+  const undo = log.getAllByRole("button", { name: "Geri al" });
+  expect(undo).toHaveLength(1);
+  fireEvent.click(undo[0]!);
+  expect(apply).toHaveBeenCalledExactlyOnceWith({ type: "undo_change", id: 99 });
+});
+
+test("uses the saved model during catalog loading and selects the default if it is absent", async () => {
+  const catalog = await api.chatModels();
+  const fallback = catalog.find(group => group.backend === "open_ai_api")!.default;
+  let loadCatalog!: (data: typeof catalog) => void;
+  api.chatModels = () => new Promise(done => { loadCatalog = done; });
+  api.chatStatus = async () => ({ type: "api_ready" });
+  api.chatSend = vi.fn(async () => ({ ...saved, messages: [] }));
+  localStorage.setItem("pimp.settings", JSON.stringify({ backend: "open_ai_api", open_ai_api: "saved-model" }));
+  const input = await start();
+  fireEvent.change(input, { target: { value: "First question" } });
+  click("Gönder");
+  expect(api.chatSend).toHaveBeenNthCalledWith(1, expect.objectContaining({ model: "saved-model" }), expect.anything());
+  await act(async () => loadCatalog(catalog));
+  fireEvent.click(document.querySelector(".settings-trigger")!);
+  const editor = (await screen.findByText("OpenAI API", { selector: "strong" })).parentElement!.parentElement!;
+  expect((within(editor).getByLabelText("Model") as HTMLSelectElement).value).toBe(fallback);
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  fireEvent.change(input, { target: { value: "Next question" } });
+  click("Gönder");
+  expect(api.chatSend).toHaveBeenNthCalledWith(2, expect.objectContaining({ model: fallback }), expect.anything());
+});
+
+test.each(["save", "remove"])("blocks sending and automatic Settings while a key is pending (%s)", async operation => {
+  localStorage.setItem("pimp.settings", JSON.stringify({ backend: "open_ai_api" }));
+  api.chatStatus = async () => ({ type: "api_ready" });
+  api.chatSend = vi.fn(async () => saved);
+  let finish!: () => void;
+  const pending = () => new Promise<void>(done => { finish = done; });
+  api.chatSetKey = pending;
+  api.chatClearKey = pending;
+  const input = await start();
+  fireEvent.click(document.querySelector(".settings-trigger")!);
+  const dialog = await screen.findByRole("dialog");
+  const editor = within(within(dialog).getByText("OpenAI API", { selector: "strong" }).parentElement!.parentElement!);
+  if (operation === "save") {
+    fireEvent.click(await editor.findByText("Değiştir"));
+    fireEvent.change(editor.getByLabelText("OpenAI API anahtarı"), { target: { value: "fictional-key" } });
+    fireEvent.click(editor.getByText("Kaydet"));
+  } else {
+    fireEvent.click(await editor.findByText("Kaldır"));
+  }
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  fireEvent.change(input, { target: { value: "Preserved draft" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect((button("Gönder") as HTMLButtonElement).disabled).toBe(true);
+  expect(api.chatSend).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByDisplayValue("Preserved draft")).toBeTruthy();
+  await act(async () => finish());
+  click("Gönder");
+  expect(api.chatSend).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ["chat_busy", "Başka bir yanıt bekleniyor."],
+  ["chat_not_found", "Sohbet bulunamadı."],
+  ["chat_damaged", "Sohbet hasarlı."],
+  ["chat_storage", "Sohbet kaydedilemedi. Disk alanını kontrol et."],
+])("returns an unsaved message to the draft on %s", async (code, reason) => {
+  let reject!: (error: unknown) => void;
+  api.chatSend = () => new Promise((_, failed) => { reject = failed; });
+  const input = await start();
+  fireEvent.change(input, { target: { value: "Original question" } });
+  click("Gönder");
+  expect(within(screen.getByRole("log")).getByText("Original question")).toBeTruthy();
+  fireEvent.change(input, { target: { value: "New draft" } });
+  await act(async () => reject({ code }));
+  expect((await screen.findByText(reason)).getAttribute("role")).toBe("alert");
+  expect((input as HTMLTextAreaElement).value).toBe("Original question\nNew draft");
+  expect(within(screen.getByRole("log")).queryByText("Original question")).toBeNull();
+});
+
+test("keeps the saved question and partial reply when sending rejects after started", async () => {
+  api.chatSend = async (_, event) => {
+    event({ type: "started", data: saved.id });
+    event({ type: "text", data: "Partial answer" });
+    throw { code: "chat_worker" };
+  };
+  const input = await start();
+  fireEvent.change(input, { target: { value: "Saved question" } });
+  click("Gönder");
+  await screen.findByText(failures.interrupted[0]);
+  const log = within(screen.getByRole("log"));
+  expect(log.getByText("Saved question")).toBeTruthy();
+  expect(log.getByText("Partial answer")).toBeTruthy();
+  expect((input as HTMLTextAreaElement).value).toBe("");
 });

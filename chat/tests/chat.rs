@@ -392,6 +392,100 @@ fn cleanup_refuses_an_unexpected_project() {
 }
 
 #[test]
+fn claude_recovers_only_an_empty_private_unsaved_directory() {
+    for (mode, occupied, error) in [
+        (0o700, false, None),
+        (0o755, false, Some(Failure::Unsafe)),
+        (0o700, true, Some(Failure::Unsafe)),
+    ] {
+        let f = Fixture::new();
+        let dir = f.store.programs.work.join(f.id.to_string());
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+        if occupied {
+            fs::write(dir.join("unrelated"), "fictional").unwrap();
+        }
+        let (c, _) = f.send(Claude, "ok", "first fictional");
+        assert_eq!(c.messages[1].error, error);
+        if error.is_none() {
+            let (c, _) = f.send(Claude, "resume", "second fictional");
+            assert_eq!(c.messages[3].error, None);
+        }
+    }
+}
+
+#[test]
+fn installed_success_requires_text_or_a_step() {
+    for backend in [Claude, Codex] {
+        let f = Fixture::new();
+        let (c, events) = f.send(backend, "empty", "fictional question");
+        assert_eq!(c.messages[1].error, Some(Failure::EmptyAnswer));
+        assert!(matches!(
+            events.last(),
+            Some(Event::Failed(Failure::EmptyAnswer))
+        ));
+    }
+}
+
+#[test]
+fn a_used_up_plan_is_named() {
+    for backend in [Claude, Codex] {
+        let f = Fixture::new();
+        let (c, _) = f.send(backend, "limit", "fictional question");
+        assert_eq!(c.messages[1].error, Some(Failure::UsageLimit));
+    }
+}
+
+#[test]
+fn restored_database_starts_a_fresh_installed_session() {
+    use pimp_core::{
+        Store, backup,
+        model::{Action, NewStage},
+    };
+    for backend in [Claude, Codex] {
+        let f = Fixture::new();
+        let db = &f.store.programs.database;
+        let mut store = Store::open(db).unwrap();
+        let now = chrono::Utc::now();
+        let day = now.date_naive();
+        store
+            .apply(
+                Action::CreateArea {
+                    name: "Fictional applications".into(),
+                    stages: vec![NewStage {
+                        name: "Researching".into(),
+                        closed: false,
+                    }],
+                },
+                now,
+                None,
+            )
+            .unwrap();
+        store.backup_daily(db, day).unwrap();
+        let send = |case| {
+            f.case(case);
+            f.store
+                .send_turn(
+                    Some(f.id),
+                    backend,
+                    "",
+                    "fictional question",
+                    Some("quoted"),
+                    |_| {},
+                    &AtomicBool::new(false),
+                )
+                .unwrap()
+        };
+        assert_eq!(send("ok").messages[1].error, None);
+        assert_eq!(send("resume").messages[3].error, None);
+        let mut store = Some(store);
+        backup::restore_store(&mut store, db, day, now).unwrap();
+        assert_eq!(send("restored").messages[5].error, None);
+        assert_eq!(send("resume").messages[7].error, None);
+    }
+}
+
+#[test]
 fn cancelled_turns_keep_only_their_committed_changes_until_restore() {
     use pimp_core::{
         Store,

@@ -8,14 +8,14 @@ export type ConversationId = string;
 export type ChatFailure =
   | "interrupted" | "cancelled" | "missing" | "timeout" | "protocol" | "unsafe"
   | "program" | "lost_session" | "storage" | "not_signed_in" | "no_key"
-  | "key_rejected" | "no_credit" | "rate_limited" | "provider_unreachable"
+  | "key_rejected" | "no_credit" | "rate_limited" | "usage_limit" | "provider_unreachable"
   | "provider_overloaded" | "refused" | "answer_cut_off" | "context_window_exceeded"
   | "unknown_stop_reason" | "too_many_steps" | "keyring_unavailable" | "invalid_key"
-  | "encrypted_reasoning_rejected";
+  | "encrypted_reasoning_rejected" | "empty_answer";
 
 export type ChatError =
   | ApiError
-  | { code: "chat_storage" | "chat_damaged" | "chat_not_found" | "chat_worker" }
+  | { code: "chat_busy" | "chat_storage" | "chat_damaged" | "chat_not_found" | "chat_worker" }
   | { code: "chat_failure"; failure: ChatFailure };
 
 export type ChatStatus =

@@ -89,7 +89,7 @@ fn chat(root: &Path) -> Conversations {
     let programs = Programs {
         work: root.join("work"),
         mcp: root.join("mcp"),
-        database: root.join("fixture"),
+        database: root.join("fixture/db"),
         codex: "/missing-codex".into(),
         claude: "/missing-claude".into(),
     };
@@ -98,8 +98,9 @@ fn chat(root: &Path) -> Conversations {
             .mode(0o700)
             .create(&programs.work)
             .unwrap();
-        fs::create_dir(&programs.database).unwrap();
-        fs::write(programs.database.join("description"), "Read fictional data").unwrap();
+        let fixture = programs.database.parent().unwrap();
+        fs::create_dir(fixture).unwrap();
+        fs::write(fixture.join("description"), "Read fictional data").unwrap();
         fs::write(&programs.mcp, include_str!("../../tests/mcp.py")).unwrap();
         fs::set_permissions(&programs.mcp, fs::Permissions::from_mode(0o700)).unwrap();
     }
@@ -376,6 +377,7 @@ fn cancelled_stream_and_stalled_headers_resume() {
                     assert_eq!(replay.len(), 2);
                     assert_eq!(replay[0], input(provider, &first)[0]);
                     let user = replay[1]["content"].as_str().unwrap();
+                    assert!(user.contains("ended unfinished (cancelled); do not continue it unless the user asks again"));
                     assert_eq!(user.contains("Quoted partial reply shown to the user"), !stalled);
                     assert_eq!(user.contains("Visible fragment"), !stalled);
                     response(stream, 200, "", &answer(provider, "Resumed."));
@@ -480,6 +482,9 @@ fn crash_between_two_tool_results() {
                     &items[2]["content"][1]["content"]
                 };
                 assert!(replay.as_str().unwrap().contains(INTERRUPTED));
+                assert!(items.last().unwrap()["content"].as_str().unwrap().contains(
+                    "ended unfinished (interrupted); do not continue it unless the user asks again"
+                ));
                 response(stream, 200, "", &answer(provider, "Recovered."));
             });
             assert_eq!(
@@ -619,7 +624,11 @@ fn status_retry_failed_turn_and_safe_errors() {
                 let (stream, retry) = server.accept(provider, provider.endpoint());
                 assert_eq!(input(provider, &retry).len(), 2);
                 assert_eq!(input(provider, &failed)[0], input(provider, &retry)[0]);
+                assert!(input(provider, &retry)[1]["content"].as_str().unwrap().contains("ended unfinished (no_credit); do not continue it unless the user asks again"));
                 response(stream, 429, "Retry-After: 0\r\n", &json!({"error":{"message":KEY}}).to_string());
+                let (stream, next) = server.accept(provider, provider.endpoint());
+                assert_eq!(next, retry);
+                response(stream, 503, "", "{}");
                 let (stream, next) = server.accept(provider, provider.endpoint());
                 assert_eq!(next, retry);
                 response(stream, 200, "", &answer(provider, "Success."));
@@ -640,7 +649,7 @@ fn status_retry_failed_turn_and_safe_errors() {
                 },
                 &NEVER,
             );
-            assert_eq!(notices, 1);
+            assert_eq!(notices, 2);
             assert_eq!(last(&recovered).text, "Success.");
         });
         fn assert_no_key(path: &Path) {
@@ -691,7 +700,7 @@ fn truncated_refused_and_cut_off_calls() {
             for error in [
                 Some(Failure::Protocol),
                 Some(Failure::Refused),
-                None,
+                Some(Failure::EmptyAnswer),
                 Some(Failure::AnswerCutOff),
             ] {
                 assert_eq!(
@@ -935,6 +944,7 @@ fn checkpoints_round_trip_private_json_and_interrupted_batch_without_http() {
             model: "",
             new_paragraph: false,
             text_saved: None,
+            restored: false,
         };
         prepare(&mut turn, provider, "fixture", &tools, false).unwrap();
         let pair = vec![
@@ -943,7 +953,7 @@ fn checkpoints_round_trip_private_json_and_interrupted_batch_without_http() {
         ];
         let wire = reply(provider, "tool_use", pair);
         let mut stream = Stream::new(provider);
-        let mut reply = wire
+        let mut first_reply = wire
             .lines()
             .filter_map(|line| line.strip_prefix("data: "))
             .find_map(|line| {
@@ -954,11 +964,12 @@ fn checkpoints_round_trip_private_json_and_interrupted_batch_without_http() {
             })
             .unwrap();
         assert!(matches!(
-            checkpoint(&mut turn, 0, &mut reply),
+            checkpoint(&mut turn, 0, &mut first_reply, &mut false),
             Ok(Next::Tools)
         ));
         let value = provider.result("call_1", "completed fictional read", false);
         turn.c.api.as_mut().unwrap().add_result(value);
+        turn.answer().error = Some(Failure::Interrupted);
         turn.save().unwrap();
         let private = serde_json::to_string(&turn.c.api.as_ref().unwrap().items).unwrap();
         let public = serde_json::to_string(turn.c).unwrap();
@@ -975,7 +986,322 @@ fn checkpoints_round_trip_private_json_and_interrupted_batch_without_http() {
         let request = turn.c.api.as_ref().unwrap().request().to_string();
         assert!(request.contains("completed fictional read"));
         assert!(request.contains(INTERRUPTED));
+        assert!(request.contains(
+            "ended unfinished (interrupted); do not continue it unless the user asks again"
+        ));
         assert!(turn.c.api.as_ref().unwrap().pending.is_empty());
+
+        let nested = (0..64).fold(json!({}), |inner, _| json!({"nested":inner}));
+        for (stop, block) in [
+            ("end_turn", json!({"type":"opaque", "extra":nested})),
+            ("tool_use", {
+                let mut block = call(provider, "deep_call", "read");
+                match provider {
+                    Provider::OpenAi => block["arguments"] = json!(nested.to_string()),
+                    Provider::Anthropic => block["input"] = nested,
+                }
+                block
+            }),
+        ] {
+            let mut stream = Stream::new(provider);
+            let mut reply = reply(provider, stop, vec![block])
+                .lines()
+                .filter_map(|line| line.strip_prefix("data: "))
+                .find_map(|line| {
+                    let value: Value = serde_json::from_str(line).unwrap();
+                    stream
+                        .event(value["type"].as_str().unwrap(), &value, &mut turn)
+                        .unwrap()
+                })
+                .unwrap();
+            let previous = turn.c.api.as_ref().unwrap().items.len();
+            let outcome = checkpoint(&mut turn, 0, &mut reply, &mut true);
+            if stop == "end_turn" {
+                assert!(matches!(outcome, Err(Failure::Protocol)));
+                assert_eq!(turn.c.api.as_ref().unwrap().items.len(), previous);
+            } else {
+                assert!(matches!(outcome, Ok(Next::Tools)));
+                let mut mcp = Mcp::start(turn.programs, &NEVER, None).unwrap();
+                let (result, failed, ran) = mcp.call(provider, &reply.calls[0]).unwrap();
+                assert!(failed && !ran);
+                assert!(
+                    result
+                        .to_string()
+                        .contains("arguments must be a JSON object")
+                );
+            }
+            assert!(conversations.load(id).is_ok());
+        }
+    }
+}
+
+#[test]
+fn post_disconnects_before_headers_or_after_success_are_not_retried() {
+    let provider = Provider::OpenAi;
+    for headers in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let conversations = chat(root.path());
+        let id = conversations.create().unwrap().id;
+        let server = Server::new();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let (mut stream, _) = server.accept(provider, provider.endpoint());
+                if headers {
+                    write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
+                }
+            });
+            let mut retries = 0;
+            let c = send(
+                &conversations,
+                id,
+                provider,
+                "",
+                |event| {
+                    retries += usize::from(matches!(event, Event::Notice(Notice::Retrying)));
+                },
+                &NEVER,
+            );
+            assert_eq!(last(&c).error, Some(Failure::ProviderUnreachable));
+            assert_eq!(retries, 0);
+            assert!(
+                matches!(server.listener.accept(), Err(e) if e.kind() == io::ErrorKind::WouldBlock)
+            );
+        });
+    }
+}
+
+#[test]
+fn retryable_event_can_retry_only_before_content() {
+    let provider = Provider::OpenAi;
+    let root = tempfile::tempdir().unwrap();
+    let conversations = chat(root.path());
+    let id = conversations.create().unwrap().id;
+    let server = Server::new();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let error = json!({"type":"error","code":"server_error"});
+            let (stream, first) = server.accept(provider, provider.endpoint());
+            response(
+                stream,
+                200,
+                "",
+                &events(vec![json!({"type":"response.created"}), error.clone()]),
+            );
+            let (stream, second) = server.accept(provider, provider.endpoint());
+            assert_eq!(first, second);
+            response(
+                stream,
+                200,
+                "",
+                &events(vec![
+                    json!({"type":"response.output_text.delta","delta":"Partial"}),
+                    error,
+                ]),
+            );
+        });
+        let mut retries = 0;
+        let c = send(
+            &conversations,
+            id,
+            provider,
+            "",
+            |event| {
+                retries += usize::from(matches!(event, Event::Notice(Notice::Retrying)));
+            },
+            &NEVER,
+        );
+        assert_eq!(last(&c).error, Some(Failure::ProviderOverloaded));
+        assert_eq!(last(&c).text, "Partial");
+        assert_eq!(retries, 1);
+    });
+}
+
+#[test]
+fn protocol_400_restarts_rejected_history_once_for_each_provider() {
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let root = tempfile::tempdir().unwrap();
+        let conversations = chat(root.path());
+        let id = conversations.create().unwrap().id;
+        let server = Server::new();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let rejection = match provider {
+                    Provider::OpenAi => r#"{"error":{"type":"invalid_request_error","message":"Invalid previous item"}}"#,
+                    Provider::Anthropic => r#"{"error":{"type":"invalid_request_error","message":"Thinking block prefix mismatch"}}"#,
+                };
+                let (stream, _) = server.accept(provider, provider.endpoint());
+                response(stream, 200, "", &answer(provider, "Previous visible answer."));
+                let (stream, resumed) = server.accept(provider, provider.endpoint());
+                assert!(input(provider, &resumed).len() > 1);
+                response(stream, 400, "", rejection);
+                let (stream, fresh) = server.accept(provider, provider.endpoint());
+                let items = input(provider, &fresh);
+                assert_eq!(items.len(), 1);
+                assert!(items[0]["content"].as_str().unwrap().contains("Previous visible answer."));
+                response(stream, 400, "", rejection);
+            });
+            assert_eq!(
+                last(&send(&conversations, id, provider, "", |_| {}, &NEVER)).error,
+                None
+            );
+            let mut restarts = 0;
+            let c = send(
+                &conversations,
+                id,
+                provider,
+                "",
+                |event| {
+                    restarts +=
+                        usize::from(matches!(event, Event::Notice(Notice::ApiSessionRestarted)));
+                },
+                &NEVER,
+            );
+            assert_eq!(last(&c).error, Some(Failure::Protocol));
+            assert_eq!(restarts, 1);
+            assert!(
+                matches!(server.listener.accept(), Err(e) if e.kind() == io::ErrorKind::WouldBlock)
+            );
+        });
+    }
+}
+
+#[test]
+fn restored_database_starts_a_fresh_api_session() {
+    use pimp_core::{
+        Store, backup,
+        model::{Action, NewStage},
+    };
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let root = tempfile::tempdir().unwrap();
+        let conversations = chat(root.path());
+        let db = &conversations.programs.database;
+        let id = conversations.create().unwrap().id;
+        let now = chrono::Utc::now();
+        let day = now.date_naive();
+        let mut store = Some(Store::open(db).unwrap());
+        store
+            .as_mut()
+            .unwrap()
+            .apply(
+                Action::CreateArea {
+                    name: "Fictional applications".into(),
+                    stages: vec![NewStage {
+                        name: "Researching".into(),
+                        closed: false,
+                    }],
+                },
+                now,
+                None,
+            )
+            .unwrap();
+        store.as_ref().unwrap().backup_daily(db, day).unwrap();
+        let server = Server::new();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let (stream, _) = server.accept(provider, provider.endpoint());
+                response(stream, 200, "", &answer(provider, "Prior answer."));
+                let (stream, second) = server.accept(provider, provider.endpoint());
+                let items = input(provider, &second);
+                assert_eq!(items.len(), 1);
+                let prompt = items[0]["content"].as_str().unwrap();
+                assert!(prompt.contains("Prior answer."));
+                assert!(prompt.contains("The data was replaced by a backup, so IDs from earlier messages are no longer valid and you must read the data before writing."));
+                response(stream, 200, "", &answer(provider, "Fresh answer."));
+            });
+            let send = || {
+                conversations
+                    .send_turn(
+                        Some(id),
+                        backend(provider),
+                        "",
+                        "Fictional question",
+                        None,
+                        |_| {},
+                        &NEVER,
+                    )
+                    .unwrap()
+            };
+            assert_eq!(last(&send()).error, None);
+            backup::restore_store(&mut store, db, day, now).unwrap();
+            let c = send();
+            assert_eq!(last(&c).text, "Fresh answer.");
+        });
+    }
+}
+
+#[test]
+fn cancel_after_tool_replays_the_result_with_an_unfinished_request_warning() {
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let root = tempfile::tempdir().unwrap();
+        let conversations = chat(root.path());
+        let id = conversations.create().unwrap().id;
+        let server = Server::new();
+        let cancel = AtomicBool::new(false);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let (stream, _) = server.accept(provider, provider.endpoint());
+                response(
+                    stream,
+                    200,
+                    "",
+                    &reply(provider, "tool_use", vec![call(provider, "call_1", "read")]),
+                );
+                let (stream, second) = server.accept(provider, provider.endpoint());
+                let items = input(provider, &second);
+                assert_eq!(items.len(), 4);
+                assert!(items[2].to_string().contains("fictional data"));
+                assert!(items[3]["content"].as_str().unwrap().contains(
+                    "ended unfinished (cancelled); do not continue it unless the user asks again"
+                ));
+                response(stream, 200, "", &answer(provider, "Resumed."));
+            });
+            let c = send(
+                &conversations,
+                id,
+                provider,
+                "",
+                |event| {
+                    if matches!(event, Event::StepFinished(..)) {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                },
+                &cancel,
+            );
+            assert_eq!(last(&c).error, Some(Failure::Cancelled));
+            assert_eq!(
+                last(&send(&conversations, id, provider, "", |_| {}, &NEVER)).text,
+                "Resumed."
+            );
+        });
+    }
+}
+
+#[test]
+fn empty_api_answers_and_empty_continuations_stop_without_another_request() {
+    for (provider, stop) in [
+        (Provider::OpenAi, "end_turn"),
+        (Provider::Anthropic, "end_turn"),
+        (Provider::Anthropic, "pause_turn"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let conversations = chat(root.path());
+        let id = conversations.create().unwrap().id;
+        let server = Server::new();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let (stream, _) = server.accept(provider, provider.endpoint());
+                response(stream, 200, "", &reply(provider, stop, vec![]));
+            });
+            let c = send(&conversations, id, provider, "", |_| {}, &NEVER);
+            assert_eq!(last(&c).error, Some(Failure::EmptyAnswer));
+            assert!(
+                matches!(server.listener.accept(), Err(e) if e.kind() == io::ErrorKind::WouldBlock)
+            );
+        });
     }
 }
 

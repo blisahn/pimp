@@ -13,7 +13,7 @@ function KeyEditor({ b, options }: { b: ApiBackend; options: Options }) {
   const { client } = useApp();
   const { update } = useSettings();
   const [replace, setReplace] = useState(false);
-  const group = options.catalog.find(g => g.backend === b);
+  const group = options.catalog?.find(g => g.backend === b);
   const choice = group?.choices.find(c => c.id === options.model(b));
   const saved = options.saved[b];
   const cost = (p: Pricing) => w("Giriş", "Input") + " $" + p.input_usd_per_million
@@ -54,7 +54,7 @@ export function ChatSettings({ options }: { options: Options }) {
   const w = useWords();
   function describe(b: ChatBackend) {
     const s = options.status[b];
-    if (!s || ((b === "open_ai_api" || b === "anthropic_api") && options.saving[b])) return w("Kontrol ediliyor…", "Checking…");
+    if (!s || options.saving[b]) return w("Kontrol ediliyor…", "Checking…");
     switch (s.type) {
       case "ready": return w("Hazır", "Ready") + " · " + s.data;
       case "api_ready": return w("Hazır", "Ready");

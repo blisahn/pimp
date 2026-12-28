@@ -42,6 +42,9 @@ def prompt(text, resumed):
     assert "quoted" in text
     if case == "resume":
         assert resumed and "Quoted history" not in text
+    if case == "restored":
+        assert not resumed and "Quoted history" in text
+        assert "The data was replaced by a backup, so IDs from earlier messages are no longer valid and you must read the data before writing." in text
     if case in ("lost", "switch", "after_crash"):
         assert not resumed and "Quoted history" in text and "first fictional" in text
     if case == "after_crash":
@@ -120,6 +123,13 @@ if claude:
     if case in ("extra", "server"):
         time.sleep(60)
     prompt(text, "--resume" in args)
+    if case == "empty":
+        emit(type="result", subtype="success", is_error=False, result="")
+        sys.exit()
+    if case == "limit":
+        emit(type="assistant", error="rate_limit", message=dict(content=[dict(type="text", text="Limit reached")]))
+        emit(type="result", subtype="success", is_error=True, result="Limit reached")
+        sys.exit(1)
     tool = dict(type="tool_use", id="t", name=tools[1])
     emit(type="stream_event", event=dict(type="content_block_start", content_block=tool))
     emit(type="assistant", message=dict(content=[tool]))
@@ -191,6 +201,13 @@ for line in sys.stdin:
         assert features and inventory
         prompt(p["input"][0]["text"], resumed)
         emit(id=req["id"], result=dict(turn=dict(id="turn")))
+        if case == "empty":
+            emit(method="turn/completed", params=dict(threadId=sid, turn=dict(id="turn", status="completed")))
+            continue
+        if case == "limit":
+            emit(method="error", params=dict(threadId=sid, turnId="turn", willRetry=False,
+                 error=dict(message="Limit reached", codexErrorInfo="usageLimitExceeded")))
+            continue
         emit(method="item/commandExecution/requestApproval", id=100, params={})
         denied = json.loads(next(sys.stdin))
         assert denied["id"] == 100 and "error" in denied

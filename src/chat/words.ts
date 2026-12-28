@@ -18,6 +18,7 @@ export const failures: Record<ChatFailure, Pair> = {
   no_key: ["API anahtarı ekle.", "Add an API key."],
   key_rejected: ["Anahtar reddedildi. Anahtarı değiştir.", "Key rejected. Replace it."],
   no_credit: ["Bakiye yetersiz. Hesabını kontrol et.", "Insufficient credit. Check your account."],
+  usage_limit: ["Aboneliğinin kullanım sınırı doldu. Sonra dene ya da başka bir asistan seç.", "Your plan's usage limit is reached. Try later or choose another assistant."],
   rate_limited: ["İstek sınırına ulaşıldı. Biraz bekle.", "Request limit reached. Wait a moment."],
   provider_unreachable: ["Sağlayıcıya ulaşılamadı. Bağlantını kontrol et.", "Provider unreachable. Check your connection."],
   provider_overloaded: ["Sağlayıcı yoğun. Biraz sonra dene.", "Provider busy. Try later."],
@@ -29,6 +30,13 @@ export const failures: Record<ChatFailure, Pair> = {
   keyring_unavailable: ["Sistem anahtarlığını açıp tekrar dene.", "Unlock the system keyring and retry."],
   invalid_key: ["Anahtar geçersiz. Doğru kopyalandığını kontrol et.", "Invalid key. Check the pasted value."],
   encrypted_reasoning_rejected: ["Önceki oturum kabul edilmedi. Yeni sohbet başlat.", "Previous session rejected. Start a new chat."],
+  empty_answer: ["Yanıt boş geldi. Tekrar dene.", "Empty answer. Try again."],
+};
+export const sendFailures: Partial<Record<string, Pair>> = {
+  chat_busy: ["Başka bir yanıt bekleniyor.", "Another reply is pending."],
+  chat_not_found: ["Sohbet bulunamadı.", "Chat not found."],
+  chat_damaged: ["Sohbet hasarlı.", "Chat is damaged."],
+  chat_storage: failures.storage,
 };
 export const notices: Record<ChatNotice, Pair> = {
   history_shortened: ["Eski mesajların bir kısmı gönderilmedi.", "Some older messages were omitted."],

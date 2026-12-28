@@ -26,6 +26,7 @@ pub(crate) struct Process<'a> {
     stderr: Vec<u8>,
     cancel: &'a AtomicBool,
     deadline: Option<Instant>,
+    idle: Option<Duration>,
 }
 
 fn directories(path: &OsStr) -> impl Iterator<Item = PathBuf> + '_ {
@@ -148,6 +149,7 @@ impl<'a> Process<'a> {
             stderr: vec![],
             cancel,
             deadline: Some(Instant::now() + Duration::from_secs(30)),
+            idle: None,
         };
         fcntl_setfl(p.child.stdin.as_ref().unwrap(), OFlags::NONBLOCK)
             .map_err(|_| Failure::Program)?;
@@ -161,8 +163,9 @@ impl<'a> Process<'a> {
         self.deadline = Some(Instant::now() + duration);
     }
 
-    pub fn begin_turn(&mut self) {
-        self.deadline = None;
+    pub fn begin_turn(&mut self, idle: Duration) {
+        self.idle = Some(idle);
+        self.timeout(idle);
     }
 
     fn check(&mut self) -> Result<()> {
@@ -236,7 +239,12 @@ impl<'a> Process<'a> {
             }
             match read {
                 Ok(0) if data.is_empty() => return Ok(None),
-                Ok(_) => return Ok(Some(data)),
+                Ok(_) => {
+                    if let Some(idle) = self.idle {
+                        self.timeout(idle);
+                    }
+                    return Ok(Some(data));
+                }
                 // Read once more after exit in case data raced with the exit.
                 // A hanging descendant may keep the pipe open indefinitely.
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock && !exited => {
@@ -293,6 +301,23 @@ pub(crate) fn lost(s: &str) -> bool {
 mod lookup_tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn turn_deadline_resets_after_each_line_and_times_out_in_silence() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "printf 'partial\\nnext\\n'; read line"]);
+        let mut process = Process::spawn(&mut command, &NEVER).unwrap();
+        let idle = Duration::from_secs(2);
+        process.begin_turn(idle);
+        for expected in [b"partial\n".as_slice(), b"next\n"] {
+            let before = process.deadline.unwrap();
+            process.deadline = Some(before - Duration::from_secs(1));
+            assert_eq!(process.line().unwrap().unwrap(), expected);
+            assert!(process.deadline.unwrap() >= before);
+        }
+        process.timeout(Duration::ZERO);
+        assert_eq!(process.line(), Err(Failure::Timeout));
+    }
 
     #[test]
     fn desktop_location_prefers_path_and_keeps_script_interpreters_reachable() {

@@ -76,27 +76,37 @@ fn validate(init: &Value) -> Result<()> {
     Ok(())
 }
 
+/// The installed way promises the user's plan. Stop if the program would bill an API key.
+fn billed_to_plan(init: &Value) -> Result<()> {
+    match init["apiKeySource"].as_str() {
+        None | Some("none") => Ok(()),
+        Some(_) => Err(Failure::NotSignedIn),
+    }
+}
+
 pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result<()> {
     let programs = turn.programs;
     let dir = directory(programs, turn.c.id)?;
-    match &turn.c.claude_dir {
-        None => {
-            fs::DirBuilder::new()
-                .mode(0o700)
-                .create(&dir)
-                .map_err(|_| Failure::Unsafe)?;
-            turn.c.claude_dir = Some(dir.clone());
-            turn.save()?;
+    if let Some(saved) = &turn.c.claude_dir {
+        if saved != &dir {
+            return Err(Failure::Unsafe);
         }
-        Some(saved) if saved == &dir => store::private(&dir).map_err(|_| Failure::Unsafe)?,
-        _ => return Err(Failure::Unsafe),
+    } else if let Err(error) = fs::DirBuilder::new().mode(0o700).create(&dir)
+        && error.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(Failure::Unsafe);
     }
+    store::private(&dir).map_err(|_| Failure::Unsafe)?;
     if fs::read_dir(&dir)
         .map_err(|_| Failure::Unsafe)?
         .next()
         .is_some()
     {
         return Err(Failure::Unsafe);
+    }
+    if turn.c.claude_dir.is_none() {
+        turn.c.claude_dir = Some(dir.clone());
+        turn.save()?;
     }
     let mcp = json!({"mcpServers":{"projelerim":{"command":programs.mcp,"args":programs.mcp_args(turn.turn_id)}}});
     let mut cmd = programs.command(Backend::Claude, &dir);
@@ -149,10 +159,12 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
         value => value?,
     };
     validate(&init)?;
+    billed_to_plan(&init)?;
     turn.answered_by(&init["model"]);
     turn.session(uuid(&init["session_id"])?, resume)?;
-    p.begin_turn();
+    p.begin_turn(INSTALLED_IDLE);
     let mut streamed = String::new();
+    let mut failure = Failure::Program;
     loop {
         let v = p.json()?;
         match string(&v["type"])? {
@@ -175,6 +187,12 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
             }
             "assistant" => {
                 turn.answered_by(&v["message"]["model"]);
+                failure = match v["error"].as_str() {
+                    Some("rate_limit" | "billing_error") => Failure::UsageLimit,
+                    Some("overloaded" | "server_error") => Failure::ProviderOverloaded,
+                    Some("authentication_failed") => Failure::NotSignedIn,
+                    _ => Failure::Program,
+                };
                 let mut full = String::new();
                 for block in v["message"]["content"]
                     .as_array()
@@ -199,7 +217,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
             }
             "result" => {
                 if v["is_error"] == true || v["subtype"] != "success" {
-                    return Err(Failure::Program);
+                    return Err(failure);
                 }
                 if turn.c.messages.last().unwrap().text.is_empty() {
                     turn.delta(string(&v["result"])?)?;
@@ -232,4 +250,18 @@ fn tool(turn: &mut Turn, b: &Value) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_api_key_never_replaces_the_plan() {
+        assert_eq!(billed_to_plan(&json!({"apiKeySource":"none"})), Ok(()));
+        assert_eq!(
+            billed_to_plan(&json!({"apiKeySource":"/login managed key"})),
+            Err(Failure::NotSignedIn)
+        );
+    }
 }

@@ -19,9 +19,9 @@ export function useChatOptions() {
   const { settings } = useSettings();
   const [dialog, setDialog] = useState(false);
   const [running, setRunning] = useState(false);
-  const [catalog, setCatalog] = useState<ApiModels[]>([]);
+  const [catalog, setCatalog] = useState<ApiModels[]>();
   const [status, setStatus] = useState<Partial<Record<ChatBackend, Probe>>>({});
-  const [saving, setSaving] = useState<Partial<Record<ApiBackend, boolean>>>({});
+  const [saving, setSaving] = useState<Partial<Record<ChatBackend, boolean>>>({});
   const [saved, setSaved] = useState<Partial<Record<ApiBackend, boolean>>>({});
   const checks = useRef(new Map<ChatBackend, number>());
 
@@ -63,6 +63,7 @@ export function useChatOptions() {
   const backend = settings.backend ?? (ready(status.codex) ? "codex"
     : status.codex && ready(status.claude) ? "claude" : undefined);
   function model(b: ApiBackend) {
+    if (!catalog) return settings[b];
     const group = catalog.find(g => g.backend === b);
     return group?.choices.find(c => c.id === settings[b])?.id ?? group?.default;
   }

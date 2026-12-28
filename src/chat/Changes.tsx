@@ -41,10 +41,11 @@ export function Changes({ ids, open }: { ids: Id[]; open: (id: Id) => void }) {
     refresh(n => n + 1);
     setBusy(false);
   }
-  const remaining = entries.filter(e => !e.undone);
+  const current = entries.filter(e => ids.includes(e.id));
+  const remaining = current.filter(e => !e.undone);
   if (failed) return <p role="alert">{t.historyLoadFailed} <Button onClick={() => refresh(n => n + 1)}>{t.retry}</Button></p>;
   return <div className="chat-changes">
-    <ul>{entries.map(change => <ChangeRow key={change.id} change={change} open={open}
+    <ul>{current.map(change => <ChangeRow key={change.id} change={change} open={open}
       undoing={busy} onUndo={item => undo([item])}/>)}</ul>
     {remaining.length > 1 && <Button variant="outline" size="sm" disabled={busy || loading}
       onClick={() => undo(remaining)}>{w("Tümünü geri al", "Undo all")}</Button>}
