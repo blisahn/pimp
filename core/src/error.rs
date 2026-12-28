@@ -24,9 +24,9 @@ pub enum Error {
     Cancelled,
     #[error("The database is busy. Try again.")]
     Busy,
-    #[error("There is no database yet. Open the pimp app once.")]
+    #[error("There is no database yet. Open the PIMP app once.")]
     NoDatabase,
-    #[error("The database is from an older version. Open the pimp app once.")]
+    #[error("The database is from an older version. Open the PIMP app once.")]
     OlderVersion,
     #[error("Database operation failed.")]
     Storage(#[source] rusqlite::Error),

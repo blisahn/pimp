@@ -675,7 +675,7 @@ fn errors_never_crash_and_server_recovers() {
     client.initialize("tester", None);
 
     let err = client.call_err("overview", json!({}));
-    assert!(err.contains("no database") || err.contains("pimp"), "{err}");
+    assert!(err.contains("no database") || err.contains("PIMP"), "{err}");
     assert!(
         !missing_db.exists(),
         "server must never create the database"

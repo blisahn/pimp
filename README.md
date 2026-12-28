@@ -1,8 +1,10 @@
 <div align="center">
 
-<img src="docs/images/logo.png" width="96" alt="pimp logo">
+<img src="docs/images/logo.png" width="96" alt="PIMP logo">
 
-# pimp
+# PIMP
+
+**P**roject **I**nformation & **M**anagement **P**latform
 
 ### Every project. Every deadline. Nothing slips.
 
@@ -27,7 +29,7 @@ and comes with an AI assistant that actually does the work.
 Ordinary to-do apps fall apart when everything is connected. Ten applications need the same transcript, each with its own
 rules, its own deadline and its own time zone. Soon you are tracking the tracker.
 
-**pimp gets it.** Do the work once, and it counts everywhere it is needed. Open the app, and the next thing to do is
+**PIMP gets it.** Do the work once, and it counts everywhere it is needed. Open the app, and the next thing to do is
 already at the top.
 
 ## Features
@@ -98,14 +100,14 @@ Drag projects across the **board**, scan the **list**, see the months ahead on t
 
 ## Get started
 
-pimp runs on Linux and is packaged as an RPM for Fedora. Build it with Rust, Node.js and the
+PIMP runs on Linux and is packaged as an RPM for Fedora. Build it with Rust, Node.js and the
 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/):
 
 ```bash
 git clone https://github.com/blisahn/pimp.git && cd pimp
 npm ci
 npx tauri build --bundles rpm
-sudo dnf install ./target/release/bundle/rpm/pimp-*.rpm
+sudo dnf install ./target/release/bundle/rpm/PIMP-*.rpm
 ```
 
 **Just curious?** `npm ci && npm run dev` opens a demo with sample data in your browser.
@@ -120,7 +122,7 @@ codex mcp add pimp -- /usr/bin/pimp-mcp
 ## FAQ
 
 **What does it cost?**
-Nothing. pimp is free and open source. The assistant uses your own Codex or Claude plan, or your API key, which the
+Nothing. PIMP is free and open source. The assistant uses your own Codex or Claude plan, or your API key, which the
 provider bills per message.
 
 **Can the assistant wreck my projects?**
