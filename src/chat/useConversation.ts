@@ -1,3 +1,4 @@
+import type { Answers } from "./Questions";
 import { chatTransition } from "./transition";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatError, ChatEvent, ChatMessage, Conversation } from "@/lib/chat";
@@ -38,6 +39,10 @@ export function useConversation(options: Options, visible: boolean, page: boolea
   const { client, restoreRevision, restoring, chatWrites } = useApp();
   const [draft, setDraft] = useState("");
   const drafts = useRef(new Map<string | undefined, string>());
+  const [choice, setChoice] = useState<string>();
+  const answers = useRef(new Map<string, { index: number; values: Answers }>());
+  const [readError, setReadError] = useState<"missing" | "failed">();
+  const [attempt, retry] = useState(0);
   const [thread, setThread] = useState(0);
   const [freshFrom, setFreshFrom] = useState<number>();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -93,17 +98,19 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     setRunning(false);
   }
 
-  useLayoutEffect(() => { selection.current++; }, [restoreRevision]);
+  useLayoutEffect(() => { selection.current++; setChoice(undefined); }, [restoreRevision]);
   useEffect(() => {
     let disposed = false;
     let timer: number;
     const request = selection.current;
     let turn = current.current;
     let recovering = false;
+    let active = false;
     async function resume() {
       try {
         const status = await client.chatStatusTurn();
         if (disposed) return;
+        active = status.type === "running";
         if (status.type === "running") {
           if (!recovering || !turn) {
             turn = status.id ?? undefined;
@@ -124,23 +131,28 @@ export function useConversation(options: Options, visible: boolean, page: boolea
         }
         const conversation = turn ? await client.chatOpen(turn) : undefined;
         if (disposed) return;
+        if (current.current === turn) setReadError(undefined);
         if (recovering) finish(turn, conversation);
         else setMessages(conversation?.messages ?? []);
       } catch (error) {
         if (disposed) return;
-        reportError(error);
-        if (current.current === turn) { choose(); setMessages([]); }
-        finish(turn);
+        if (current.current === turn) {
+          setReadError((error as ChatError | null)?.code === "chat_not_found" ? "missing" : "failed");
+        } else reportError(error);
+        // A failed snapshot read does not end an installed turn.
+        if (active) timer = window.setTimeout(resume, 500);
+        else finish(turn);
       }
       setRevision(restoreRevision);
       if (request === selection.current) setLoading(false);
     }
     setLoading(true);
+    setReadError(undefined);
     setMessages([]);
     setFreshFrom(undefined);
     void resume();
     return () => { disposed = true; clearTimeout(timer); };
-  }, [client, restoreRevision]);
+  }, [client, restoreRevision, attempt]);
 
   const canSelect = !restoring && !(running && !activeId);
   const select = useCallback(async (next?: string) => {
@@ -154,6 +166,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
       if (request !== selection.current) return;
       function display() {
         if (request !== selection.current) return;
+        setReadError(undefined);
         setMessages(data?.messages ?? []);
         setDraft(drafts.current.get(next) ?? "");
         setFreshFrom(undefined);
@@ -173,13 +186,14 @@ export function useConversation(options: Options, visible: boolean, page: boolea
 
   const deleted = useCallback((removed: string) => {
     drafts.current.delete(removed);
+    answers.current.delete(removed);
     setUnread(prev => { const next = new Set(prev); next.delete(removed); return next; });
     if (current.current === removed) void select();
   }, [select]);
 
   async function send(text: string, context: string | null, restoreDraft: () => void) {
     const { backend } = options;
-    if (!backend || !text.trim() || prior.current || running || loading || restoring) return;
+    if (readError || !backend || !text.trim() || prior.current || running || loading || restoring) return;
     chatWrites.current.pending = shown.current;
     setRunning(true);
     announce("");
@@ -201,13 +215,17 @@ export function useConversation(options: Options, visible: boolean, page: boolea
           started = true;
           turn = event.data;
           setActiveId(turn);
-          if (!id) drafts.current.delete(undefined);
+          if (!id) {
+            drafts.current.delete(undefined);
+            setChoice(undefined);
+          } else answers.current.delete(id);
           choose(turn);
         } else {
           reply = receive(reply, event);
           setPartial(reply);
         }
       });
+      if (!id && !started) setChoice(undefined);
       finish(turn, conversation);
     } catch (error) {
       if (started) {
@@ -225,7 +243,14 @@ export function useConversation(options: Options, visible: boolean, page: boolea
       accepting = false;
     }
   }
-  return { draft, setDraft, id, activeId, unread, following, partial: following ? partial : undefined,
+  function copyToNew() {
+    const existing = drafts.current.get(undefined);
+    drafts.current.set(undefined, existing ? existing + "\n" + draft : draft);
+    void select();
+  }
+
+  return { draft, setDraft, choice, setChoice, answers, readError, retryRead: () => retry(n => n + 1),
+    copyToNew, hasNewDraft: drafts.current.has(undefined), id, activeId, unread, following, partial: following ? partial : undefined,
     thread, freshFrom, messages: (page || !loading) && revision === restoreRevision ? messages : [], loading, running, canSelect, select,
     send, deleted, announcement, sendError };
 }

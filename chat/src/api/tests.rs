@@ -4,7 +4,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    os::unix::fs::DirBuilderExt,
     path::Path,
     sync::mpsc,
     thread,
@@ -101,8 +101,9 @@ fn chat(root: &Path) -> Conversations {
         let fixture = programs.database.parent().unwrap();
         fs::create_dir(fixture).unwrap();
         fs::write(fixture.join("description"), "Read fictional data").unwrap();
-        fs::write(&programs.mcp, include_str!("../../tests/mcp.py")).unwrap();
-        fs::set_permissions(&programs.mcp, fs::Permissions::from_mode(0o700)).unwrap();
+        // A freshly written program can be "busy" while a parallel test forks.
+        let program = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mcp.py");
+        std::os::unix::fs::symlink(program, &programs.mcp).unwrap();
     }
     Conversations::new(root.join("chats"), programs).unwrap()
 }
@@ -1452,4 +1453,76 @@ fn anthropic_pauses_and_stops_at_the_request_budget() {
         assert_eq!(last(&c).error, Some(Failure::TooManySteps));
     });
     assert!(!root.path().join("fixture/calls").exists());
+}
+
+#[test]
+fn questions_finish_the_batch_without_running_a_later_write() {
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let root = tempfile::tempdir().unwrap();
+        let conversations = chat(root.path());
+        let (mut c, mut file) = conversations.draft();
+        let mut ignore = |_| {};
+        let mut turn = test_turn(&conversations, &mut c, &mut file, provider, &mut ignore);
+        let mut mcp = Mcp::start(
+            turn.programs,
+            &NEVER,
+            Some("1234567890abcdef1234567890abcdef"),
+        )
+        .unwrap();
+        let tools = mcp.provider_tools(provider);
+        prepare(&mut turn, provider, "fixture", &tools, false).unwrap();
+        let mut ask = call(provider, "ask", "ask_user");
+        let args = json!({"questions":[{"title":"When?","options":["May","June"]}]});
+        match provider {
+            Provider::OpenAi => ask["arguments"] = args.to_string().into(),
+            Provider::Anthropic => ask["input"] = args,
+        }
+        let wire = reply(
+            provider,
+            "tool_use",
+            vec![ask, call(provider, "late", "write")],
+        );
+        let mut stream = Stream::new(provider);
+        let mut response = wire
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .find_map(|line| {
+                let v: Value = serde_json::from_str(line).unwrap();
+                stream
+                    .event(v["type"].as_str().unwrap(), &v, &mut turn)
+                    .unwrap()
+            })
+            .unwrap();
+        checkpoint(&mut turn, 0, &mut response, &mut false).unwrap();
+        let next = run_tools(&mut turn, provider, &mut mcp, &response.calls, &mut false).unwrap();
+        assert!(next == Next::Done);
+        assert_eq!(
+            fs::read_to_string(root.path().join("fixture/calls")).unwrap(),
+            "ask_user\n"
+        );
+        assert!(turn.c.api.as_ref().unwrap().pending.is_empty());
+        assert!(
+            turn.c
+                .api
+                .as_ref()
+                .unwrap()
+                .request()
+                .to_string()
+                .contains("answer first")
+        );
+        push_turn(turn.c, provider);
+        assert!(prepare(&mut turn, provider, "fixture", &tools, false).unwrap());
+        let request = turn.c.api.as_ref().unwrap().request();
+        let items = input(provider, &request);
+        assert!(
+            items
+                .last()
+                .unwrap()
+                .to_string()
+                .contains("fictional question")
+        );
+        if provider == Provider::Anthropic {
+            assert_eq!(items.last().unwrap()["content"][2]["type"], "text");
+        }
+    }
 }

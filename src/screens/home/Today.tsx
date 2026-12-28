@@ -230,12 +230,14 @@ export function Today({ open, add, showLate }: { open: Open; add: ReactNode; sho
   </>;
 }
 
-export function Welcome({ start }: { start: (id: Id) => void }) {
+export function Welcome({ start, editing, leave }: { start: (id: Id) => void; editing: () => void; leave: () => void }) {
+  const { snapshot } = useApp();
   const { t } = useI18n();
   const discard = useDiscard();
-  return <div className="centered">
+  return <div className="centered" onChange={editing}>
     <GraduationCap size={46} className="text-primary"/>
     <h1>{t.welcome}</h1><p>{t.welcomeHelp}</p>
-    <AreaNameForm {...discard} start={start}/>
+    <AreaNameForm {...discard} start={id => { leave(); start(id); }} close={snapshot.areas.length ? leave : undefined}/>
+    {discard.confirmation}
   </div>;
 }

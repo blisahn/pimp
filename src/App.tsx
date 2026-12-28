@@ -6,7 +6,7 @@ import { motion, MotionConfig, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { chatTransition } from "./chat/transition";
 import { Chat } from "./chat/Chat";
-import { useChatOptions } from "./chat/options";
+import { ChatRunning, useChatOptions } from "./chat/options";
 import { RailHint } from "@/components/RailHint";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Bot, CalendarDays, Files, Folders, MessageCircle, PanelLeft, Plus, SearchIcon } from "lucide-react";
@@ -47,6 +47,7 @@ function Shell() {
   const chatPage = page === "chat";
   const chatOpen = !chatPage && !!settings.chatOpen;
   const options = useChatOptions(chatPage);
+  const [firstDraft, setFirstDraft] = useState(false);
   const [visited, setVisited] = useState<Page[]>(["today"]);
   const [health, setHealth] = useState<Health | null>(null);
   // The late list on Today spans every area without changing the remembered choice.
@@ -151,7 +152,7 @@ function Shell() {
   }, [overlay]);
 
   const add = (selected?: Id) => <Button size="lg" onClick={() => create(selected ?? areas[0]?.id)}><Plus/>{t.newProject}</Button>;
-  return <div className="shell" data-chat={chatPage ? "page" : chatOpen ? "open" : "strip"} onFocusCapture={e => {
+  return <ChatRunning value={options.running}><div className="shell" data-chat={chatPage ? "page" : chatOpen ? "open" : "strip"} onFocusCapture={e => {
     if (e.currentTarget.contains(e.target) && !panel.current?.contains(e.target)) lastFocus.current = e.target;
   }}>
     <aside className="rail" inert={covered} data-collapsed={collapsed}>
@@ -203,8 +204,11 @@ function Shell() {
       </TooltipProvider>
     </aside>
     <main hidden={chatPage} inert={covered || overlay}>
-      {!areas.length ? <Welcome start={create}/> : visited.map(key =>
-        <motion.div className="page" key={key} hidden={page !== key} initial={{ opacity: 0 }} animate={{ opacity: Number(page === key) }}>
+      {(!areas.length || firstDraft) && <div hidden={page !== "today" && !!areas.length} className="h-full">
+        <Welcome start={create} editing={() => setFirstDraft(true)} leave={() => setFirstDraft(false)}/>
+      </div>}
+      {!!areas.length && visited.map(key =>
+        <motion.div className="page" key={key} hidden={page !== key || (key === "today" && firstDraft)} initial={{ opacity: 0 }} animate={{ opacity: Number(page === key) }}>
           {key === "today" ? <Today showLate={() => { navigate("projects"); showEveryArea(true); setHealth("late"); }} open={open} add={add()}/> : key === "projects" ?
             <Projects health={health} setHealth={setHealth} area={area} chooseArea={chooseArea} add={add(area?.id)}
               open={open} selected={project?.id} create={create}/> :
@@ -235,7 +239,7 @@ function Shell() {
     {editor?.type === "deadline" && <DeadlineForm {...editor} close={closeEditor}/>}
     {editor?.type === "link" && <LinkForm {...editor} close={closeEditor}/>}
     {search && <Search open={open} navigate={navigate} close={() => showSearch(false)}/>}
-  </div>;
+  </div></ChatRunning>;
 }
 
 function Interface() {

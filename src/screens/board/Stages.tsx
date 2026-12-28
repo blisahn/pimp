@@ -26,7 +26,7 @@ function Row({ stage, index, count, edit, remove }: RowActions & { stage: Stage;
   const { t } = useI18n();
   const { loading } = useApp();
   const { setNodeRef, setActivatorNodeRef, attributes, listeners, transform, transition, isDragging } =
-    useSortable({ id: stage.id, disabled: loading, attributes: { roleDescription: t.draggableStage } });
+    useSortable({ id: stage.id, disabled: loading || undefined, attributes: { roleDescription: t.draggableStage } });
   return <li ref={setNodeRef} className="stage-row" data-stage={stage.id} data-dragging={isDragging}
     style={{ transform: CSS.Translate.toString(transform), transition }}>
     <button type="button" ref={setActivatorNodeRef} className="stage-handle" {...attributes} {...listeners}

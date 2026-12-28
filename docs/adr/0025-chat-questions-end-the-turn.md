@@ -22,3 +22,8 @@ No process waits for a reply. Only the latest message can offer choices and
 only while idle. Older cards keep the question titles. Unsent selections
 are local to the window. Each provider adapter must capture tool arguments
 and distinguish completed calls from failed or partial ones.
+
+Each turn starts a fresh MCP server, including when resuming an installed session.
+After a valid question the server rejects further writes in that turn. Direct API
+sessions finish the current batch of tool results and stop before another request.
+Answers quote each line of the assistant's question with `> `. Skipping grants no approval.

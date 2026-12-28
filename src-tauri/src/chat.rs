@@ -73,6 +73,7 @@ pub(crate) struct Chat {
     folder: PathBuf,
     database: PathBuf,
     gate: Arc<Gate>,
+    cancelled_search: Arc<Mutex<Option<Uuid>>>,
 }
 
 impl Chat {
@@ -81,6 +82,7 @@ impl Chat {
             folder,
             database,
             gate: Arc::default(),
+            cancelled_search: Arc::default(),
         }
     }
 
@@ -238,14 +240,22 @@ pub(crate) fn chat_models() -> &'static [ApiModels; 2] {
 pub(crate) async fn chat_list(
     chat: State<'_, Chat>,
     query: Option<String>,
+    search_id: Uuid,
 ) -> Result<Vec<Entry>, ChatError> {
     let chat = chat.inner().clone();
     blocking(move || {
         Ok(chat
             .conversations()?
-            .search(query.as_deref().unwrap_or_default())?)
+            .search_until(query.as_deref().unwrap_or_default(), || {
+                *chat.cancelled_search.lock().unwrap() == Some(search_id)
+            })?)
     })
     .await
+}
+
+#[tauri::command]
+pub(crate) fn chat_cancel_search(chat: State<'_, Chat>, search_id: Uuid) {
+    *chat.cancelled_search.lock().unwrap() = Some(search_id);
 }
 
 #[tauri::command]

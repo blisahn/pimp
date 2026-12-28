@@ -30,11 +30,11 @@ function CardBody({ project: p, subtitle, colorLabel }: { project: Project; subt
   </>;
 }
 
-function Card({ project: p, area, open }: { project: Project; area: Area; open: (id: Id) => void }) {
+function Card({ project: p, area, open, pending }: { project: Project; area: Area; pending: boolean; open: (id: Id) => void }) {
   const { t } = useI18n();
   const { loading } = useApp();
   const { colorLabel, subtitle } = projectFieldValues(area, p);
-  const { setNodeRef, attributes, listeners, isDragging } = useDraggable({ id: p.id, disabled: loading });
+  const { setNodeRef, attributes, listeners, isDragging } = useDraggable({ id: p.id, disabled: loading || pending });
   return <button ref={setNodeRef} className="board-card" style={{ borderColor: labelDecoration(colorLabel) }}
     {...attributes} {...listeners} aria-roledescription={t.draggableProject} data-dragging={isDragging} onClick={() => { if (!isDragging) open(p.id); }}>
     <GripVertical size={14}/><CardBody project={p} subtitle={subtitle} colorLabel={colorLabel}/>
@@ -174,7 +174,7 @@ export function Columns({ projects, titled, area, visible, open, create }: Props
               onClick={() => create(stage.id)}><Plus/></Button>
           </header>
           {cards.map(p => <div key={p.id}>
-            <Slot id={stage.id + ":" + p.id}/><Card project={p} area={area} open={open}/>
+            <Slot id={stage.id + ":" + p.id}/><Card project={p} area={area} open={open} pending={!!pending}/>
           </div>)}
           <Slot id={stage.id + ":"}/>
           {!cards.length && total > 0 && <p className="lane-hidden">{t.hiddenByFilter(total)}</p>}

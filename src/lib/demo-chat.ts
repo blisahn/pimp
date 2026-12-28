@@ -80,7 +80,8 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
       const matches = matcher(query);
       return [
         ...[...conversations.values()]
-          .filter(c => matches(c.title) || c.messages.some(m => matches(m.text)))
+          .filter(c => matches(c.title) || c.messages.some(m => matches(m.text)
+            || m.questions.some(q => matches(q.title) || q.options.some(matches))))
           .sort((a, b) => b.updated - a.updated)
           .map(({ id, title, created, updated, messages }) => ({ type: "summary" as const, id, title, created, updated,
             project: messages[0]?.context ?? null, unanswered: !!messages.at(-1)?.questions.length })),

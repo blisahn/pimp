@@ -40,6 +40,8 @@ pub struct PimpServer {
     db_path: Arc<PathBuf>,
     chat_turn: Option<Arc<str>>,
     state: Arc<Mutex<DatabaseState>>,
+    // Each chat turn starts a fresh server. Order validation and writes across cloned handlers.
+    asked: Arc<tokio::sync::Mutex<bool>>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -59,6 +61,7 @@ impl PimpServer {
             db_path: Arc::new(db_path),
             chat_turn: chat_turn.map(Arc::from),
             state: Arc::default(),
+            asked: Arc::default(),
             tool_router,
         }
     }
@@ -113,9 +116,20 @@ impl PimpServer {
         let state = self.state.clone();
         let agent = agent_name(&context);
         let chat_turn = self.chat_turn.clone();
+        let guard = if chat_turn.is_some() {
+            let asked = self.asked.clone().lock_owned().await;
+            if *asked {
+                return Ok(tool_error("The user must answer first."));
+            }
+            Some(asked)
+        } else {
+            None
+        };
         let committed = Arc::new(OnceLock::new());
         let saved = committed.clone();
         let outcome = tokio::task::spawn_blocking(move || -> Result<CallToolResult, CoreError> {
+            // A cancelled request can outlive its async handler.
+            let _guard = guard;
             let mut store = AgentStore::open(&*db_path)?;
             if context.ct.is_cancelled() {
                 return Err(CoreError::Cancelled);
@@ -776,9 +790,12 @@ impl PimpServer {
         Parameters(input): Parameters<AskUser>,
     ) -> Result<CallToolResult, ErrorData> {
         Ok(match input.validate() {
-            Ok(_) => CallToolResult::success(vec![ContentBlock::text(
-                "The questions are shown. End the turn now without repeating them.",
-            )]),
+            Ok(_) => {
+                *self.asked.lock().await = true;
+                CallToolResult::success(vec![ContentBlock::text(
+                    "The questions are shown. End the turn now without repeating them.",
+                )])
+            }
             Err(error) => tool_error(error.to_string()),
         })
     }

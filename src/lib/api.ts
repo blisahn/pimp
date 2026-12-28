@@ -26,7 +26,13 @@ const native: Api = {
   chatSetKey: (backend, key) => invoke("chat_set_key", { backend, key }),
   chatClearKey: backend => invoke("chat_clear_key", { backend }),
   chatModels: () => invoke("chat_models"),
-  chatList: (query = "") => invoke("chat_list", { query }),
+  chatList: async (query = "", signal) => {
+    const searchId = crypto.randomUUID();
+    const cancel = () => { void invoke("chat_cancel_search", { searchId }).catch(() => {}); };
+    signal?.addEventListener("abort", cancel);
+    try { return await invoke("chat_list", { query, searchId }); }
+    finally { signal?.removeEventListener("abort", cancel); }
+  },
   chatRename: (id, title) => invoke("chat_rename", { id, title }),
   chatOpen: id => invoke("chat_open", { id }),
   chatDelete: id => invoke("chat_delete", { id }),

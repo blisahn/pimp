@@ -2624,3 +2624,34 @@ test("legacy folds stay on Today only, starring and finishing work from Upcoming
   await user.click(screen.getByRole("tab", { name: "Done 1" }));
   expect(screen.getByRole("checkbox", { name: next.title, checked: true })).toBeTruthy();
 });
+
+test("first area keeps both inputs when an assistant creates another area", async () => {
+  snapshot.mockResolvedValueOnce({ ...demo, areas: [], projects: [], tasks: [], today: emptyGroups, next_deadline: null });
+  render(<App/>);
+  fireEvent.change(await screen.findByLabelText("Alan adı"), { target: { value: "Draft" } });
+  fireEvent.click(screen.getByLabelText("Genel"));
+  await act(async () => { fireEvent.focus(window); });
+  expect(screen.getByDisplayValue("Draft")).toBeTruthy();
+  expect(screen.getByLabelText("Genel")).toHaveProperty("checked", true);
+  fireEvent.click(screen.getByText("Draft alanını oluştur"));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ name: "Draft" }));
+});
+
+test.each(["stage", "card"])("a pending %s reorder blocks pickup during the initial read", async kind => {
+  const user = kind === "stage" ? (await moveStageUp()).user : await board(true);
+  if (kind === "card") {
+    screen.getByRole("button", { name: /Veri Bilimi/ }).focus();
+    await user.keyboard("[Space]{ArrowLeft}");
+  }
+  let finish!: (data: Snapshot) => void;
+  snapshot.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await user.keyboard("[Space]");
+  const selector = kind === "stage" ? ".stage-handle" : ".board-card";
+  const handle = document.querySelector<HTMLElement>(selector)!;
+  expect(handle.getAttribute("aria-disabled")).toBe("true");
+  handle.focus();
+  await user.keyboard("[Space]");
+  expect(document.querySelector("[data-dragging=true]")).toBeNull();
+  await act(async () => finish(demo));
+  expect(document.querySelector(selector)?.getAttribute("aria-disabled")).toBe("false");
+});

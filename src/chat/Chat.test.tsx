@@ -494,8 +494,9 @@ test("reopened questions accept keyboard choices and own text, and keep them on 
   await user.click(send());
   await log.findByText("Devam", { selector: "p" });
   expect(api.chatSend).toHaveBeenLastCalledWith(expect.objectContaining({
-    text: "Tarih: Mayıs\n[Belgeler](https://example.org): **CV**, Referans, Notlar",
+    text: "> Tarih\nMayıs\n\n> [Belgeler](https://example.org)\n**CV**, Referans, Notlar",
   }), expect.anything());
+  expect(document.querySelector(".chat-question-quote")?.textContent).toContain("> Tarih");
   expect(log.queryByRole("radio")).toBeNull();
   expect(log.getByText("Tarih", { selector: "li" })).toBeTruthy();
 });
@@ -511,7 +512,7 @@ test.each(["click", "skip", "message"])("single question closes on %s", async mo
   }
   await log.findByText("Devam", { selector: "p" });
   expect(api.chatSend).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    text: mode === "click" ? "Tarih: Mart" : mode === "message" ? "Sonra" : "Soruları atla ve makul varsayımlarla devam et.",
+    text: mode === "click" ? "> Tarih\nMart" : mode === "message" ? "Sonra" : "Soruları atla. Onay gerektiren işlemleri yapmadan devam et.",
   }), expect.anything());
   expect(log.queryByRole("radio")).toBeNull();
   expect(log.queryByText("Atla")).toBeNull();
@@ -527,7 +528,7 @@ test("a single question can be browsed with the keyboard before sending", async 
   expect(api.chatSend).not.toHaveBeenCalled();
   await user.click(log.getByRole("button", { name: "Gönder" }));
   await log.findByText("Devam", { selector: "p" });
-  expect(api.chatSend).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: "Tarih: Mart" }), expect.anything());
+  expect(api.chatSend).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: "> Tarih\nMart" }), expect.anything());
 });
 
 test("the area card names the stages and fields without a project link", async () => {
@@ -568,7 +569,7 @@ test("streamed questions wait for the turn, keep the last note and accept a type
   expect(log.queryByText("Bir adım tamamladı")).toBeNull();
   fireEvent.change(log.getByPlaceholderText("Başka bir şey yaz"), { target: { value: "Eylül" } });
   fireEvent.click(log.getByRole("button", { name: "Gönder" }));
-  expect(api.chatSend).toHaveBeenLastCalledWith(expect.objectContaining({ text: "Ay: Eylül" }), expect.anything());
+  expect(api.chatSend).toHaveBeenLastCalledWith(expect.objectContaining({ text: "> Ay\nEylül" }), expect.anything());
   await act(async () => finish({ ...saved, messages: [] }));
 });
 
@@ -617,6 +618,17 @@ test("the project picker sets the first context and later chats default to Gener
   await userEvent.click(project);
   await userEvent.click(screen.getByRole("option", { name: "Veri Bilimi" }));
   expect(project.textContent).toBe("Veri Bilimi");
+  const input = screen.getByPlaceholderText("Sor ya da yaptır");
+  fireEvent.change(input, { target: { value: "Draft" } });
+  fireEvent.click(await screen.findByText(saved.title));
+  await within(screen.getByRole("log")).findByText("Geri al");
+  click("Yeni sohbet");
+  expect(input).toHaveProperty("value", "Draft");
+  expect(screen.getByLabelText("Proje").textContent).toBe("Veri Bilimi");
+  click("Bugün");
+  if (screen.queryByLabelText("Sohbeti aç")) click("Sohbeti aç");
+  expect(screen.getByLabelText("Projeyi kaldır Veri Bilimi")).toBeTruthy();
+  click("Sohbet");
   click("Sırada ne var?");
   await within(screen.getByRole("log")).findByText("Geri al");
   expect(api.chatSend).toHaveBeenCalledWith(expect.objectContaining({ context: "Veri Bilimi" }), expect.anything());
@@ -718,7 +730,8 @@ test.each([
 test("three changes start compact with undo all first and independent disclosures", async () => {
   saved.messages[1]!.change_ids = [1, 2, 3];
   api.chatOpen = async () => saved;
-  api.changes = async ids => ids.map(id => ({ ...demoHistory[1]!, id }));
+  api.changes = async ids => ids.map(id => ({ ...demoHistory[1]!, id, projects: ["Project " + id],
+    title: id === 2 ? "Unique" : "Same" }));
   await earlier();
   const card = document.querySelector(".chat-changes")!;
   expect(card.querySelector("button")).toBe(button("Tümünü geri al"));
@@ -726,7 +739,11 @@ test("three changes start compact with undo all first and independent disclosure
   expect(card.querySelector("dl")).toBeNull();
   const rows = card.querySelectorAll("button[aria-expanded]");
   expect(rows).toHaveLength(3);
+  expect(rows[0]!.textContent).toContain("Project 3");
+  expect(rows[2]!.textContent).toContain("Project 1");
+  expect(card.textContent).not.toContain("Project 2");
   fireEvent.click(rows[1]!);
+  expect(card.textContent).toContain("Project 2");
   expect(card.querySelectorAll("dl")).toHaveLength(1);
 });
 
@@ -844,4 +861,136 @@ test("a reply finishing during the cross-fade is still visible when returning to
   } finally {
     Reflect.deleteProperty(document, "startViewTransition");
   }
+});
+
+test("a failed final read keeps the draft bound to the running chat until retry", async () => {
+  let running = true;
+  api.chatStatusTurn = async () => running ? { type: "running", id: saved.id } : { type: "idle" };
+  vi.spyOn(api, "chatOpen").mockResolvedValueOnce(saved).mockRejectedValueOnce({ code: "chat_not_found" });
+  vi.spyOn(api, "chatSend");
+  localStorage.setItem("pimp.settings", '{"chatOpen":true}');
+  render(<App/>);
+  await screen.findByText(saved.messages[0]!.text);
+  const input = screen.getByPlaceholderText("Sor ya da yaptır");
+  fireEvent.change(input, { target: { value: "Private draft" } });
+  running = false;
+  await screen.findByText("Sohbet bulunamadı.", {}, { timeout: 2000 });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(api.chatSend).not.toHaveBeenCalled();
+  expect(button("Taslağı yeni sohbete kopyala")).toBeTruthy();
+  click("Tekrar dene");
+  await within(screen.getByRole("log")).findByText("Geri al");
+  expect(input).toHaveProperty("value", "Private draft");
+  expect(api.chatOpen).toHaveBeenLastCalledWith(saved.id);
+});
+
+test("a failed read after restore can retry without losing the draft", async () => {
+  Object.assign(api, demoChat({ allowRestore: true }));
+  await earlier();
+  const input = screen.getByPlaceholderText("Sor ya da yaptır");
+  fireEvent.change(input, { target: { value: "Keep this" } });
+  vi.spyOn(api, "chatOpen").mockRejectedValueOnce({ code: "chat_storage" });
+  fireEvent.click(document.querySelector(".settings-trigger")!);
+  await userEvent.click(screen.getByRole("tab", { name: "Yedekler" }));
+  fireEvent.click(await screen.findByText("Geri yükle"));
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByText("Geri yükle"));
+  fireEvent.click(await screen.findByText("Tekrar dene"));
+  await screen.findByText(saved.messages[0]!.text);
+  expect(input).toHaveProperty("value", "Keep this");
+  expect(api.chatOpen).toHaveBeenLastCalledWith(saved.id);
+});
+
+test("a live turn blocks undo in both chats and the assistants page", async () => {
+  saved.messages[1]!.change_ids = [3, 4];
+  vi.spyOn(api, "chatOpen").mockResolvedValueOnce(saved);
+  api.chatSend = async (request, emit) => {
+    emit({ type: "started", data: request.id! });
+    return new Promise(() => {});
+  };
+  await earlier();
+  fireEvent.change(screen.getByPlaceholderText("Sor ya da yaptır"), { target: { value: "Start" } });
+  click("Gönder");
+  expect(button("Tümünü geri al")).toHaveProperty("disabled", true);
+  click("Sohbet");
+  const other = (await api.chatList())[1]!;
+  const second = await api.chatOpen(other.id!);
+  second.messages[1]!.change_ids = [3, 4];
+  vi.mocked(api.chatOpen).mockResolvedValueOnce(second);
+  fireEvent.click(await screen.findByText("Ders içerikleri"));
+  await screen.findByText(/Başka bir sohbette/);
+  for (const b of await screen.findAllByRole("button", { name: /geri al/i })) {
+    expect(b).toHaveProperty("disabled", true);
+    expect(b.title).toBeTruthy();
+  }
+  click("Yapay zekâ");
+  const page = within(document.querySelector<HTMLElement>(".assistants")!);
+  for (const b of await page.findAllByText("Geri al")) expect(b).toHaveProperty("disabled", true);
+});
+
+test("answers stay with the question across chats, panel and page", async () => {
+  saved.messages[1]!.questions = [{ title: "When?\r\nWhich month?", options: ["May", "June"], multiple: true }];
+  vi.spyOn(api, "chatOpen").mockResolvedValueOnce(saved);
+  await earlier();
+  fireEvent.click(screen.getByLabelText("May"));
+  fireEvent.change(screen.getByPlaceholderText("Başka bir şey yaz"), { target: { value: "July" } });
+  click("Sohbet");
+  fireEvent.click(await screen.findByText("Ders içerikleri"));
+  await screen.findByText("Hangi dersleri eklemeliyim?");
+  vi.mocked(api.chatOpen).mockResolvedValueOnce(saved);
+  fireEvent.click(screen.getByText(saved.title));
+  expect(await screen.findByDisplayValue("July")).toBeTruthy();
+  expect(screen.getByLabelText("May")).toHaveProperty("checked", true);
+  vi.spyOn(api, "chatSend").mockRejectedValueOnce({ code: "chat_busy" });
+  fireEvent.click(within(screen.getByRole("log")).getByText("Gönder"));
+  await screen.findByRole("alert");
+  expect(api.chatSend).toHaveBeenCalledWith(expect.objectContaining({ text: "> When?\n> Which month?\nMay, July" }), expect.anything());
+});
+
+test("keyboard dialogs return focus to this or the next row", async () => {
+  const user = userEvent.setup();
+  await start();
+  click("Sohbet");
+  const row = (await screen.findByText(saved.title)).closest("button")!;
+  row.focus();
+  for (const key of ["F2", "Delete"]) {
+    await user.keyboard("{" + key + "}{Escape}");
+    await waitFor(() => expect(document.activeElement === row).toBe(true));
+  }
+  await user.keyboard("{Delete}");
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByText("Sil"));
+  const next = screen.getByText("Ders içerikleri").closest("button");
+  await waitFor(() => expect(document.activeElement === next).toBe(true));
+});
+
+test("only the latest pending search runs after a slow scan", async () => {
+  const list = await api.chatList();
+  let finish!: () => void;
+  api.chatList = vi.fn(async query => {
+    if (query === "a") await new Promise<void>(resolve => { finish = resolve; });
+    return query === "abc" ? list.slice(1) : list;
+  });
+  await start();
+  click("Sohbet");
+  await screen.findByText(saved.title);
+  const input = screen.getByLabelText("Sohbetlerde ara");
+  for (const value of ["a", "ab", "abc"]) {
+    fireEvent.change(input, { target: { value } });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+  }
+  expect(api.chatList).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(api.chatList).mock.calls[1]![1]?.aborted).toBe(true);
+  await act(async () => finish());
+  expect(api.chatList).toHaveBeenCalledTimes(3);
+  expect(screen.queryByText(saved.title)).toBeNull();
+});
+
+test("a failed open during recovery keeps undo disabled until the turn ends", async () => {
+  api.chatStatusTurn = async () => ({ type: "running", id: saved.id });
+  vi.spyOn(api, "chatOpen").mockRejectedValueOnce({ code: "chat_storage" });
+  localStorage.setItem("pimp.settings", '{"chatOpen":true}');
+  render(<App/>);
+  await screen.findByText("Sohbet okunamadı.");
+  click("Yapay zekâ");
+  const page = within(document.querySelector<HTMLElement>(".assistants")!);
+  for (const b of await page.findAllByText("Geri al")) expect(b).toHaveProperty("disabled", true);
 });

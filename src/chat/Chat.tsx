@@ -11,14 +11,15 @@ import { useSettings } from "@/lib/settings";
 import { useApp, reportError } from "@/lib/state";
 import { Activity, Answer } from "./Answer";
 import { Changes } from "./Changes";
-import { Questions } from "./Questions";
+import { Questions, type Answers } from "./Questions";
 import { Earlier } from "./Earlier";
 import { names, useWords } from "./words";
 import { backends, ready, type Options } from "./options";
 import { useConversation } from "./useConversation";
 import "./chat.css";
 
-function Reply({ item, active, fresh, configure, retry, open, latest = false, send }: {
+function Reply({ item, active, fresh, configure, retry, open, latest = false, send, initial, remember }: {
+  initial?: Answers; remember?: (answers: Answers) => void;
   fresh: boolean; latest?: boolean; send?: (text: string) => void;
   item: ChatMessage; active: boolean; configure: () => void; retry?: () => void; open: (id: Id) => void;
 }) {
@@ -26,7 +27,7 @@ function Reply({ item, active, fresh, configure, retry, open, latest = false, se
     <Answer item={item} active={active} configure={configure} retry={retry}/>
     {!!item.change_ids.length && <Changes ids={item.change_ids} open={open}/>}
     {!!item.questions.length && <Questions key={JSON.stringify(item.questions)} questions={item.questions}
-      latest={latest || active} send={send}/>}
+      latest={latest || active} send={send} initial={initial} remember={remember}/>}
   </div>;
 }
 
@@ -42,18 +43,16 @@ export function Chat({ options, project, open, page, covered }: {
   const visible = page || !!chatOpen;
   const history = earlier && !page;
   const { draft, setDraft, thread, freshFrom, messages, partial, id, running, following, activeId, unread, loading,
-    canSelect, send, select, deleted, announcement, sendError } = useConversation(options, visible && !history && !covered, page);
+    choice, setChoice, answers, readError, retryRead, copyToNew, hasNewDraft, canSelect, send, select, deleted, announcement, sendError } = useConversation(options, visible && !history && !covered, page);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     if (!loading) { setSlow(false); return; }
     const timer = setTimeout(() => setSlow(true), 180);
     return () => clearTimeout(timer);
   }, [loading]);
-  const [choice, setChoice] = useState("general");
   const input = useRef<HTMLTextAreaElement>(null);
   const choose = useCallback((next?: string) => {
     void select(next);
-    if (!next) setChoice("general");
     showEarlier(false);
     if (page && !next) input.current?.focus();
   }, [select, page]);
@@ -62,12 +61,12 @@ export function Chat({ options, project, open, page, covered }: {
   const positions = useRef(new Map<string, number>());
   const log = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const area = snapshot.areas.find(a => a.id === project?.area_id);
-  const welcome = !messages.length && !running && (!loading || (page && !id)) && !restoring;
-  const context = page ? (welcome ? snapshot.projects.find(p => String(p.id) === choice) : undefined)
-    : removed ? undefined : project;
+  const welcome = !readError && !messages.length && !running && (!loading || (page && !id)) && !restoring;
+  const picked = welcome && choice !== undefined;
+  const context = picked ? snapshot.projects.find(p => String(p.id) === choice) : page || removed ? undefined : project;
+  const area = snapshot.areas.find(a => a.id === context?.area_id);
   const readOnly = running && !following;
-  const busy = running || loading || restoring;
+  const busy = !!readError || running || loading || restoring;
   const changingKey = backend && options.saving[backend];
   const checking = backends.some(b => !status[b]);
   const configure = () => options.configure(backend);
@@ -76,7 +75,6 @@ export function Chat({ options, project, open, page, covered }: {
   };
 
   useEffect(() => { if (page) showEarlier(false); }, [page]);
-  useEffect(() => setChoice(""), [id, restoreRevision]);
   useEffect(() => remove(false), [project?.id, restoreRevision]);
   useLayoutEffect(() => {
     if (!visible) return;
@@ -129,15 +127,20 @@ export function Chat({ options, project, open, page, covered }: {
   const rows = useMemo(() => messages.map((item, index) => {
     const previous = messages[index - 1];
     const key = index;
+    const saved = id && item.questions.length ? answers.current.get(id) : undefined;
     const fresh = freshFrom !== undefined && index >= freshFrom;
     return item.role === "user" ? <div key={key} data-fresh={fresh} className="max-w-[88%] justify-self-end">
       {item.context && <small className="mb-1 block text-right">{item.context}</small>}
-      <p className="rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap">{item.text}</p>
+      <p className="rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap">{previous?.questions.length && item.text.startsWith("> ")
+        ? item.text.split("\n").map((line, i) => <span key={i} className={line.startsWith("> ") ? "chat-question-quote text-muted-foreground" : undefined}>{i > 0 && "\n"}{line}</span>)
+        : item.text}</p>
     </div> : <Reply key={key} fresh={fresh} item={item} active={false} configure={() => options.configure(item.backend ?? backend)} open={open}
       latest={index === messages.length - 1}
+      initial={saved?.index === index ? saved.values : undefined}
+      remember={id && item.questions.length ? values => answers.current.set(id, { index, values }) : undefined}
       send={!busy && !changingKey && index === messages.length - 1 ? text => submit(text, context?.name ?? null, "card") : undefined}
       retry={!busy && !changingKey && previous ? () => submit(previous.text, previous.context) : undefined}/>;
-  }), [messages, busy, changingKey, options, open, freshFrom, context]);
+  }), [messages, busy, changingKey, options, open, freshFrom, context, id, answers]);
 
   const suggestions = context ? [
     w("Son tarihi resmi sayfadan kontrol et", "Check the deadline on the official page"),
@@ -207,6 +210,13 @@ export function Chat({ options, project, open, page, covered }: {
         <div className="chat-compose m-3 grid grid-cols-1 gap-2 rounded-2xl border bg-background p-3 focus-within:border-ring">
           {away && <Button className="chat-end" size="sm" variant="outline"
             onClick={() => { if (id) positions.current.delete(id); end(); setAway(false); }}><ArrowDown/>{w("Sona git", "To the end")}</Button>}
+          {readError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+            <span>{readError === "missing" ? w("Sohbet bulunamadı.", "Chat not found.") : w("Sohbet okunamadı.", "Could not read chat.")}</span>
+            <Button size="sm" variant="outline" disabled={loading || restoring} onClick={retryRead}>{t.retry}</Button>
+            {readError === "missing" && draft.trim() && <Button size="sm" variant="outline" disabled={loading || restoring || running}
+              onClick={copyToNew}>{hasNewDraft ? w("Yeni sohbet taslağına ekle", "Append to new chat draft")
+                : w("Taslağı yeni sohbete kopyala", "Copy draft to new chat")}</Button>}
+          </div>}
           {sendError && <p role="alert">{w(...sendError)}</p>}
           {readOnly && <p role="status" className="text-sm text-muted-foreground">
             {w("Başka bir sohbette yanıt hazırlanıyor.", "Waiting for a reply in another chat.")}</p>}
@@ -222,7 +232,7 @@ export function Chat({ options, project, open, page, covered }: {
             </Select> : <span className="truncate">{messages[0]?.context ?? w("Genel", "General")}</span>}
           </div>}
           {!page && context && <button className="flex max-w-full min-w-0 items-center gap-2 justify-self-start rounded-full bg-muted px-2 py-1"
-            aria-label={w("Projeyi kaldır", "Remove project") + " " + context.name} onClick={() => remove(true)}>
+            aria-label={w("Projeyi kaldır", "Remove project") + " " + context.name} onClick={() => picked ? setChoice("general") : remove(true)}>
             <i className="size-2 shrink-0 rounded-full" style={{ background: labelColor(area && projectFieldValues(area, context).colorLabel) }}/>
             <span className="truncate">{context.name}</span><X size={14}/>
           </button>}

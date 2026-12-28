@@ -146,6 +146,7 @@ fn main() {
             chat::chat_clear_key,
             chat::chat_models,
             chat::chat_list,
+            chat::chat_cancel_search,
             chat::chat_rename,
             chat::chat_open,
             chat::chat_delete,

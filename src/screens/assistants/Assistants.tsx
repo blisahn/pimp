@@ -1,5 +1,7 @@
 import { useI18n } from "@/lib/i18n";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ChatRunning } from "@/chat/options";
+import { useWords } from "@/chat/words";
+import { useContext, useCallback, useEffect, useRef, useState } from "react";
 import { Bot, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,7 +31,8 @@ function ExpandableText({ text, className }: { text: string; className?: string 
   </span>;
 }
 
-export function ChangeRow({ change, open, undoing, onUndo, compact = false }: {
+export function ChangeRow({ change, open, undoing, onUndo, ambiguous, compact = false }: {
+  ambiguous?: boolean;
   compact?: boolean;
   change: Change;
   open: (id: Id) => void;
@@ -38,6 +41,8 @@ export function ChangeRow({ change, open, undoing, onUndo, compact = false }: {
 }) {
   const { t, dates } = useI18n();
   const { snapshot, loading } = useApp();
+  const running = useContext(ChatRunning);
+  const w = useWords();
   const [expanded, setExpanded] = useState(false);
   const projectId = targetProjectId(change, snapshot);
   const fields = visibleFields(change);
@@ -51,7 +56,9 @@ export function ChangeRow({ change, open, undoing, onUndo, compact = false }: {
       {compact ? <button className="flex min-w-0 flex-1 items-center gap-1 text-left text-sm"
         aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
         <ChevronRight size={14} className={expanded ? "shrink-0 rotate-90" : "shrink-0"}/>
-        <span className={expanded ? "min-w-0 [overflow-wrap:anywhere]" : "min-w-0 truncate"}>{t.assistantSentence(change.agent, change.item, change.created, <strong>{change.title}</strong>)}</span>
+        <span className={expanded ? "min-w-0 [overflow-wrap:anywhere]" : "min-w-0 truncate"}>{t.assistantSentence(change.agent, change.item, change.created, <strong>{change.title}</strong>)}
+          {(expanded || ambiguous) && !!change.projects.length && <span className="block text-xs text-muted-foreground">{change.projects.join(" · ")}</span>}
+        </span>
       </button> : <div className="history-summary">
         <div className="history-meta">
           <time dateTime={change.at}>{dates.time(change.at)}</time>
@@ -67,7 +74,8 @@ export function ChangeRow({ change, open, undoing, onUndo, compact = false }: {
         ) : !change.can_undo ? (
           <span className="history-status">{t.changedSinceNote}</span>
         ) : (
-          <Button variant="outline" size="sm" disabled={loading || undoing} onClick={() => onUndo(change)}>
+          <Button variant="outline" size="sm" disabled={loading || undoing || running} className="disabled:pointer-events-auto"
+            title={running ? w("Yanıtın bitmesini bekle", "Wait for the reply to finish") : undefined} onClick={() => onUndo(change)}>
             {t.undo}
           </Button>
         )}

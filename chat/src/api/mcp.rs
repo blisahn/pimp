@@ -82,6 +82,12 @@ impl<'a> Mcp<'a> {
         }).collect()
     }
 
+    pub fn read_only(&self, name: &str) -> bool {
+        self.tools
+            .iter()
+            .any(|tool| tool["name"] == name && tool["annotations"]["readOnlyHint"] == true)
+    }
+
     pub fn call(&mut self, provider: Provider, call: &Call) -> Result<(Value, bool, bool)> {
         let result = if !self.tools.iter().any(|tool| tool["name"] == call.name) {
             (provider.error_result(&call.id, "unknown tool"), true, false)

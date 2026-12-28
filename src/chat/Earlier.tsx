@@ -16,6 +16,9 @@ import { names, useWords } from "./words";
 
 type Summary = Extract<ChatEntry, { type: "summary" }>;
 
+// One scan per window, including across panel unmounts.
+let scan = Promise.resolve();
+
 function relative(format: Intl.RelativeTimeFormat, elapsed: number) {
   const minutes = Math.floor(Math.max(0, elapsed) / 60000);
   if (!minutes) return format.format(0, "second");
@@ -44,6 +47,7 @@ export const Earlier = memo(function Earlier({ page, current, select, deleted, r
   const [folded, setFolded] = useState(new Set<string | null>());
   const [now, setNow] = useState(Date.now);
   const list = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const positions = useRef<Map<string, { top: number; title: string }> | null>(null);
   // Measure only on list changes. Keep animation work out of token and draft updates.
   useLayoutEffect(() => {
@@ -71,16 +75,21 @@ export const Earlier = memo(function Earlier({ page, current, select, deleted, r
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
-    let disposed = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     function load() {
-      setFailed(false);
-      client.chatList(query).then(data => {
-        if (!disposed) { setItems(data); setNow(Date.now()); }
-      }, () => { if (!disposed) setFailed(true); });
+      scan = scan.then(async () => {
+        if (signal.aborted) return;
+        setFailed(false);
+        try {
+          const data = await client.chatList(query, signal);
+          if (!signal.aborted) { setItems(data); setNow(Date.now()); }
+        } catch { if (!signal.aborted) setFailed(true); }
+      });
     }
     if (!query) load();
     const timer = query ? setTimeout(load, 160) : undefined;
-    return () => { disposed = true; clearTimeout(timer); };
+    return () => { controller.abort(); clearTimeout(timer); };
   }, [client, query, running, activeId, reload]);
 
   const groups = useMemo(() => {
@@ -94,6 +103,16 @@ export const Earlier = memo(function Earlier({ page, current, select, deleted, r
     return [...grouped];
   }, [items]);
 
+  const afterDelete = useRef<HTMLElement | null>(null);
+  function restoreFocus(event: Event, id: string) {
+    event.preventDefault();
+    const row = Array.from(list.current?.querySelectorAll<HTMLElement>(".chat-row") ?? [])
+      .find(el => el.dataset.chatId === id);
+    const target = afterDelete.current ?? row?.querySelector<HTMLElement>(".chat-item");
+    afterDelete.current = null;
+    (target?.isConnected ? target : search.current)?.focus();
+  }
+
   async function save(item: Summary, title?: string) {
     setBusy(true);
     try {
@@ -103,8 +122,10 @@ export const Earlier = memo(function Earlier({ page, current, select, deleted, r
         setRemaining(result.remaining_programs);
         deleted(item.id);
         setConfirm(undefined);
-        const row = Array.from(list.current?.querySelectorAll<HTMLElement>(".chat-row") ?? [])
-          .find(el => el.dataset.chatId === item.id);
+        const rows = Array.from(list.current?.querySelectorAll<HTMLElement>(".chat-row") ?? []);
+        const index = rows.findIndex(el => el.dataset.chatId === item.id);
+        const row = rows[index];
+        afterDelete.current = (rows[index + 1] ?? rows[index - 1])?.querySelector<HTMLElement>(".chat-item") ?? search.current;
         if (row?.animate && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
           await row.animate({ opacity: [1, 0], transform: ["none", "translateX(-8px)"] },
             { duration: 120, easing: "ease-in", fill: "forwards" }).finished.catch(() => {});
@@ -138,7 +159,7 @@ export const Earlier = memo(function Earlier({ page, current, select, deleted, r
       <h1 className="sr-only">{t.pages.chat}</h1>
       <Button variant="ghost" disabled={disabled || busy} onClick={() => select()}><Plus/>{newChat}</Button>
     </>}
-    <Input placeholder={label} aria-label={label} value={query} onKeyDown={e => move(e)}
+    <Input ref={search} placeholder={label} aria-label={label} value={query} onKeyDown={e => move(e)}
       onChange={e => setQuery(e.target.value)}/>
     {!!remaining.length && <p role="alert">{w("Kopya silinemedi", "Could not delete copy")} · {remaining.map(b => names[b]).join(", ")}</p>}
     <div ref={list} className="relative min-h-0 overflow-auto text-sm">
@@ -189,7 +210,7 @@ export const Earlier = memo(function Earlier({ page, current, select, deleted, r
       {items?.map((item, i) => item.type === "damaged" && <p key={i} className="p-2 text-muted-foreground">{w("Hasarlı sohbet", "Damaged chat")}</p>)}
     </div>
     {rename && <Dialog open onOpenChange={value => !value && !busy && setRename(undefined)}>
-      <DialogContent aria-describedby={undefined}>
+      <DialogContent aria-describedby={undefined} onCloseAutoFocus={e => restoreFocus(e, rename.id)}>
         <DialogTitle>{t.rename}</DialogTitle>
         <form className="grid gap-3" onSubmit={e => {
           e.preventDefault();
@@ -202,7 +223,7 @@ export const Earlier = memo(function Earlier({ page, current, select, deleted, r
       </DialogContent>
     </Dialog>}
     {confirm && <AlertDialog open onOpenChange={value => !value && !busy && setConfirm(undefined)}>
-      <AlertDialogContent>
+      <AlertDialogContent onCloseAutoFocus={e => restoreFocus(e, confirm.id)}>
         <AlertDialogHeader>
           <AlertDialogTitle>{w("Sohbet silinsin mi?", "Delete chat?")}</AlertDialogTitle>
           <AlertDialogDescription>{confirm.title} · {w("Bu işlem geri alınamaz.", "This cannot be undone.")}</AlertDialogDescription>

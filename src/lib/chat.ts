@@ -110,7 +110,7 @@ export interface ChatApi {
   chatClearKey(backend: ApiBackend): Promise<void>;
   chatModels(): Promise<ApiModels[]>;
   chatRename(id: ConversationId, title: string): Promise<void>;
-  chatList(query?: string): Promise<ChatEntry[]>;
+  chatList(query?: string, signal?: AbortSignal): Promise<ChatEntry[]>;
   chatOpen(id: ConversationId): Promise<Conversation>;
   chatDelete(id: ConversationId): Promise<{ remaining_programs: InstalledBackend[] }>;
   chatSend(request: ChatSendRequest, onEvent: (event: ChatEvent) => void): Promise<Conversation>;

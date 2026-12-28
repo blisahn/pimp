@@ -726,3 +726,47 @@ fn old_files_group_by_opening_context_and_rename_keeps_recency() {
     f.store.delete(f.id).unwrap();
     assert!(!cache.exists());
 }
+
+#[test]
+fn summary_publication_is_independent_of_the_turn_lock() {
+    let f = Fixture::new();
+    let dir = fs::File::open(f.path().parent().unwrap()).unwrap();
+    dir.try_lock().unwrap();
+    assert_eq!(f.store.list().unwrap().len(), 1);
+    assert!(f.path().with_extension("summary").exists());
+    assert_eq!(
+        f.store.rename(f.id, "Busy").unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    dir.unlock().unwrap();
+    f.store.rename(f.id, "Ready").unwrap();
+    f.store.delete(f.id).unwrap();
+    assert!(!f.path().with_extension("summary").exists());
+}
+
+#[test]
+fn search_includes_question_titles_and_options() {
+    let f = Fixture::new();
+    f.send(Codex, "questions", "fictional");
+    for query in ["season", "summer"] {
+        assert_eq!(f.store.search(query).unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn superseded_search_stops_before_the_next_file() {
+    let f = Fixture::new();
+    for _ in 0..4 {
+        f.store.create().unwrap();
+    }
+    let visited = std::cell::Cell::new(0);
+    let result = f
+        .store
+        .search_until("", || {
+            visited.set(visited.get() + 1);
+            visited.get() == 2
+        })
+        .unwrap();
+    assert!(result.is_empty());
+    assert_eq!(visited.get(), 2);
+}

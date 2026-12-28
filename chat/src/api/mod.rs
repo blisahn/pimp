@@ -300,20 +300,47 @@ pub(super) fn run(turn: &mut Turn<'_>, provider: Provider) -> Result<()> {
                 if remaining == 0 {
                     return Err(Failure::TooManySteps);
                 }
-                for call in &reply.calls {
-                    if turn.cancel.load(Ordering::Relaxed) {
-                        return Err(Failure::Cancelled);
-                    }
-                    ran_tools |= run_tool(turn, provider, &mut mcp, call)?;
+                if run_tools(turn, provider, &mut mcp, &reply.calls, &mut ran_tools)? == Next::Done
+                {
+                    return Ok(());
                 }
             }
         }
     }
 }
 
+fn run_tools(
+    turn: &mut Turn,
+    provider: Provider,
+    mcp: &mut Mcp,
+    calls: &[Call],
+    ran_tools: &mut bool,
+) -> Result<Next> {
+    for call in calls {
+        if turn.cancel.load(Ordering::Relaxed) {
+            return Err(Failure::Cancelled);
+        }
+        *ran_tools |= run_tool(turn, provider, mcp, call)?;
+    }
+    Ok(if turn.answer().questions.is_empty() {
+        Next::Continue
+    } else {
+        Next::Done
+    })
+}
+
 fn run_tool(turn: &mut Turn, provider: Provider, mcp: &mut Mcp, call: &Call) -> Result<bool> {
     turn.start(&call.id, &call.name)?;
-    let (value, failed, ran) = mcp.call(provider, call)?;
+    let (value, failed, ran) = if !turn.answer().questions.is_empty() && !mcp.read_only(&call.name)
+    {
+        (
+            provider.error_result(&call.id, "The user must answer first."),
+            true,
+            false,
+        )
+    } else {
+        mcp.call(provider, call)?
+    };
     turn.c.api.as_mut().unwrap().add_result(value);
     // The result is durable before the next call can start.
     if let Some(args) = &call.arguments {
@@ -388,7 +415,18 @@ fn prepare(
 
     let seen = turn.c.messages.len();
     let session = turn.c.api.as_mut().unwrap();
-    session.items.push(json!({"role":"user","content":prompt}));
+    // A question ends on tool results. Keep Anthropic's results and the next
+    // user text in one user message, with all results before the text.
+    if let Some(index) = session.results
+        && !turn.c.messages[session.seen - 1].questions.is_empty()
+    {
+        session.items[index]["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type":"text","text":prompt}));
+    } else {
+        session.items.push(json!({"role":"user","content":prompt}));
+    }
     session.seen = seen;
     session.visible = 0;
     session.results = None;

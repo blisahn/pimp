@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useEffect, useRef, useState } from "react";
 import type { ApiBackend, ApiModels, ChatBackend, ChatError, ChatFailure, ChatStatus } from "@/lib/chat";
 import { useSettings } from "@/lib/settings";
 import { reportError, useApp } from "@/lib/state";
 import { names } from "./words";
 
+export const ChatRunning = createContext(false);
 export const backends = Object.keys(names) as ChatBackend[];
 export type Probe = ChatStatus | { type: "error"; failure: ChatFailure };
 export type Section = "appearance" | "language" | "chat" | "keys" | "backups";

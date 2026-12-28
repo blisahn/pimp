@@ -1124,3 +1124,34 @@ fn only_chat_can_ask_questions_even_without_a_database() {
     chat.call_ok("ask_user",json!({"questions":vec![json!({"title":"Ş".repeat(200),"options":["ü".repeat(80),"B","C","D","E"],"multiple":true});4]}));
     assert!(!path.exists());
 }
+
+#[test]
+fn questions_close_only_this_turn_to_writes() {
+    let f = Fixture::new();
+    let start = |turn: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_pimp-mcp"));
+        cmd.arg("--db").arg(&f.db_path).args(["--chat-turn", turn]);
+        let mut chat = McpClient::spawn_command(cmd);
+        chat.initialize("chat", None);
+        chat
+    };
+    let mut chat = start(&"a".repeat(32));
+    chat.call_err("ask_user", json!({"questions":[]}));
+    chat.call_ok("save_project", json!({"id":1,"name":"Before"}));
+    chat.call_ok(
+        "ask_user",
+        json!({"questions":[{"title":"When?", "options":["May","June"]}]}),
+    );
+    for id in 100..104 {
+        chat.send(&json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":"save_project","arguments":{"id":1,"name":format!("Late {id}")}}}));
+    }
+    for _ in 0..4 {
+        let result = chat.recv_with_timeout().unwrap();
+        assert_eq!(result["result"]["isError"], true);
+        assert!(result.to_string().contains("answer first"));
+    }
+    assert_eq!(f.store().history(10, None).unwrap().len(), 1);
+    chat.call_ok("overview", json!({}));
+    start(&"b".repeat(32)).call_ok("save_project", json!({"id":1,"name":"Next"}));
+}

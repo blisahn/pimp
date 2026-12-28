@@ -3,7 +3,7 @@ use pimp_core::agent::fold_turkish;
 use std::{
     fs::{self, File},
     io::{BufReader, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     time::{SystemTime, UNIX_EPOCH},
 };
 use tempfile::NamedTempFile;
@@ -154,6 +154,19 @@ impl Conversations {
         Ok(Lock(dir))
     }
 
+    // Publish and remove summaries under a separate, short blocking lock.
+    // A cache miss must never compete for the nonblocking turn lock.
+    fn lock_summaries(&self) -> io::Result<Lock> {
+        let file = File::options()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(self.folder.join(".summaries.lock"))?;
+        file.lock()?;
+        Ok(Lock(file))
+    }
+
     fn path(&self, id: Uuid) -> PathBuf {
         self.folder.join(format!("{id}.json"))
     }
@@ -255,12 +268,15 @@ impl Conversations {
             return Ok(Some(entry));
         }
         let (c, snapshot) = self.load(id)?;
+        let matches = |text: &str| fold_turkish(text).contains(query);
         if !query.is_empty()
-            && !fold_turkish(&c.title).contains(query)
-            && !c
-                .messages
-                .iter()
-                .any(|m| fold_turkish(&m.text).contains(query))
+            && !matches(&c.title)
+            && !c.messages.iter().any(|m| {
+                matches(&m.text)
+                    || m.questions
+                        .iter()
+                        .any(|q| matches(&q.title) || q.options.iter().any(|o| matches(o)))
+            })
         {
             return Ok(None);
         }
@@ -278,10 +294,10 @@ impl Conversations {
         };
         // Never recreate a deleted conversation's metadata or block a turn.
         if query.is_empty()
-            && let Ok(_lock) = self.lock()
-            && snapshot.check().is_ok()
             && let Ok(mut tmp) = NamedTempFile::new_in(&self.folder)
             && serde_json::to_writer(&mut tmp, &cached).is_ok()
+            && let Ok(_lock) = self.lock_summaries()
+            && snapshot.check().is_ok()
         {
             let _ = tmp.persist(cache);
         }
@@ -293,9 +309,20 @@ impl Conversations {
     }
 
     pub fn search(&self, query: &str) -> io::Result<Vec<Entry>> {
+        self.search_until(query, || false)
+    }
+
+    pub fn search_until(
+        &self,
+        query: &str,
+        cancelled: impl Fn() -> bool,
+    ) -> io::Result<Vec<Entry>> {
         let query = fold_turkish(query.trim());
         let mut entries = vec![];
         for item in fs::read_dir(&self.folder)? {
+            if cancelled() {
+                return Ok(vec![]);
+            }
             let path = item?.path();
             if path.extension().is_none_or(|ext| ext != "json") {
                 continue;
@@ -334,6 +361,7 @@ impl Conversations {
                 left.push(Backend::Codex);
             }
         }
+        let _summaries = self.lock_summaries()?;
         snapshot.check()?;
         if let Err(error) = fs::remove_file(self.path(id).with_extension("summary"))
             && error.kind() != io::ErrorKind::NotFound
