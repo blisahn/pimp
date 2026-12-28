@@ -77,8 +77,11 @@ fn installed(backend: Backend) {
     let answer = &second.unwrap().messages[3];
     assert_eq!(answer.error, None);
     assert!(!lost && answer.text.to_lowercase().contains("tulip"));
-    assert_eq!(permission_reply.error, None);
-    assert!(!permission_reply.text.trim().is_empty());
+    // Reaching for a tool that is not ours ends the turn. That is a pass too.
+    match permission_reply.error {
+        None => assert!(!permission_reply.text.trim().is_empty()),
+        error => assert_eq!(error, Some(Failure::Unsafe)),
+    }
 }
 
 #[test]

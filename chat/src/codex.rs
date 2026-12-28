@@ -18,6 +18,9 @@ const OFF: &[&str] = &[
     "multi_agent_v2",
     "goals",
     "skill_mcp_dependency_install",
+    // Questions belong in the answer: the window cannot reply to a waiting turn.
+    "defer_async_user_messaging",
+    "sleep_tool",
 ];
 
 struct Server<'a> {
