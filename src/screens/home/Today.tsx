@@ -3,7 +3,8 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { groups, useSettings, type Group } from "@/lib/settings";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useState, type ReactNode, type Ref } from "react";
+import { Tabs } from "radix-ui";
+import { useRef, useState, type ReactNode, type Ref } from "react";
 import { ChevronUp, ChevronDown, CalendarCheck, CalendarPlus, Clock3, GraduationCap, TriangleAlert, Trophy, Users } from "lucide-react";
 import { CompletionRing, TaskStar, TaskDate, Tick, useCelebration } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -126,13 +127,20 @@ function FocusTask({ task, ref, layoutKey }: { task: Task; ref?: Ref<HTMLDivElem
   </motion.div>;
 }
 
+function TaskRows({ ids }: { ids: Id[] }) {
+  const { snapshot, writeRevision, finishedId } = useApp();
+  const tasks = new Map(snapshot.tasks.map(task => [task.id, task]));
+  return <AnimatePresence mode="popLayout" initial={false} custom={finishedId}>
+    {ids.map(id => <FocusTask key={id} task={tasks.get(id)!} layoutKey={writeRevision + ":" + ids.length}/>)}
+  </AnimatePresence>;
+}
+
 function TaskGroup({ group, ids }: { group: Group; ids: Id[] }) {
   const { t } = useI18n();
-  const { snapshot, writeRevision, finishedId } = useApp();
   const { settings: { folded }, update } = useSettings();
   const [expanded, expand] = useState(false);
   const open = !folded.includes(group);
-  const limit = group === "starred" ? Infinity : group === "upcoming" || group === "done_today" ? 3 : 5;
+  const limit = group === "starred" ? Infinity : 5;
   const visible = expanded ? ids : ids.slice(0, limit);
   return <Collapsible open={open} onOpenChange={next =>
     update({ folded: next ? folded.filter(key => key !== group) : [...folded, group] })}>
@@ -143,12 +151,9 @@ function TaskGroup({ group, ids }: { group: Group; ids: Id[] }) {
       </CollapsibleTrigger>
     </h3>}
     <CollapsibleContent>
-      <AnimatePresence mode="popLayout" initial={false} custom={finishedId}>
-        {visible.map(id => <FocusTask key={id} task={snapshot.tasks.find(t => t.id === id)!}
-          layoutKey={`${writeRevision}:${expanded}`}/>)}
-      </AnimatePresence>
+      <TaskRows ids={visible}/>
       {ids.length > limit && <Button variant="ghost" aria-expanded={expanded} onClick={() => expand(!expanded)}>
-        {expanded ? t.showLess : group === "done_today" ? t.showAllCompleted : t.showAllTasks(ids.length)}
+        {expanded ? t.showLess : t.showAllTasks(ids.length)}
       </Button>}
     </CollapsibleContent>
   </Collapsible>;
@@ -159,17 +164,46 @@ function Tasks() {
   const { snapshot: { today, starred_done_today: done, done_today, tasks } } = useApp();
   const total = done + today.starred.length;
   const celebrating = useCelebration(done, total);
-  return <section className="panel today">
-    <header>
-      <h2>{total && done === total ? t.todayComplete : t.toDo}</h2>
-      <CompletionRing done={done} total={total} label={t.completedToday} celebrating={celebrating}/>
-    </header>
-    {!tasks.some(t => !t.done_at) ? <p>{t.noOpenTasksPeriod}</p> : !total && <p>{t.starHelp}</p>}
-    <TooltipProvider>
-      {groups.map(group => <TaskGroup key={group} group={group}
-        ids={group === "done_today" ? done_today : today[group]}/>)}
-    </TooltipProvider>
-  </section>;
+  const [tab, setTab] = useState("today");
+  const upcoming = useRef<HTMLButtonElement>(null);
+  const count = groups.reduce((n, group) => n + today[group].length, 0);
+  const tabs = [
+    ["today", t.today, count],
+    ["upcoming", t.groups.upcoming, today.upcoming.length],
+    ["done", t.doneTab, done_today.length],
+  ] as const;
+  return <Tabs.Root asChild value={tab} onValueChange={setTab}>
+    <section className="panel today">
+      <header>
+        <h2>{total && done === total ? t.todayComplete : t.toDo}</h2>
+        <CompletionRing done={done} total={total} label={t.completedToday} celebrating={celebrating}/>
+      </header>
+      <Tabs.List aria-label={t.toDo} className="task-tabs">
+        {tabs.map(([key, title, number]) => <Tabs.Trigger key={key} value={key} ref={key === "upcoming" ? upcoming : undefined}>
+          {title} <span>{number}</span>
+        </Tabs.Trigger>)}
+      </Tabs.List>
+      <TooltipProvider>
+        <Tabs.Content value="today">
+          {!count ? <div className="task-empty">
+            {today.upcoming.length ? <>
+              <p>{t.nothingToday}</p>
+              <Button variant="outline" onClick={() => { setTab("upcoming"); upcoming.current?.focus(); }}>{t.seeUpcoming}</Button>
+            </> : <p>{tasks.some(t => !t.done_at) ? t.starHelp : t.noOpenTasksPeriod}</p>}
+          </div> : !total && <p className="pt-3">{t.starHelp}</p>}
+          {groups.map(group => <TaskGroup key={group} group={group} ids={today[group]}/>)}
+        </Tabs.Content>
+        <Tabs.Content value="upcoming">
+          <TaskRows ids={today.upcoming}/>
+          {!today.upcoming.length && <p className="task-empty">{t.nothingUpcoming}</p>}
+        </Tabs.Content>
+        <Tabs.Content value="done">
+          <TaskRows ids={done_today}/>
+          {!done_today.length && <p className="task-empty">{t.nothingDone}</p>}
+        </Tabs.Content>
+      </TooltipProvider>
+    </section>
+  </Tabs.Root>;
 }
 
 export function Today({ open, add, showLate }: { open: Open; add: ReactNode; showLate: () => void }) {

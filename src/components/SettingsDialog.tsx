@@ -1,3 +1,4 @@
+import { RailHint } from "@/components/RailHint";
 import { ChatSection, KeySection } from "@/chat/ChatSettings";
 import type { Options, Section } from "@/chat/options";
 import { useI18n } from "@/lib/i18n";
@@ -111,7 +112,9 @@ export function SettingsDialog({ options, onRestored }: Props) {
     if (open) options.setSection("appearance");
     options.setDialog(open);
   }}>
-    <DialogTrigger className="settings-trigger"><Settings size={18}/>{t.settings}</DialogTrigger>
+    <RailHint label={t.settings}>
+      <DialogTrigger className="settings-trigger" aria-label={t.settings}><Settings size={18}/><span>{t.settings}</span></DialogTrigger>
+    </RailHint>
     <DialogContent aria-describedby={undefined} className="settings-window" onOpenAutoFocus={event => {
       event.preventDefault();
       (event.currentTarget as HTMLElement).querySelector<HTMLElement>("[role=tab][aria-selected=true]")?.focus();

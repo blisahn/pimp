@@ -1,3 +1,4 @@
+import { chatTransition } from "./transition";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatError, ChatEvent, ChatMessage, Conversation } from "@/lib/chat";
 import { useApp, reportError } from "@/lib/state";
@@ -33,10 +34,12 @@ function receive(reply: ChatMessage, event: ChatEvent): ChatMessage {
   }
 }
 
-export function useConversation(options: Options, visible: boolean) {
+export function useConversation(options: Options, visible: boolean, page: boolean) {
   const { client, restoreRevision, restoring, chatWrites } = useApp();
   const [draft, setDraft] = useState("");
   const drafts = useRef(new Map<string | undefined, string>());
+  const [thread, setThread] = useState(0);
+  const [freshFrom, setFreshFrom] = useState<number>();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [partial, setPartial] = useState<ChatMessage>();
   const { running, setRunning } = options;
@@ -51,7 +54,7 @@ export function useConversation(options: Options, visible: boolean) {
   const shown = useRef(visible);
   const selection = useRef(0);
   // One in-flight turn owns the streaming reply even while another chat is open.
-  const prior = useRef<ChatMessage[] | null>(null);
+  const prior = useRef<{ messages: ChatMessage[] } | null>(null);
   const following = running && (!activeId || id === activeId);
   useLayoutEffect(() => {
     if (draft) drafts.current.set(id, draft);
@@ -82,6 +85,8 @@ export function useConversation(options: Options, visible: boolean) {
       announce(last ? [last.text, ...last.questions.map(q => q.title)].join("\n") : "");
     } else if (result) setUnread(prev => new Set(prev).add(result.id));
     chatWrites.current.pending = false;
+    // A switch back to this turn may still be waiting for the transition snapshot.
+    if (prior.current && result) prior.current.messages = result.messages;
     prior.current = null;
     setPartial(undefined);
     setActiveId(undefined);
@@ -109,8 +114,8 @@ export function useConversation(options: Options, visible: boolean) {
             if (turn) {
               const data = await client.chatOpen(turn);
               if (disposed) return;
-              prior.current = data.messages.slice(0, -1);
-              setMessages(prior.current);
+              prior.current = { messages: data.messages.slice(0, -1) };
+              setMessages(prior.current.messages);
               setLoading(false);
             }
           }
@@ -132,29 +137,39 @@ export function useConversation(options: Options, visible: boolean) {
     }
     setLoading(true);
     setMessages([]);
+    setFreshFrom(undefined);
     void resume();
     return () => { disposed = true; clearTimeout(timer); };
   }, [client, restoreRevision]);
 
   const canSelect = !restoring && !(running && !activeId);
   const select = useCallback(async (next?: string) => {
-    if (!canSelect) return;
+    if (!canSelect || (next && next === current.current)) return;
     const request = ++selection.current;
     setSendError(undefined);
     announce("");
     setLoading(true);
     try {
-      const data = next && next !== activeId ? await client.chatOpen(next) : undefined;
+      const data = next && next === activeId ? prior.current : next ? await client.chatOpen(next) : undefined;
       if (request !== selection.current) return;
-      setMessages(next === activeId && next ? prior.current ?? [] : data?.messages ?? []);
-      setDraft(drafts.current.get(next) ?? "");
-      choose(next);
+      function display() {
+        if (request !== selection.current) return;
+        setMessages(data?.messages ?? []);
+        setDraft(drafts.current.get(next) ?? "");
+        setFreshFrom(undefined);
+        setThread(request);
+        choose(next);
+        setLoading(false);
+      }
+      if (page) chatTransition("log", display);
+      else display();
     } catch (error) {
-      reportError(error);
-    } finally {
-      if (request === selection.current) setLoading(false);
+      if (request === selection.current) {
+        setLoading(false);
+        reportError(error);
+      }
     }
-  }, [client, canSelect, activeId]);
+  }, [client, canSelect, activeId, page]);
 
   const deleted = useCallback((removed: string) => {
     drafts.current.delete(removed);
@@ -171,11 +186,12 @@ export function useConversation(options: Options, visible: boolean) {
     setSendError(undefined);
     const model = backend === "codex" || backend === "claude" ? null : options.model(backend) ?? null;
     const history = [...messages, { ...message("user", text), context }];
-    prior.current = history;
+    prior.current = { messages: history };
     let accepting = true;
     let started = false;
     let turn = id;
     let reply: ChatMessage = { ...message("assistant", ""), backend, model };
+    setFreshFrom(messages.length);
     setMessages(history);
     setPartial(reply);
     try {
@@ -210,6 +226,6 @@ export function useConversation(options: Options, visible: boolean) {
     }
   }
   return { draft, setDraft, id, activeId, unread, following, partial: following ? partial : undefined,
-    messages: !loading && revision === restoreRevision ? messages : [], loading, running, canSelect, select,
+    thread, freshFrom, messages: (page || !loading) && revision === restoreRevision ? messages : [], loading, running, canSelect, select,
     send, deleted, announcement, sendError };
 }

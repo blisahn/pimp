@@ -2,11 +2,14 @@ import { useI18n } from "@/lib/i18n";
 import { SettingsProvider, useSettings } from "@/lib/settings";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { Search, pageIds, type Page } from "@/components/Search";
-import { motion, MotionConfig } from "motion/react";
+import { motion, MotionConfig, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { chatTransition } from "./chat/transition";
 import { Chat } from "./chat/Chat";
 import { useChatOptions } from "./chat/options";
-import { MessageCircle, Plus, SearchIcon } from "lucide-react";
+import { RailHint } from "@/components/RailHint";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { Bot, CalendarDays, Files, Folders, MessageCircle, PanelLeft, Plus, SearchIcon } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
 import { DeadlineForm, LinkForm, ProjectForm, TaskForm } from "@/components/forms/Forms";
@@ -31,10 +34,15 @@ function useNarrowerThan(width: number) {
   return matches;
 }
 
+const pageIcons = { today: CalendarDays, projects: Folders, documents: Files, assistants: Bot, chat: MessageCircle };
+
 function Shell() {
   const { t } = useI18n();
   const { snapshot: { areas, projects, tasks, today }, onShowAssistants, restoreRevision, restoring } = useApp();
   const { settings, update } = useSettings();
+  const collapsed = !!settings.menuCollapsed;
+  const toggleMenu = useRef<HTMLButtonElement>(null);
+  const initials = areas.map(a => Array.from(a.name.trim())[0]?.toLocaleUpperCase(settings.language) ?? "");
   const [page, setPage] = useState<Page>("today");
   const chatPage = page === "chat";
   const chatOpen = !chatPage && !!settings.chatOpen;
@@ -78,6 +86,10 @@ function Shell() {
   };
 
   function navigate(next: Page, selected?: Id) {
+    if (chatPage !== (next === "chat")) chatTransition("page", () => showPage(next, selected));
+    else showPage(next, selected);
+  }
+  function showPage(next: Page, selected?: Id) {
     if (next !== "chat") setVisited(prev => prev.includes(next) ? prev : [...prev, next]);
     setPage(next);
     if (selected !== areaId && health && !projects.some(p => (selected === undefined || p.area_id === selected) && p.health === health)) {
@@ -111,7 +123,10 @@ function Shell() {
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
       if (e.defaultPrevented || document.querySelector('[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-dragging=true]')) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        if (!e.repeat && !toggleMenu.current?.closest("[inert]")) toggleMenu.current?.click();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
         e.preventDefault();
         document.querySelector<HTMLButtonElement>(".chat-toggle")?.click();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -130,25 +145,53 @@ function Shell() {
   return <div className="shell" data-chat={chatPage ? "page" : chatOpen ? "open" : "strip"} onFocusCapture={e => {
     if (e.currentTarget.contains(e.target) && !panel.current?.contains(e.target)) lastFocus.current = e.target;
   }}>
-    <aside className="rail" inert={covered}>
-      <div className="brand"><span/>{t.brand}</div>
-      <button aria-label={t.search} aria-keyshortcuts="Control+k" onClick={() => showSearch(true)}><SearchIcon size={16}/>{t.search}<kbd>Ctrl K</kbd></button>
-      <nav aria-label={t.mainMenu}>
-        {pageIds.map(key => <button key={key} aria-label={t.pages[key]}
-          aria-describedby={counts[key] !== undefined ? "count-" + key : undefined}
-          disabled={!areas.length && key !== "chat" && !(chatPage && key === "today")}
-          aria-current={(areas.length || chatPage) && page === key && !area ? "page" : undefined} onClick={() => navigate(key)}>
-          {key === "chat" && <MessageCircle size={16}/>}{t.pages[key]}{counts[key] !== undefined && <small id={"count-" + key}>{counts[key]}</small>}
-        </button>)}
-      </nav>
-      <header>{t.areas}<Areas key={Number(!areas.length)} deleted={removed => { if (areaId === removed) filter(undefined); }}/></header>
-      <nav aria-label={t.areas} className="areas">
-        {areas.map(a => <button key={a.id} title={a.name} aria-label={a.name} aria-describedby={"area-" + a.id}
-          aria-current={area === a ? "page" : undefined} onClick={() => navigate("projects", a.id)}>
-          <span className="truncate">{a.name}</span><small id={"area-" + a.id}>{projects.filter(p => p.area_id === a.id).length}</small>
-        </button>)}
-      </nav>
-      <SettingsDialog options={options} onRestored={() => setDrafts({})}/>
+    <aside className="rail" inert={covered} data-collapsed={collapsed}>
+      <TooltipProvider disableHoverableContent>
+        <div className="brand">
+          <span className="brand-mark"/><b>{t.brand}</b>
+          <button ref={toggleMenu} aria-label={collapsed ? t.expandMenu : t.collapseMenu}
+            title={(collapsed ? t.expandMenu : t.collapseMenu) + " · Ctrl B"}
+            aria-expanded={!collapsed} aria-keyshortcuts="Control+b"
+            onClick={e => { e.currentTarget.focus(); update({ menuCollapsed: !collapsed }); }}>
+            <PanelLeft size={18}/>
+          </button>
+        </div>
+        <RailHint label={t.search + " · Ctrl K"}>
+          <button aria-label={t.search} aria-keyshortcuts="Control+k" onClick={() => showSearch(true)}>
+            <SearchIcon size={18}/><span>{t.search}</span><kbd>Ctrl K</kbd>
+          </button>
+        </RailHint>
+        <nav aria-label={t.mainMenu}>
+          {pageIds.map(key => {
+            const Icon = pageIcons[key];
+            return <RailHint key={key} label={t.pages[key]} count={counts[key]}>
+              <button aria-label={t.pages[key]} aria-describedby={counts[key] !== undefined ? "count-" + key : undefined}
+                disabled={!areas.length && key !== "chat" && !(chatPage && key === "today")}
+                aria-current={(areas.length || chatPage) && page === key && !area ? "page" : undefined} onClick={() => navigate(key)}>
+                <Icon size={18}/><span>{t.pages[key]}</span>
+                {counts[key] !== undefined && <small id={"count-" + key}>{counts[key]}</small>}
+              </button>
+            </RailHint>;
+          })}
+        </nav>
+        <header><span>{t.areas}</span><Areas key={Number(!areas.length)} deleted={removed => { if (areaId === removed) filter(undefined); }}/></header>
+        <nav aria-label={t.areas} className="areas">
+          {areas.map((a, i) => {
+            const count = projects.filter(p => p.area_id === a.id).length;
+            const letter = initials[i]!;
+            const suffix = initials.indexOf(letter) === initials.lastIndexOf(letter) ? "" :
+              initials.slice(0, i + 1).filter(l => l === letter).length;
+            return <RailHint key={a.id} label={a.name} count={count}>
+              <button title={collapsed ? undefined : a.name} aria-label={a.name} aria-describedby={"area-" + a.id}
+                aria-current={area === a ? "page" : undefined} onClick={() => navigate("projects", a.id)}>
+                <i aria-hidden>{letter}{suffix}</i>
+                <span className="truncate">{a.name}</span><small id={"area-" + a.id}>{count}</small>
+              </button>
+            </RailHint>;
+          })}
+        </nav>
+        <SettingsDialog options={options} onRestored={() => setDrafts({})}/>
+      </TooltipProvider>
     </aside>
     <main hidden={chatPage} inert={covered || overlay}>
       {!areas.length ? <Welcome start={create}/> : visited.map(key =>
@@ -189,7 +232,8 @@ function Shell() {
 function Interface() {
   const { t } = useI18n();
   const { settings } = useSettings();
-  return <MotionConfig reducedMotion="user" transition={{ duration: 0.19, ease: "easeOut" }}>
+  const reduced = useReducedMotion();
+  return <MotionConfig reducedMotion="user" transition={{ duration: reduced ? 0 : 0.19, ease: "easeOut" }}>
     <Toaster theme={settings.theme === "black" ? "dark" : settings.theme} position="bottom-right" containerAriaLabel={t.notifications}/>
     <Provider><Shell/></Provider>
   </MotionConfig>;

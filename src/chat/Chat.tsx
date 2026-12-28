@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, History, LoaderCircle, PanelRight, Plus, Square, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Folder, History, LoaderCircle, PanelRight, Plus, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { labelColor } from "@/components/common";
 import type { ChatMessage } from "@/lib/chat";
@@ -17,11 +17,10 @@ import { backends, ready, type Options } from "./options";
 import { useConversation } from "./useConversation";
 import "./chat.css";
 
-function Reply({ item, active, configure, retry, open, latest = false, send }: {
-  latest?: boolean; send?: (text: string) => void;
+function Reply({ item, active, fresh, configure, retry, open, latest = false, send }: {
+  fresh: boolean; latest?: boolean; send?: (text: string) => void;
   item: ChatMessage; active: boolean; configure: () => void; retry?: () => void; open: (id: Id) => void;
 }) {
-  const [fresh] = useState(active);
   return <div className="chat-reply grid min-w-0 gap-1" data-fresh={fresh}>
     <Answer item={item} active={active} configure={configure} retry={retry}/>
     {!!item.change_ids.length && <Changes ids={item.change_ids} open={open}/>}
@@ -41,22 +40,29 @@ export function Chat({ options, project, open, page, covered }: {
   const [earlier, showEarlier] = useState(false);
   const visible = page || !!chatOpen;
   const history = earlier && !page;
-  const { draft, setDraft, messages, partial, id, running, following, activeId, unread, loading,
-    canSelect, send, select, deleted, announcement, sendError } = useConversation(options, visible && !history && !covered);
+  const { draft, setDraft, thread, freshFrom, messages, partial, id, running, following, activeId, unread, loading,
+    canSelect, send, select, deleted, announcement, sendError } = useConversation(options, visible && !history && !covered, page);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!loading) { setSlow(false); return; }
+    const timer = setTimeout(() => setSlow(true), 180);
+    return () => clearTimeout(timer);
+  }, [loading]);
   const [choice, setChoice] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
   const choose = useCallback((next?: string) => {
     void select(next);
-    setChoice("");
+    if (!next) setChoice("");
     showEarlier(false);
     if (page && !next) input.current?.focus();
   }, [select, page]);
   const [removed, remove] = useState(false);
   const [away, setAway] = useState(false);
+  const positions = useRef(new Map<string, number>());
   const log = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const area = snapshot.areas.find(a => a.id === project?.area_id);
-  const welcome = !messages.length && !running && !loading && !restoring;
+  const welcome = !messages.length && !running && (!loading || (page && !id)) && !restoring;
   const context = page ? (welcome ? snapshot.projects.find(p => String(p.id) === choice) : undefined)
     : removed ? undefined : project;
   const readOnly = running && !following;
@@ -76,22 +82,35 @@ export function Chat({ options, project, open, page, covered }: {
     if (history) document.querySelector<HTMLInputElement>(".chat-list input")?.focus();
     else input.current?.focus({ preventScroll: true });
   }, [visible, history, page]);
-  useLayoutEffect(() => setAway(false), [id]);
+
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;
-    el.style.height = "auto";
+    // On the page the box keeps its resting height until a long draft needs more.
+    el.style.height = page ? "" : "auto";
+    if (page && el.scrollHeight <= el.clientHeight) return;
     el.style.height = el.scrollHeight + "px";
   }, [draft, visible, history, page]);
   useLayoutEffect(() => {
-    if (away || !content.current) return;
+    if (history || loading || !log.current || !content.current) return;
+    const position = id ? positions.current.get(id) : undefined;
+    setAway(position !== undefined);
+    if (position !== undefined) {
+      log.current.scrollTop = position;
+      return;
+    }
     end();
+  }, [thread, id, history, loading]);
+  useLayoutEffect(() => {
+    if (away || history || !content.current || !log.current) return;
     const observer = new ResizeObserver(end);
     observer.observe(content.current);
-    if (log.current) observer.observe(log.current);
+    observer.observe(log.current);
     return () => observer.disconnect();
-  }, [away, history]);
-  useLayoutEffect(() => { if (!away) end(); }, [messages, partial, away]);
+  }, [away, history, thread]);
+  useLayoutEffect(() => {
+    if (!away && !(id && positions.current.has(id))) end();
+  }, [messages, partial, away, id]);
 
   function submit(text: string, name = context?.name ?? null, source?: "draft" | "card") {
     if (busy || changingKey || !text.trim()) return;
@@ -99,6 +118,7 @@ export function Chat({ options, project, open, page, covered }: {
     if (!backend && checking) return;
     if (!backend || (status[backend] && !ready(status[backend]))) return configure();
     if (source === "draft") setDraft("");
+    if (id) positions.current.delete(id);
     setAway(false);
     void send(text, name, () => { if (source !== "card") setDraft(current => current ? text + "\n" + current : text); });
     input.current?.focus();
@@ -108,14 +128,15 @@ export function Chat({ options, project, open, page, covered }: {
   const rows = useMemo(() => messages.map((item, index) => {
     const previous = messages[index - 1];
     const key = index;
-    return item.role === "user" ? <div key={key} data-fresh={running && index === messages.length - 1} className="max-w-[88%] justify-self-end">
+    const fresh = freshFrom !== undefined && index >= freshFrom;
+    return item.role === "user" ? <div key={key} data-fresh={fresh} className="max-w-[88%] justify-self-end">
       {item.context && <small className="mb-1 block text-right">{item.context}</small>}
       <p className="rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap">{item.text}</p>
-    </div> : <Reply key={key} item={item} active={false} configure={() => options.configure(item.backend ?? backend)} open={open}
+    </div> : <Reply key={key} fresh={fresh} item={item} active={false} configure={() => options.configure(item.backend ?? backend)} open={open}
       latest={index === messages.length - 1}
       send={!busy && !changingKey && index === messages.length - 1 ? text => submit(text, context?.name ?? null, "card") : undefined}
       retry={!busy && !changingKey && previous ? () => submit(previous.text, previous.context) : undefined}/>;
-  }), [messages, busy, changingKey, options, open, running, context]);
+  }), [messages, busy, changingKey, options, open, freshFrom, context]);
 
   const suggestions = context ? [
     w("Son tarihi resmi sayfadan kontrol et", "Check the deadline on the official page"),
@@ -159,32 +180,43 @@ export function Chat({ options, project, open, page, covered }: {
         <div role="log" aria-live="polite" ref={log} className="min-h-0 flex-1 overflow-auto"
           onScroll={e => {
             const el = e.currentTarget;
-            setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 24);
+            if (history || loading) return;
+            const aboveEnd = el.scrollHeight - el.scrollTop - el.clientHeight > 24;
+            if (id) {
+              if (aboveEnd) positions.current.set(id, el.scrollTop);
+              else positions.current.delete(id);
+            }
+            setAway(aboveEnd);
           }}>
-          <div aria-live="off" ref={content} className="grid grid-cols-1 gap-5 p-4">
-            {welcome && <div className="grid justify-items-start gap-2 py-4">
+          <div key={thread} aria-live="off" ref={content} inert={loading} className="chat-content grid grid-cols-1 gap-5 p-4">
+            {welcome && <div className="chat-welcome grid justify-items-start gap-2 py-4">
+              {page && <span className="brand-mark" aria-hidden/>}
               <strong className="mb-1">{w("Nereden başlayalım?", "Where shall we start?")}</strong>
               {suggestions.map(text => <Button key={text} variant="outline" className="h-auto whitespace-normal py-2 text-left"
                 onClick={() => submit(text)}>{text}</Button>)}
             </div>}
-            {partial ? [...rows, <Reply key={messages.length} item={partial} active configure={configure} open={open}/>] : rows}
+            {partial ? [...rows, <Reply key={messages.length} fresh={freshFrom !== undefined} item={partial} active configure={configure} open={open}/>] : rows}
             {following && !partial && <Activity text=""/>}
-            {(loading || restoring) && !following && <small className="flex items-center gap-2"><LoaderCircle className="motion-safe:animate-spin" size={16}/>
-              {t.loading}</small>}
           </div>
           <div className="sr-only" aria-atomic="true">{announcement}</div>
         </div>
-        {away && <Button className="self-center" size="sm" variant="outline"
-          onClick={() => { end(); setAway(false); }}><ArrowDown/>{w("Sona git", "To the end")}</Button>}
-        <div className="m-3 grid grid-cols-1 gap-2 rounded-2xl border bg-background p-3 focus-within:border-ring">
+        {(loading && slow || restoring) && !following && <small role="status" className="chat-wait flex items-center gap-2">
+          <LoaderCircle className="motion-safe:animate-spin" size={16}/>{t.loading}
+        </small>}
+        <div className="chat-compose m-3 grid grid-cols-1 gap-2 rounded-2xl border bg-background p-3 focus-within:border-ring">
+          {away && <Button className="chat-end" size="sm" variant="outline"
+            onClick={() => { if (id) positions.current.delete(id); end(); setAway(false); }}><ArrowDown/>{w("Sona git", "To the end")}</Button>}
           {sendError && <p role="alert">{w(...sendError)}</p>}
           {readOnly && <p role="status" className="text-sm text-muted-foreground">
             {w("Başka bir sohbette yanıt hazırlanıyor.", "Waiting for a reply in another chat.")}</p>}
-          {page && welcome && <select className="max-w-full justify-self-start rounded-lg" aria-label={w("Proje", "Project")}
-            value={choice} onChange={e => setChoice(e.target.value)}>
-            <option value="">{w("Genel", "General")}</option>
-            {snapshot.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>}
+          {page && <div className="chat-project">
+            <Folder size={15}/>
+            {welcome ? <select className="max-w-full justify-self-start rounded-lg" aria-label={w("Proje", "Project")}
+              value={choice} onChange={e => setChoice(e.target.value)}>
+              <option value="">{w("Genel", "General")}</option>
+              {snapshot.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select> : <span className="truncate">{messages[0]?.context ?? w("Genel", "General")}</span>}
+          </div>}
           {!page && context && <button className="flex max-w-full min-w-0 items-center gap-2 justify-self-start rounded-full bg-muted px-2 py-1"
             aria-label={w("Projeyi kaldır", "Remove project") + " " + context.name} onClick={() => remove(true)}>
             <i className="size-2 shrink-0 rounded-full" style={{ background: labelColor(area && projectFieldValues(area, context).colorLabel) }}/>

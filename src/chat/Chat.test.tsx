@@ -731,3 +731,101 @@ test("500 summaries need no conversation reads and share a single menu", async (
   expect(api.chatList).toHaveBeenCalledTimes(1);
   expect(screen.getByText("General", { selector: "span" })).toBeTruthy();
 });
+
+test("page switches keep the log until ready, restore each reading position and draft, and never replay old entries", async () => {
+  const input = await start();
+  click("Sohbet");
+  const log = screen.getByRole("log");
+  Object.defineProperties(log, { scrollHeight: { value: 1900 }, clientHeight: { value: 400 } });
+  fireEvent.click(await screen.findByText(saved.title));
+  await within(log).findByText("Geri al");
+  fireEvent.scroll(log, { target: { scrollTop: 250 } });
+  fireEvent.change(input, { target: { value: "Draft A" } });
+  const open = api.chatOpen;
+  let finish!: () => void;
+  vi.spyOn(api, "chatOpen").mockImplementationOnce(id => new Promise(resolve => { finish = () => resolve(open(id)); }));
+  fireEvent.click(screen.getByText("Ders içerikleri"));
+  expect(log.textContent).toContain(saved.messages[0]!.text);
+  expect(log.querySelector("[inert]")).toBeTruthy();
+  expect(screen.queryByText("Yükleniyor…")).toBeNull();
+  await act(async () => finish());
+  expect(log.textContent).toContain("Hangi dersleri eklemeliyim?");
+  expect(input).toHaveProperty("value", "");
+  fireEvent.scroll(log, { target: { scrollTop: 470 } });
+  fireEvent.change(input, { target: { value: "Draft B" } });
+  fireEvent.click(screen.getByText(saved.title));
+  await within(log).findByText("Geri al");
+  expect(log.scrollTop).toBe(250);
+  expect(log.querySelector("[data-fresh=true]")).toBeNull();
+  expect(screen.getByDisplayValue("Draft A")).toBe(input);
+  fireEvent.click(screen.getByText("Ders içerikleri"));
+  await within(log).findByText("Hangi dersleri eklemeliyim?");
+  expect(log.scrollTop).toBe(470);
+  expect(screen.getByDisplayValue("Draft B")).toBe(input);
+  click("Sona git");
+  expect(log.scrollTop).toBe(1900);
+});
+
+test("the first page turn keeps the composer and follows new content until the reader scrolls up", async () => {
+  let emit!: (event: ChatEvent) => void;
+  api.chatSend = vi.fn((_, event) => {
+    emit = event;
+    event({ type: "started", data: saved.id });
+    return new Promise<Conversation>(() => {});
+  });
+  const input = await start();
+  click("Sohbet");
+  const log = screen.getByRole("log");
+  Object.defineProperties(log, { scrollHeight: { value: 1900 }, clientHeight: { value: 400 } });
+  const composer = input.closest(".chat-compose");
+  expect(composer?.querySelector("select")).toBe(screen.getByLabelText("Proje"));
+  expect(log.querySelector(".brand-mark")).toBeTruthy();
+  fireEvent.change(input, { target: { value: "Hello" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(log.querySelector(".brand-mark")).toBeNull();
+  expect(log.querySelectorAll("[data-fresh=true]")).toHaveLength(2);
+  expect(screen.getByPlaceholderText("Sor ya da yaptır").closest(".chat-compose")).toBe(composer);
+  expect(document.activeElement).toBe(input);
+  act(() => emit({ type: "text", data: "First" }));
+  expect(log.scrollTop).toBe(1900);
+  fireEvent.scroll(log, { target: { scrollTop: 300 } });
+  act(() => emit({ type: "text", data: " part" }));
+  expect(log.scrollTop).toBe(300);
+  expect(within(log).getByText("First part")).toBeTruthy();
+});
+
+test("a reply finishing during the cross-fade is still visible when returning to its chat", async () => {
+  let finish!: (result: Conversation) => void;
+  api.chatSend = vi.fn((_, event) => {
+    event({ type: "started", data: saved.id });
+    return new Promise<Conversation>(resolve => { finish = resolve; });
+  });
+  await earlier();
+  click("Sohbet");
+  const input = screen.getByPlaceholderText("Sor ya da yaptır");
+  fireEvent.change(input, { target: { value: "Follow up" } });
+  click("Gönder");
+  fireEvent.click(await screen.findByText("Ders içerikleri"));
+  await screen.findByText("Hangi dersleri eklemeliyim?");
+  let display!: () => void;
+  let complete!: () => void;
+  Object.defineProperty(document, "startViewTransition", { configurable: true, value: (update: () => void) => {
+    display = update;
+    return { ready: Promise.resolve(), finished: new Promise<void>(resolve => { complete = resolve; }) };
+  } });
+  try {
+    fireEvent.click(screen.getByText(saved.title));
+    expect(document.documentElement.dataset.chatTransition).toBe("log");
+    saved.messages[1]!.text = "Arrived during switch";
+    await act(async () => finish(saved));
+    await act(async () => { display(); complete(); });
+    expect(within(screen.getByRole("log")).getByText("Arrived during switch")).toBeTruthy();
+    expect(document.documentElement.dataset.chatTransition).toBeUndefined();
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduced-motion") }));
+    click("Bugün");
+    expect(document.querySelector(".chat-panel")).toBeTruthy();
+    expect(document.documentElement.dataset.chatTransition).toBeUndefined();
+  } finally {
+    Reflect.deleteProperty(document, "startViewTransition");
+  }
+});

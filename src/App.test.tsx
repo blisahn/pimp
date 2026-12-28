@@ -92,7 +92,11 @@ test("health and area filters preserve the core order", async () => {
 test("ticking a focus task sends its id and reloads the snapshot", async () => {
   const user = await home();
   expect(screen.queryByLabelText("Alana göre filtrele")).toBeNull();
-  expect(screen.getAllByRole("checkbox")).toHaveLength(5);
+  expect(screen.getByRole("tab", { name: "Bugün 2", selected: true })).toBeTruthy();
+  expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+  await user.click(screen.getByRole("tab", { name: "Yaklaşan 4" }));
+  expect(screen.getAllByRole("checkbox")).toHaveLength(4);
+  await user.click(screen.getByRole("tab", { name: "Bugün 2" }));
   snapshot.mockResolvedValue({ ...demo, today: { ...demo.today, overdue: [] } });
   await user.click(screen.getByRole("checkbox", { name: "Portfolyoyu yükle" }));
   expect(apply).toHaveBeenCalledWith({ type: "set_task_done", id: 4, done: true });
@@ -1287,22 +1291,31 @@ test("Today's final tick updates both tiles and can be undone", async () => {
   const week = within(screen.getByRole("heading", { name: "Son 7 günde biten" }).closest("section")!);
   expect(week.getByText("4")).toBeTruthy();
   expect(week.getByRole("img", { name: "4 Oca 2027 · 1 görev" }).textContent).toBe("Pzt");
+  expect(screen.getByRole("tab", { name: "Bugün 0", selected: true })).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Biten 1" }));
   snapshot.mockResolvedValue(start);
   await user.click(screen.getByRole("checkbox", { name, checked: true }));
   expect(apply).toHaveBeenLastCalledWith({ type: "set_task_done", id: 4, done: false });
+  expect(screen.getByRole("tab", { name: "Biten 0", selected: true })).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Bugün 1" }));
   expect(screen.getByRole("checkbox", { name, checked: false })).toBeTruthy();
   expect(week.getByText("0")).toBeTruthy();
 });
 
-test("finished tasks initially show only the three most recent completions", async () => {
+test("Done shows every completion in order and Today offers Upcoming when empty", async () => {
   snapshot.mockResolvedValue({ ...demo, today: { ...emptyGroups, upcoming: [6] }, done_today: [5, 4, 3, 1], done_by_day: [0, 0, 0, 0, 0, 0, 4],
     tasks: demo.tasks.map(t => [5, 4, 3, 1].includes(t.id) ? { ...t, done_at: "2027-01-04T10:00:00Z" } : t) });
   const user = await home();
-  expect(screen.getByRole("button", { name: "Bugün biten 4" })).toBeTruthy();
-  expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(3);
-  expect(screen.queryByRole("checkbox", { name: "Transkripti talep et" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Tüm bitenleri göster" }));
-  expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(4);
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Yaklaşanları göster" }));
+  expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Yaklaşan 1", selected: true }));
+  expect(screen.getAllByRole("checkbox", { checked: false })).toHaveLength(1);
+  await user.keyboard("{ArrowRight}");
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Biten 4", selected: true })));
+  expect(screen.getAllByRole("checkbox", { checked: true }).map(box => box.getAttribute("aria-label")))
+    .toEqual([5, 4, 3, 1].map(id => demo.tasks.find(t => t.id === id)!.title));
+  await user.keyboard("{ArrowRight}");
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Bugün 0", selected: true })));
 });
 
 test("the countdown says today when the deadline falls on the current local date", async () => {
@@ -1498,20 +1511,24 @@ test("overdue dates carry the late color in all task views and nearest deadline 
   expect(apply).toHaveBeenCalledWith({ type: "set_task_starred", id: 1, starred: true });
 });
 
-test("all starred tasks stay visible, upcoming expands after three and completed groups fold", async () => {
+test("starred tasks, completions and all upcoming tasks stay accessible on their own tabs", async () => {
   const starred = [1, 3, 4, 5, 6, 7];
   snapshot.mockResolvedValue({ ...demo, today: { ...emptyGroups, starred },
     tasks: demo.tasks.map(t => ({ ...t, starred: starred.includes(t.id) })), done_today: [2] });
   const user = await home();
   expect(screen.getAllByRole("checkbox", { checked: false })).toHaveLength(6);
-  await user.click(screen.getByRole("button", { name: "Bugün biten 1", expanded: true }));
+  await user.click(screen.getByRole("tab", { name: "Biten 1" }));
+  expect(screen.getByRole("checkbox", { checked: true })).toBeTruthy();
+  expect(screen.queryByRole("checkbox", { checked: false })).toBeNull();
+  await user.click(screen.getByRole("tab", { name: "Bugün 6" }));
   expect(screen.queryByRole("checkbox", { checked: true })).toBeNull();
-  expect(screen.getByRole("button", { name: "Bugün biten 1", expanded: false })).toBeTruthy();
+  expect(screen.getAllByRole("checkbox", { checked: false })).toHaveLength(6);
   cleanup();
   snapshot.mockResolvedValue(demo);
   await home();
   expect(screen.queryByRole("checkbox", { name: "Dil koşullarını incele" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Tümünü göster (4)" }));
+  await user.click(screen.getByRole("tab", { name: "Yaklaşan 4" }));
+  expect(screen.getAllByRole("checkbox", { checked: false })).toHaveLength(4);
   expect(screen.getByRole("checkbox", { name: "Dil koşullarını incele" })).toBeTruthy();
 });
 
@@ -2486,4 +2503,82 @@ test("below 840px the chat covers the project until collapsed and respects dialo
   await user.keyboard("{Escape}");
   expect(document.querySelector(".project-panel[inert]")).toBeNull();
   expect(document.activeElement).toBe(screen.getByText("Paneli kapat"));
+});
+
+test.each([0, 2, 30])("icon menu keeps navigation, focus and distinct area shortcuts with %i areas", async size => {
+  const areas = Array.from({ length: size }, (_, i) => ({ ...demo.areas[0]!, id: i + 1, name: "Alan " + (i + 1) }));
+  snapshot.mockResolvedValue(size ? { ...demo, areas } : { ...demo, areas, tasks: [], projects: [], today: emptyGroups });
+  const user = userEvent.setup();
+  render(<App/>);
+  const toggle = await screen.findByRole("button", { name: "Menüyü daralt", expanded: true });
+  const pages = within(screen.getByRole("navigation", { name: "Ana menü" })).getAllByRole("button");
+  expect(pages).toHaveLength(5);
+  for (const page of pages) expect(page.querySelector("svg")).toBeTruthy();
+  await user.keyboard("{Control>}b{/Control}");
+  expect(screen.getByRole("button", { name: "Menüyü genişlet", expanded: false })).toBe(toggle);
+  expect(document.activeElement).toBe(toggle);
+  expect(screen.getByRole("button", { name: "Ayarlar" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Ara" })).toBeTruthy();
+  const buttons = within(screen.getByRole("navigation", { name: "Alanlar" })).queryAllByRole("button");
+  expect(buttons).toHaveLength(size);
+  expect(new Set(buttons.map(button => button.querySelector("i")!.textContent)).size).toBe(size);
+  if (size) {
+    await user.hover(pages[0]!);
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Bugün · 2");
+    await user.unhover(pages[0]!);
+    act(() => buttons.at(-1)!.focus());
+    await waitFor(() => expect(screen.getByRole("tooltip").textContent).toBe("Alan " + size + " · 0"));
+    await user.keyboard("{Enter}");
+    expect(buttons.at(-1)?.getAttribute("aria-current")).toBe("page");
+  }
+  await user.click(screen.getByRole("button", { name: "Alanları yönet" }));
+  expect(screen.getByRole("dialog", { name: "Alanları yönet" })).toBeTruthy();
+  cleanup();
+  render(<App/>);
+  const saved = await screen.findByRole("button", { name: "Menüyü genişlet", expanded: false });
+  await user.click(saved);
+  expect(document.activeElement).toBe(saved);
+  expect(saved.getAttribute("aria-expanded")).toBe("true");
+});
+
+test("a narrow workspace keeps both panel drafts through a menu toggle", async () => {
+  vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("1150"), addListener() {}, addEventListener() {}, removeEventListener() {} }));
+  localStorage.setItem("pimp.settings", '{"chatOpen":true,"theme":"black"}');
+  const user = await detail();
+  const project = screen.getByPlaceholderText("Görev ekle, Enter'a bas");
+  const chat = screen.getByPlaceholderText("Sor ya da yaptır");
+  await user.type(project, "Task draft");
+  await user.type(chat, "Message draft");
+  await user.keyboard("{Control>}b{/Control}");
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Menüyü genişlet" }));
+  expect(screen.getByDisplayValue("Message draft")).toBe(chat);
+  expect(screen.getByDisplayValue("Task draft")).toBe(project);
+});
+
+test("legacy folds stay on Today only, starring and finishing work from Upcoming", async () => {
+  localStorage.setItem("pimp.settings", '{"folded":["overdue","upcoming","done_today","old"],"language":"en","theme":"dark"}');
+  const user = userEvent.setup();
+  render(<App/>);
+  const folded = await screen.findByRole("button", { name: /Overdue 1/, expanded: false });
+  await user.click(folded);
+  expect(JSON.parse(localStorage.getItem("pimp.settings")!).folded).toEqual([]);
+  await user.click(screen.getByRole("tab", { name: "Upcoming 4" }));
+  const task = demo.tasks.find(t => t.id === 3)!;
+  const starred = { ...demo, tasks: demo.tasks.map(t => t === task ? { ...t, starred: true } : t),
+    today: { ...demo.today, starred: [3], upcoming: [5, 6, 7] } };
+  snapshot.mockResolvedValue(starred);
+  await user.click(screen.getByRole("button", { name: "Star " + task.title + " for today" }));
+  expect(screen.getByRole("tab", { name: "Upcoming 3", selected: true })).toBeTruthy();
+  expect(screen.queryByRole("checkbox", { name: task.title })).toBeNull();
+  await user.click(screen.getByRole("tab", { name: "Today 3" }));
+  expect(screen.getByRole("checkbox", { name: task.title })).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Upcoming 3" }));
+  const next = demo.tasks.find(t => t.id === 5)!;
+  snapshot.mockResolvedValue({ ...starred, today: { ...starred.today, upcoming: [6, 7] }, done_today: [5],
+    tasks: starred.tasks.map(t => t === next ? { ...t, done_at: "2027-01-04T10:00:00Z" } : t) });
+  await user.click(screen.getByRole("checkbox", { name: next.title }));
+  expect(screen.getByRole("tab", { name: "Upcoming 2", selected: true })).toBeTruthy();
+  expect(apply).toHaveBeenLastCalledWith({ type: "set_task_done", id: 5, done: true });
+  await user.click(screen.getByRole("tab", { name: "Done 1" }));
+  expect(screen.getByRole("checkbox", { name: next.title, checked: true })).toBeTruthy();
 });

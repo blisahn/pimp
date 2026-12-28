@@ -6,10 +6,11 @@ import { translateNotifications } from "../i18n/notifications";
 export const views = ["list", "board", "timeline", "calendar"] as const;
 export const themes = ["light", "dark", "black"] as const;
 export const accents = ["indigo", "pink", "blue", "green", "orange"] as const;
-export const groups = ["starred", "overdue", "due_today", "upcoming", "done_today"] as const;
+export const groups = ["starred", "overdue", "due_today"] as const;
 export type Group = typeof groups[number];
 
 export interface Settings {
+  menuCollapsed?: boolean;
   chatOpen?: boolean;
   backend?: ChatBackend;
   open_ai_api?: string;
@@ -29,6 +30,7 @@ export function readSettings(): Settings {
   try {
     const stored = JSON.parse(localStorage.getItem(key) ?? "{}");
     return {
+      menuCollapsed: stored?.menuCollapsed === true,
       chatOpen: stored?.chatOpen === true,
       backend: typeof stored?.backend === "string" && Object.hasOwn(backendNames, stored.backend) ? stored.backend : undefined,
       open_ai_api: typeof stored?.open_ai_api === "string" ? stored.open_ai_api : undefined,

@@ -1,3 +1,4 @@
+import { RailHint } from "@/components/RailHint";
 import { useI18n } from "@/lib/i18n";
 import { useDiscard } from "@/components/forms/useDiscard";
 import { useState } from "react";
@@ -99,9 +100,11 @@ export function Areas({ deleted }: { deleted: (id: Id) => void }) {
     if (next) setOpen(true);
     else discard.guard(close);
   }}>
-    <DialogTrigger asChild>
-      <Button variant="ghost" size="icon" aria-label={t.manageAreas} title={t.manageAreas}><Settings2/></Button>
-    </DialogTrigger>
+    <RailHint label={t.manageAreas}>
+      <DialogTrigger asChild>
+        <Button variant="ghost" size="icon" aria-label={t.manageAreas}><Settings2/></Button>
+      </DialogTrigger>
+    </RailHint>
     <DialogContent className="editor" aria-describedby={undefined} showCloseButton={false}>
       <DialogTitle>{t.manageAreas}</DialogTitle>
       <ul>

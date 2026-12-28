@@ -44,8 +44,32 @@
 .days-left b { font-size: min(84px, 30cqi); line-height: .95; letter-spacing: -.05em; }
 .next-deadline .track { flex: none; height: 9px; background: var(--hero-track); }
 .next-deadline .track > span { background: var(--progress-fill, var(--hero-highlight)); transition: width .25s; }
-.today { position: relative; grid-area: 1 / 2 / 3 / 3; }
-.today header { margin-bottom: 6px; }
+.today { position: relative; display: flex; flex-direction: column; min-height: 0; container-type: inline-size; grid-area: 1 / 2 / 3 / 3; }
+.today header { margin-bottom: 10px; min-height: 56px; }
+.task-tabs {
+  position: relative; display: grid; grid-template-columns: repeat(3, 1fr);
+  border-bottom: 1px solid var(--border); margin-bottom: 6px;
+}
+.task-tabs::after {
+  content: ""; position: absolute; bottom: -1px; width: 33.333%; height: 2px;
+  background: var(--primary); border-radius: 2px; transition: transform 180ms ease-in-out;
+}
+.task-tabs:has(:nth-child(2)[aria-selected=true])::after { transform: translateX(100%); }
+.task-tabs:has(:nth-child(3)[aria-selected=true])::after { transform: translateX(200%); }
+.task-tabs button {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px;
+  padding: 9px 0; color: var(--muted-foreground); font-size: 13px; font-weight: 550;
+}
+.task-tabs button:hover { color: var(--foreground); }
+.task-tabs [aria-selected=true] { color: var(--primary); }
+.task-tabs span { padding-inline: 6px; background: var(--muted); border-radius: 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.task-tabs [aria-selected=true] span { background: var(--primary); color: var(--primary-foreground); }
+.today [role=tabpanel] {
+  position: relative; flex: 1 1 0px; contain: size; overflow: auto; overflow-anchor: none;
+  padding: 0 6px 6px; margin-inline: -6px; scrollbar-width: thin;
+}
+.task-empty { display: grid; place-items: center; align-content: center; height: 100%; gap: 12px; text-align: center; padding: 24px; }
+.today [role=tabpanel] > .today-task:first-child { border-color: transparent; }
 .today .today-task {
   border-top: 1px solid var(--task-divider);
   min-height: 38px;
@@ -83,5 +107,5 @@
 
 @container (width < 635px) {
   .today-tiles { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
-  .today { grid-area: auto; }
+  .today-tiles > .today { grid-area: auto; height: clamp(360px, 64vh, 570px); }
 }

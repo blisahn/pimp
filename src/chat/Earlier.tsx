@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Ellipsis, Plus } from "lucide-react";
 import { useApp, reportError } from "@/lib/state";
 import { useI18n } from "@/lib/i18n";
@@ -44,6 +44,27 @@ export const Earlier = memo(function Earlier({ page, current, select, deleted, r
   const [folded, setFolded] = useState(new Set<string | null>());
   const [now, setNow] = useState(Date.now);
   const list = useRef<HTMLDivElement>(null);
+  const positions = useRef<Map<string, { top: number; title: string }> | null>(null);
+  // Measure only on list changes. Keep animation work out of token and draft updates.
+  useLayoutEffect(() => {
+    const container = list.current;
+    if (!items || !container || !container.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const next = new Map<string, { top: number; title: string }>();
+    const start = container.scrollTop;
+    const end = start + container.clientHeight;
+    for (const row of container.querySelectorAll<HTMLElement>(".chat-row")) {
+      const { chatId: id, title } = row.dataset;
+      const top = row.offsetTop;
+      next.set(id!, { top, title: title! });
+      if (top > end || top + row.offsetHeight < start || !positions.current) continue;
+      const old = positions.current.get(id!);
+      if (old?.top === top && old.title === title) continue;
+      const y = old ? Math.max(-64, Math.min(64, old.top - top)) : -6;
+      row.animate([{ opacity: old?.title === title ? 1 : 0, transform: "translateY(" + y + "px)" },
+        { opacity: 1, transform: "none" }], { duration: 160, easing: "ease-out" });
+    }
+    positions.current = next;
+  }, [items, folded]);
   const format = useMemo(() => new Intl.RelativeTimeFormat(language, { numeric: "auto", style: "short" }), [language]);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60000);
@@ -81,6 +102,14 @@ export const Earlier = memo(function Earlier({ page, current, select, deleted, r
         const result = await client.chatDelete(item.id);
         setRemaining(result.remaining_programs);
         deleted(item.id);
+        setConfirm(undefined);
+        const row = Array.from(list.current?.querySelectorAll<HTMLElement>(".chat-row") ?? [])
+          .find(el => el.dataset.chatId === item.id);
+        if (row?.animate && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          await row.animate({ opacity: [1, 0], transform: ["none", "translateX(-8px)"] },
+            { duration: 120, easing: "ease-in", fill: "forwards" }).finished.catch(() => {});
+        }
+        setItems(items => items?.filter(entry => entry.id !== item.id));
       }
       refresh(n => n + 1);
       setConfirm(undefined);
@@ -106,15 +135,15 @@ export const Earlier = memo(function Earlier({ page, current, select, deleted, r
   const label = w("Sohbetlerde ara", "Search chats");
   return <section className="chat-list flex min-h-0 flex-col gap-2 p-3" aria-label={w("Önceki sohbetler", "Earlier chats")}>
     {page && <>
-      <h1 className="mb-2">{t.pages.chat}</h1>
-      <Button disabled={disabled || busy} onClick={() => select()}><Plus/>{newChat}</Button>
+      <h1 className="sr-only">{t.pages.chat}</h1>
+      <Button variant="ghost" disabled={disabled || busy} onClick={() => select()}><Plus/>{newChat}</Button>
     </>}
     <Input placeholder={label} aria-label={label} value={query} onKeyDown={e => move(e)}
       onChange={e => setQuery(e.target.value)}/>
     {!!remaining.length && <p role="alert">{w("Kopya silinemedi", "Could not delete copy")} · {remaining.map(b => names[b]).join(", ")}</p>}
-    <div ref={list} className="min-h-0 overflow-auto text-sm">
+    <div ref={list} className="relative min-h-0 overflow-auto text-sm">
       {failed ? <Button variant="outline" onClick={() => refresh(n => n + 1)}>{t.operationFailed} · {t.retry}</Button>
-        : !items ? <p role="status">{t.loading}</p> : !items.length && (query ? t.noResults : w("Önceki sohbet yok.", "No previous chats."))}
+        : !items ? <p role="status" className="chat-list-loading">{t.loading}</p> : !items.length && (query ? t.noResults : w("Önceki sohbet yok.", "No previous chats."))}
       {!failed && groups.map(([project, rows]) => {
         const expanded = !folded.has(project);
         return <section key={JSON.stringify(project)}>
@@ -135,7 +164,7 @@ export const Earlier = memo(function Earlier({ page, current, select, deleted, r
             const trigger = <button className="rounded-md p-1.5 hover:bg-accent" disabled={running || busy || disabled}
               aria-label={w("Sohbet menüsü", "Chat menu") + " · " + title} aria-haspopup="menu"
               onClick={() => setMenu(id)}><Ellipsis size={16}/></button>;
-            return <div key={id} className="chat-row flex items-center rounded-lg pr-1 hover:bg-muted">
+            return <div key={id} data-chat-id={id} data-title={title} className="chat-row flex items-center rounded-lg pr-1 hover:bg-muted">
               <button className="chat-item min-w-0 flex-1 p-2 text-left" aria-current={current === id || undefined}
                 aria-disabled={disabled || busy} onKeyDown={e => move(e, item)}
                 onClick={() => { if (!disabled && !busy) select(id); }} title={title}>
