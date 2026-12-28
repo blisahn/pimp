@@ -18,8 +18,11 @@ could do more than work on projects.
   cannot be limited this way, the chat does not start.
 - The API loop starts `pimp-mcp` as an MCP client too, so the tools are described once.
 - Writes go through `pimp-mcp`, so rules, history and undo stay as in ADR 0019.
-- The conversation is kept in memory until the user starts a new one or closes the app. It is in neither the
-  database nor its backups.
+- A conversation keeps its context, whichever way is used, also after the app was closed. With an API key the app
+  sends the earlier messages and tool results again each time; an installed program continues its own session.
+  When a conversation outgrows the model's limit, its oldest part is summarized and the chat says so.
+- Conversations are saved on this computer in a file of their own, outside the database and its backups. The user
+  can open an earlier one, delete one or start a new one. A new one knows nothing of the others.
 - The chat code lives in its own crate; the core stays free of processes and networks.
 
 ## Consequences
@@ -31,3 +34,6 @@ could do more than work on projects.
   use on this computer; check both again before giving the app to anyone else.
 - Codex keeps a few built-in tools that cannot be removed, such as file edits; its read-only sandbox blocks them.
 - An update of either program can change its options or output, so both need a test with the real program.
+- Long conversations cost more with an API key, because the earlier messages are sent again.
+- Saved conversations hold project details in plain text, like the database. An installed program also keeps its own
+  copy of a session; deleting a conversation must remove that copy too, or say that it could not.
