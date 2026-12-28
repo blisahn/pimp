@@ -79,8 +79,7 @@
   margin-inline: -14px; padding-inline: 15px; background: var(--muted);
   color: var(--muted-foreground); border-radius: 16px 16px 0 0; border-bottom: 1px solid var(--border); font-size: 13px;
 }
-.chat-project span { padding-left: 8px; }
-.chat-project select { min-width: 0; text-overflow: ellipsis; }
+.chat-project > span { padding-left: 8px; }
 .chat-page textarea { height: clamp(42px, 8vh, 72px); padding: 4px; font-size: 15px; }
 .chat-wait, .chat-end { position: absolute; left: 50%; translate: -50%; z-index: 1; }
 .chat-wait { top: 10px; border-radius: 16px; background: var(--muted); padding: 4px 10px; }
@@ -112,13 +111,12 @@
 .chat small { color: var(--muted-foreground); }
 /* The box around the input shows its focus. */
 .chat textarea:focus-visible { outline: none !important; }
-.chat select {
-  appearance: none;
-  padding: 4px 22px 4px 8px;
-  color: var(--muted-foreground);
-  background: no-repeat right 6px center / 12px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8f98' stroke-width='2.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-}
-.chat select:hover { color: var(--foreground); background-color: var(--muted); }
+.chat .chat-select { min-width: 0; max-width: 100%; border-color: transparent; background: transparent; color: var(--muted-foreground); font-size: inherit; }
+.chat .chat-select:is(:hover, [data-state=open]) { color: var(--foreground); background: var(--accent); }
+.chat-options { min-width: 180px; max-width: min(360px, calc(100vw - 24px)); }
+.chat-options [data-slot=select-item] { padding-block: 6px; padding-left: 8px; }
+/* The highlighted row already shows where the keyboard is. */
+.chat-options [data-slot=select-item]:is(:focus, [data-highlighted]) { outline: none; background: var(--filter-selected); }
 .chat [role=log] { position: relative; overflow-anchor: none; overscroll-behavior: contain; }
 .chat-answer { line-height: 1.6; min-width: 0; overflow: auto; }
 .chat-answer > * + * { margin-top: 8px; }

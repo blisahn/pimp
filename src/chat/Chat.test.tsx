@@ -14,6 +14,8 @@ vi.mock("@/lib/api", () => ({ loadApi: vi.fn() }));
 let api: Api;
 let saved: Conversation;
 beforeEach(async () => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  HTMLElement.prototype.hasPointerCapture = () => false;
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, addEventListener() {}, removeEventListener() {} }));
   api = {
@@ -79,7 +81,8 @@ test("shortcut, composition, streaming corrections, closed drafts, stop, retry a
   expect(screen.getByDisplayValue("Draft")).toBeTruthy();
   click("Durdur");
   await screen.findByText(failures.cancelled[0]);
-  fireEvent.change(screen.getByLabelText("Asistan"), { target: { value: "claude" } });
+  await userEvent.click(screen.getByLabelText("Asistan"));
+  await userEvent.click(screen.getByRole("option", { name: "Claude Code" }));
   click("Tekrar dene");
   expect(api.chatSend).toHaveBeenLastCalledWith(expect.objectContaining({ backend: "claude", text: "Question" }), expect.anything());
 });
@@ -125,11 +128,22 @@ test("closing settings discards an unfinished API key", async () => {
   expect(JSON.stringify(localStorage)).not.toContain("unfinished-key");
 });
 
+test("the assistant list opens Settings by keyboard without choosing it", async () => {
+  await start();
+  const list = screen.getByLabelText("Asistan");
+  const chosen = list.textContent;
+  list.focus();
+  await userEvent.keyboard("{Enter}{End}{Enter}");
+  const dialog = await screen.findByRole("dialog", { name: "Ayarlar" });
+  await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+  expect(list.textContent).toBe(chosen);
+});
+
 test("no automatic paid selection and no retained password", async () => {
   api.chatStatus = async b => b === "codex" || b === "claude" ? { type: "not_installed" } : { type: "api_ready" };
   const set = vi.spyOn(api, "chatSetKey");
   await start();
-  expect((screen.getByLabelText("Asistan") as HTMLSelectElement).value).toBe("");
+  expect(screen.getByLabelText("Asistan").textContent).toBe("Asistan seç");
   fireEvent.click(document.querySelector(".settings-trigger")!);
   await userEvent.click(screen.getByRole("tab", { name: "API anahtarları" }));
   const editor = (await screen.findByText("OpenAI API", { selector: "strong" })).parentElement!.parentElement!;
@@ -599,13 +613,15 @@ test("the project picker sets the first context and later chats default to Gener
   await start();
   click("Sohbet");
   const project = screen.getByLabelText("Proje");
-  expect(project).toHaveProperty("value", "");
-  fireEvent.change(project, { target: { value: "1" } });
+  expect(project.textContent).toBe("Genel");
+  await userEvent.click(project);
+  await userEvent.click(screen.getByRole("option", { name: "Veri Bilimi" }));
+  expect(project.textContent).toBe("Veri Bilimi");
   click("Sırada ne var?");
   await within(screen.getByRole("log")).findByText("Geri al");
   expect(api.chatSend).toHaveBeenCalledWith(expect.objectContaining({ context: "Veri Bilimi" }), expect.anything());
   click("Yeni sohbet");
-  expect(screen.getByLabelText("Proje")).toHaveProperty("value", "");
+  expect(screen.getByLabelText("Proje").textContent).toBe("Genel");
 });
 
 test("browse, rename, search and delete the current chat by keyboard", async () => {
@@ -729,7 +745,7 @@ test("500 summaries need no conversation reads and share a single menu", async (
   expect(api.chatOpen).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("Ask or request a change"), { target: { value: "Draft" } });
   expect(api.chatList).toHaveBeenCalledTimes(1);
-  expect(screen.getByText("General", { selector: "span" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "General", expanded: true })).toBeTruthy();
 });
 
 test("page switches keep the log until ready, restore each reading position and draft, and never replay old entries", async () => {
@@ -778,7 +794,7 @@ test("the first page turn keeps the composer and follows new content until the r
   const log = screen.getByRole("log");
   Object.defineProperties(log, { scrollHeight: { value: 1900 }, clientHeight: { value: 400 } });
   const composer = input.closest(".chat-compose");
-  expect(composer?.querySelector("select")).toBe(screen.getByLabelText("Proje"));
+  expect(composer?.contains(screen.getByLabelText("Proje"))).toBe(true);
   expect(log.querySelector(".brand-mark")).toBeTruthy();
   fireEvent.change(input, { target: { value: "Hello" } });
   fireEvent.keyDown(input, { key: "Enter" });

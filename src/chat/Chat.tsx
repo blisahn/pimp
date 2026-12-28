@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Folder, History, LoaderCircle, PanelRight, Plus, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { labelColor } from "@/components/common";
 import type { ChatMessage } from "@/lib/chat";
 import type { Id, Project } from "@/lib/model";
@@ -48,11 +49,11 @@ export function Chat({ options, project, open, page, covered }: {
     const timer = setTimeout(() => setSlow(true), 180);
     return () => clearTimeout(timer);
   }, [loading]);
-  const [choice, setChoice] = useState("");
+  const [choice, setChoice] = useState("general");
   const input = useRef<HTMLTextAreaElement>(null);
   const choose = useCallback((next?: string) => {
     void select(next);
-    if (!next) setChoice("");
+    if (!next) setChoice("general");
     showEarlier(false);
     if (page && !next) input.current?.focus();
   }, [select, page]);
@@ -211,11 +212,14 @@ export function Chat({ options, project, open, page, covered }: {
             {w("Başka bir sohbette yanıt hazırlanıyor.", "Waiting for a reply in another chat.")}</p>}
           {page && <div className="chat-project">
             <Folder size={15}/>
-            {welcome ? <select className="max-w-full justify-self-start rounded-lg" aria-label={w("Proje", "Project")}
-              value={choice} onChange={e => setChoice(e.target.value)}>
-              <option value="">{w("Genel", "General")}</option>
-              {snapshot.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select> : <span className="truncate">{messages[0]?.context ?? w("Genel", "General")}</span>}
+            {welcome ? <Select value={context ? choice : "general"} onValueChange={setChoice}>
+              <SelectTrigger size="sm" className="chat-select" aria-label={w("Proje", "Project")}><SelectValue/></SelectTrigger>
+              <SelectContent align="start" sideOffset={6} className="chat-options">
+                <SelectItem value="general">{w("Genel", "General")}</SelectItem>
+                {!!snapshot.projects.length && <SelectSeparator/>}
+                {snapshot.projects.map(p => <SelectItem key={p.id} value={String(p.id)}>{p.name}</SelectItem>)}
+              </SelectContent>
+            </Select> : <span className="truncate">{messages[0]?.context ?? w("Genel", "General")}</span>}
           </div>}
           {!page && context && <button className="flex max-w-full min-w-0 items-center gap-2 justify-self-start rounded-full bg-muted px-2 py-1"
             aria-label={w("Projeyi kaldır", "Remove project") + " " + context.name} onClick={() => remove(true)}>
@@ -231,17 +235,22 @@ export function Chat({ options, project, open, page, covered }: {
               }
             }}/>
           <div className="flex items-center gap-2">
-            <select className="min-w-0 rounded-lg" aria-label={w("Asistan", "Assistant")}
-              value={backend ?? ""} onChange={e => {
-                const choice = backends.find(b => b === e.target.value);
-                if (choice) update({ backend: choice });
-                else configure();
-              }}>
-              {!backend && <option value="" disabled>{w("Asistan seç", "Choose assistant")}</option>}
-              {backends.filter(b => b === backend || (ready(status[b]) && !options.saving[b])).map(b =>
-                <option key={b} value={b}>{names[b]}{b.endsWith("_api") && w(" · ücretli", " · billed")}</option>)}
-              <option value="settings">{t.settings}…</option>
-            </select>
+            <Select value={backend ?? ""} onValueChange={value => {
+              const choice = backends.find(b => b === value);
+              if (choice) update({ backend: choice });
+              // Let the list release the focus before the window takes it.
+              else if (value) setTimeout(configure);
+            }}>
+              <SelectTrigger size="sm" className="chat-select" aria-label={w("Asistan", "Assistant")}>
+                <SelectValue placeholder={w("Asistan seç", "Choose assistant")}/>
+              </SelectTrigger>
+              <SelectContent side="top" align="start" sideOffset={6} className="chat-options">
+                {backends.filter(b => b === backend || (ready(status[b]) && !options.saving[b])).map(b =>
+                  <SelectItem key={b} value={b}>{names[b]}{b.endsWith("_api") && w(" · ücretli", " · billed")}</SelectItem>)}
+                <SelectSeparator className="first:hidden"/>
+                <SelectItem value="settings">{t.settings}…</SelectItem>
+              </SelectContent>
+            </Select>
             {changingKey || (checking && !(backend && ready(status[backend]))) ? <small>{w("Kontrol ediliyor…", "Checking…")}</small> :
               (!backend || !ready(status[backend])) && <Button size="sm" variant="ghost" onClick={configure}>{t.settings}</Button>}
             <Button size="icon" className="ml-auto rounded-full" disabled={!following && (busy || changingKey || !draft.trim())}
