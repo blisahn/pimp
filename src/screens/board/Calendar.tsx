@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { motion } from "motion/react";
 import { Button } from "@/components/ui/button";
-import { labelColor } from "@/components/common";
+import { labelDecoration } from "@/components/common";
 import { useApp } from "@/lib/state";
 import type { Id, Project } from "@/lib/model";
 import { projectFieldValues } from "@/lib/fields";
@@ -112,7 +112,7 @@ export function Calendar({ projects, open, panelOpen }: { panelOpen: boolean; pr
           if (selected === d.id && month === deadlineDay(d).slice(0, 7)) {
             grid.current?.querySelector<HTMLButtonElement>('[data-selected=true]')?.focus();
           } else go(deadlineDay(d), d.id);
-        }} style={{ borderLeftColor: labelColor(projectFieldValues(areas.find(a => a.id === p.area_id)!, p).colorLabel) }}>
+        }} style={{ borderLeftColor: labelDecoration(projectFieldValues(areas.find(a => a.id === p.area_id)!, p).colorLabel) }}>
         <strong>{p.name}</strong><span>{d.label}</span>
         <span>{dates.date(deadlineDay(d))} {eventTime(d).slice(0, 5)} · {d.days_left ? t.daysLeft(d.days_left) : t.today}</span>
       </button>)}

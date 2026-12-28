@@ -52,6 +52,10 @@ export function labelColor(name = "") {
   return `var(--label-${index})`;
 }
 
+export function labelDecoration(name?: string) {
+  return `var(--label-decoration, ${labelColor(name)})`;
+}
+
 export function ColorLabel({ name }: { name?: string }) {
   if (!name?.trim()) return null;
   return <span className="color-label" title={name}>

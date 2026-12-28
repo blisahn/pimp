@@ -167,7 +167,7 @@ function Interface() {
   const { t } = useI18n();
   const { settings } = useSettings();
   return <MotionConfig reducedMotion="user" transition={{ duration: 0.19, ease: "easeOut" }}>
-    <Toaster theme={settings.theme} position="bottom-right" containerAriaLabel={t.notifications}/>
+    <Toaster theme={settings.theme === "black" ? "dark" : settings.theme} position="bottom-right" containerAriaLabel={t.notifications}/>
     <Provider><Shell/></Provider>
   </MotionConfig>;
 }

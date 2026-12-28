@@ -5,14 +5,15 @@
   align-items: center;
   gap: 18px;
   background: var(--hero);
+  border: var(--summary-border, 0);
   color: var(--hero-text);
-  border-radius: 18px;
+  border-radius: var(--panel-radius, 18px);
   padding: 18px 22px;
   margin-bottom: 8px;
 }
 .document-summary .completion-ring {
   --surface: var(--hero);
-  --fill: var(--hero-highlight);
+  --fill: var(--progress-fill, var(--hero-highlight));
   --on-fill: #17181d;
   --rest: var(--hero-track);
   width: 78px;
@@ -27,7 +28,7 @@
 .document small { display: block; margin-top: 2px; }
 .document-meta, .document-labels { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .document-meta { margin-top: 4px; font-size: 13px; color: var(--muted-foreground); gap: 4px 10px; }
-.document-labels i { width: 9px; height: 9px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--muted-foreground); }
+.document-labels i { width: var(--label-dot-size, 9px); height: var(--label-dot-size, 9px); border-radius: var(--label-dot-radius, 3px); box-shadow: inset 0 0 0 1px var(--muted-foreground); }
 .first-date { font-weight: 600; text-align: right; }
 .first-date small { font-weight: 450; }
 .requirement {

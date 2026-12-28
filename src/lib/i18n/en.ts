@@ -154,6 +154,7 @@ export const en = {
   tasksCompleted: "Tasks completed",
   theme: "Theme",
   accentColor: "Accent color",
+  accentDisabledInBlack: "Accent colors are unavailable in the Black theme.",
   accents: { indigo: "Indigo", pink: "Pink", blue: "Blue", green: "Green", orange: "Orange" },
   time: "Time",
   timeMissing: "no time set",
@@ -184,6 +185,7 @@ export const en = {
   themes: {
     light: "Light",
     dark: "Dark",
+    black: "Black",
   },
   pages: {
     today: "Today",

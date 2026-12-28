@@ -153,6 +153,7 @@ export const tr = {
   tasksCompleted: "Tamamlanan görevler",
   theme: "Tema",
   accentColor: "Vurgu rengi",
+  accentDisabledInBlack: "Siyah temada vurgu rengi kullanılmaz.",
   accents: { indigo: "Mor", pink: "Pembe", blue: "Mavi", green: "Yeşil", orange: "Turuncu" },
   time: "Saat",
   timeMissing: "saat belirtilmemiş",
@@ -183,6 +184,7 @@ export const tr = {
   themes: {
     light: "Açık",
     dark: "Koyu",
+    black: "Siyah",
   },
   pages: {
     today: "Bugün",

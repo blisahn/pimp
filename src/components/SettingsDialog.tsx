@@ -1,7 +1,7 @@
 import { useI18n } from "@/lib/i18n";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Settings } from "lucide-react";
-import { accents, useSettings } from "@/lib/settings";
+import { accents, themes, useSettings } from "@/lib/settings";
 import { useApp } from "@/lib/state";
 import { Backups } from "./Backups";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
@@ -11,27 +11,31 @@ export function SettingsDialog({ onRestored }: { onRestored: () => void }) {
   const { settings, update } = useSettings();
   const { snapshot, loading, backupStatus, restoreBackup } = useApp();
   const [open, setOpen] = useState(false);
+  const accentHint = useId();
+  const black = settings.theme === "black";
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger className="settings-trigger"><Settings size={18}/>{t.settings}</DialogTrigger>
     <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
       <DialogTitle>{t.settings}</DialogTitle>
       <fieldset className="flex gap-6">
         <legend className="mb-2 font-medium">{t.theme}</legend>
-        {(["light", "dark"] as const).map(theme =>
+        {themes.map(theme =>
           <label key={theme} className="flex cursor-pointer items-center gap-2 py-2">
             <input type="radio" name="theme" value={theme} checked={settings.theme === theme}
               onChange={() => update({ theme })}/>{t.themes[theme]}
           </label>)}
       </fieldset>
-      <fieldset className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
+      <fieldset className="flex min-w-0 flex-wrap gap-x-4 gap-y-1" disabled={black}
+        aria-describedby={black ? accentHint : undefined}>
         <legend className="mb-2 font-medium">{t.accentColor}</legend>
         {accents.map(accent =>
-          <label key={accent} className="flex cursor-pointer items-center gap-2 whitespace-nowrap py-1">
+          <label key={accent} className="flex cursor-pointer items-center gap-2 whitespace-nowrap py-1 has-[:disabled]:cursor-default has-[:disabled]:text-muted-foreground">
             <input type="radio" name="accent" value={accent} checked={settings.accent === accent}
               onChange={() => update({ accent })}/>
             <span className="accent-swatch" data-swatch={accent} aria-hidden="true"/>
             {t.accents[accent]}
           </label>)}
+        {black && <p id={accentHint} className="w-full text-sm text-muted-foreground">{t.accentDisabledInBlack}</p>}
       </fieldset>
       <fieldset className="flex gap-6">
         <legend className="mb-2 font-medium">{t.language}</legend>

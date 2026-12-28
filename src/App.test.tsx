@@ -35,7 +35,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   localStorage.removeItem("pimp.settings");
-  document.documentElement.classList.remove("dark");
+  document.documentElement.classList.remove("dark", "black");
   delete document.documentElement.dataset.accent;
   cleanup();
   vi.useRealTimers();
@@ -974,16 +974,53 @@ test("keyboard settings apply the theme immediately and retain it across mounts"
   expect(root.classList.contains("dark")).toBe(true);
   await user.keyboard("{Escape}");
   cleanup();
-  root.classList.remove("dark");
+  root.classList.remove("dark", "black");
   await home();
   expect(root.classList.contains("dark")).toBe(true);
 });
 
+test("black persists and disables accent controls while keeping the stored accent", async () => {
+  localStorage.setItem("pimp.settings", '{"accent":"pink"}');
+  const user = await home();
+  const root = document.documentElement;
+  await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  screen.getByRole("radio", { name: "Koyu" }).focus();
+  await user.keyboard("{ArrowRight}");
+  expect(screen.getByRole("radio", { name: "Siyah", checked: true })).toBeTruthy();
+  expect(root.classList.contains("dark")).toBe(true);
+  expect(root.classList.contains("black")).toBe(true);
+  const blue = screen.getByRole("radio", { name: "Mavi" });
+  expect(blue.matches(":disabled")).toBe(true);
+  expect(screen.getByText("Siyah temada vurgu rengi kullanılmaz.")).toBeTruthy();
+  await user.click(blue);
+  expect(JSON.parse(localStorage.getItem("pimp.settings")!)).toMatchObject({ theme: "black", accent: "pink" });
+
+  await user.click(screen.getByRole("radio", { name: "English" }));
+  cleanup();
+  root.classList.remove("dark", "black");
+  render(<App/>);
+  await user.click(await screen.findByRole("button", { name: "Settings" }));
+  expect(root.classList.contains("dark")).toBe(true);
+  expect(root.classList.contains("black")).toBe(true);
+  expect(screen.getByRole("radio", { name: "Black", checked: true })).toBeTruthy();
+  expect(screen.getByText("Accent colors are unavailable in the Black theme.")).toBeTruthy();
+
+  await user.click(screen.getByRole("radio", { name: "Dark" }));
+  expect(root.classList.contains("dark")).toBe(true);
+  expect(root.classList.contains("black")).toBe(false);
+  expect(screen.getByRole("radio", { name: "Pink", checked: true }).matches(":disabled")).toBe(false);
+  expect(root.dataset.accent).toBe("pink");
+  await user.click(screen.getByRole("radio", { name: "Light" }));
+  expect(root.classList.contains("dark")).toBe(false);
+  expect(root.classList.contains("black")).toBe(false);
+});
+
 test.each(["{", "null", '{"theme":"unknown"}'])("ignores malformed settings %s", async stored => {
   localStorage.setItem("pimp.settings", stored);
-  document.documentElement.classList.add("dark");
+  document.documentElement.classList.add("dark", "black");
   await home();
   expect(document.documentElement.classList.contains("dark")).toBe(false);
+  expect(document.documentElement.classList.contains("black")).toBe(false);
 });
 
 test("theme remains usable without storage", async () => {

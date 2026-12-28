@@ -1,7 +1,7 @@
 import { useI18n } from "@/lib/i18n";
 import { useRef, useState } from "react";
 import { ListChecks } from "lucide-react";
-import { ColorLabel, labelColor, DeadlineText, Progress, StagePill, Status, statuses } from "@/components/common";
+import { ColorLabel, labelDecoration, DeadlineText, Progress, StagePill, Status, statuses } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { projectFieldValues } from "@/lib/fields";
@@ -27,7 +27,7 @@ function EventButton({ entry, selected, open, lines }: Options & { entry: Entry;
   const area = snapshot.areas.find(a => a.id === p.area_id)!;
   const { stages } = area;
   const { colorLabel, subtitle } = projectFieldValues(area, p);
-  const color = labelColor(colorLabel);
+  const color = labelDecoration(colorLabel);
   const stage = stages.find(s => s.id === p.stage_id);
   const Icon = statuses[p.health];
   const health = t.health[p.health];
@@ -38,7 +38,7 @@ function EventButton({ entry, selected, open, lines }: Options & { entry: Entry;
       backgroundColor: `color-mix(in srgb, ${color} 15%, var(--card))` }}
       data-event={d.id} data-verified={d.verified} data-done={p.health === "done"} data-selected={selected === d.id}
       aria-label={label} title={label}>
-      <span><Icon size={13}/><span className="truncate">{p.name}</span>{time && lines < 3 && <time>{time}</time>}</span>
+      <span><Icon size={13} data-health={p.health}/><span className="truncate">{p.name}</span>{time && lines < 3 && <time>{time}</time>}</span>
       {lines === 3 && <span className="detail-line"><span className="truncate">{stage?.name}</span></span>}
       {lines > 1 && <span className="detail-line">
         {lines === 3 && time ? <time>{time}</time> : <span className="truncate">{lines === 2 ? stage?.name : d.label}</span>}

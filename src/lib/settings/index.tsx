@@ -3,6 +3,7 @@ import { getMessages, type Language } from "../i18n/messages";
 import { translateNotifications } from "../i18n/notifications";
 
 export const views = ["list", "board", "timeline", "calendar"] as const;
+export const themes = ["light", "dark", "black"] as const;
 export const accents = ["indigo", "pink", "blue", "green", "orange"] as const;
 export const groups = ["starred", "overdue", "due_today", "upcoming", "done_today"] as const;
 export type Group = typeof groups[number];
@@ -12,7 +13,7 @@ export interface Settings {
   folded: Group[];
   view: typeof views[number];
   hideDone: boolean;
-  theme: "light" | "dark";
+  theme: typeof themes[number];
   accent: typeof accents[number];
 }
 
@@ -25,7 +26,7 @@ export function readSettings(): Settings {
     return {
       language: stored?.language === "en" ? "en" : defaults.language,
       folded: Array.isArray(stored?.folded) ? groups.filter(group => stored.folded.includes(group)) : [],
-      theme: stored?.theme === "dark" ? "dark" : defaults.theme,
+      theme: themes.find(theme => theme === stored?.theme) ?? defaults.theme,
       accent: accents.find(accent => accent === stored?.accent) ?? defaults.accent,
       view: views.find(view => view === stored?.view) ?? defaults.view,
       hideDone: stored?.hideDone === true,
@@ -36,7 +37,8 @@ export function readSettings(): Settings {
 }
 
 export function applyTheme(theme: Settings["theme"]) {
-  document.documentElement.classList.toggle("dark", theme === "dark");
+  document.documentElement.classList.toggle("dark", theme !== "light");
+  document.documentElement.classList.toggle("black", theme === "black");
 }
 
 export function applyAccent(accent: Settings["accent"]) {

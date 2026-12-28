@@ -1,6 +1,6 @@
 import { useI18n } from "@/lib/i18n";
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { labelColor } from "@/components/common";
+import { labelDecoration } from "@/components/common";
 import { deadlineDay } from "@/lib/deadlines";
 import { projectFieldValues } from "@/lib/fields";
 import type { Deadline, Id, Project } from "@/lib/model";
@@ -69,7 +69,7 @@ export function Timeline({ projects, open }: { projects: Project[]; open: (id: I
         {!dated && <h2>{t.undated}</h2>}
         {group.map(p => {
           const area = areas.find(a => a.id === p.area_id)!;
-          const color = labelColor(projectFieldValues(area, p).colorLabel);
+          const color = labelDecoration(projectFieldValues(area, p).colorLabel);
           const deadlines = p.deadlines;
           // The core supplies the countdown and orders deadlines by local day and instant.
           const next = deadlines.find(d => !d.passed && d.days_left === p.days_left) ?? deadlines.at(-1);

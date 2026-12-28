@@ -55,7 +55,7 @@ A stage can be marked closed (Submitted, Decided). Project health, first match w
 4. **Project panel.** Opens beside any page. Edit tasks, deadlines, links, notes and the waiting note.
    Add a task by typing its name, and change the stage in place.
 5. **Search.** Ctrl+K finds a project, task or page from anywhere.
-6. **Settings.** At the bottom of the side panel: language, light or dark theme, accent color (ADR 0014),
+6. **Settings.** At the bottom of the side panel: language, light, dark or black theme, accent color for light and dark (ADR 0014),
    and backups: the last one, and restoring an earlier day (ADR 0016).
 7. **Assistants.** ChatGPT, Codex and Claude Code can read, add and change data through `pimp-mcp`, never delete.
    Their changes are listed and can be undone one by one (ADR 0019).

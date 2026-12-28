@@ -87,7 +87,7 @@ function Week() {
         const day = shift(today, index - 6);
         const label = t.completedOn(dates.date(day), t.taskCount(count));
         return <span key={day} role="img" aria-label={label} title={label}>
-          <i style={{ height: count ? `calc((100% - 23px) * ${.2 + .8 * count / max})` : 5, background: count ? "var(--primary)" : "var(--border)" }}/>
+          <i style={{ height: count ? `calc((100% - 23px) * ${.2 + .8 * count / max})` : 5, background: count ? "var(--progress-fill, var(--primary))" : "var(--border)" }}/>
           {dates.shortWeekday(day)}
         </span>;
       })}
