@@ -16,6 +16,12 @@ pub enum Error {
     LastStage,
     #[error("This was changed since, so it cannot be undone.")]
     ChangedSince,
+    #[error("The data changed since it was read. Read it again before saving.")]
+    Stale,
+    #[error("The database was restored. Read it again before making changes.")]
+    Restored,
+    #[error("The request was cancelled.")]
+    Cancelled,
     #[error("The database is busy. Try again.")]
     Busy,
     #[error("There is no database yet. Open the Projelerim app once.")]
@@ -55,6 +61,9 @@ impl Error {
             Self::LastStage => "last_stage",
             Self::BackupOperation(_) => "backup",
             Self::ChangedSince => "changed_since",
+            Self::Stale => "stale",
+            Self::Restored => "restored",
+            Self::Cancelled => "cancelled",
             Self::Busy => "busy",
             Self::Storage(_)
             | Self::File(_)

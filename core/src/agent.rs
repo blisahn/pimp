@@ -2,9 +2,10 @@
 
 use crate::{
     Error, Result, Store,
+    backup::DailyBackups,
     history::{self, Item, State},
     model::{Action, FieldValue, Id, Priority, Snapshot, TaskLink},
-    store::apply,
+    store::{apply, field_area, stage_area},
 };
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
@@ -58,6 +59,8 @@ pub struct TaskPatch {
     /// Due date (YYYY-MM-DD). Absent or null stays unchanged.
     pub due: Option<NaiveDate>,
     /// Set true to remove the due date.
+    #[serde(deserialize_with = "flag")]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<bool>"))]
     pub clear_due: bool,
     /// Mark the task done (true) or open (false). Absent or null stays unchanged.
     pub done: Option<bool>,
@@ -86,6 +89,8 @@ pub struct DeadlinePatch {
     #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
     pub zone: Option<Tz>,
     /// Removes the time and its zone.
+    #[serde(deserialize_with = "flag")]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<bool>"))]
     pub clear_time: bool,
     /// A changed date, time, or zone becomes unverified unless this is set to true.
     pub verified: Option<bool>,
@@ -122,6 +127,10 @@ fn list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     Ok(Option::deserialize(deserializer)?.unwrap_or_default())
 }
 
+fn flag<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<bool, D::Error> {
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// The only way in for an assistant: it can read and patch, and has no way to delete.
 /// Never creates or upgrades a database. Close it after each call, because restoring a
 /// backup waits for it.
@@ -148,12 +157,33 @@ impl AgentStore {
         self.store.snapshot(now, zone)
     }
 
+    pub fn application_id(&self) -> Result<i32> {
+        crate::backup::application_id(&self.store.db)
+    }
+
+    pub fn backup_daily(&self, backups: &mut DailyBackups, path: &Path, day: NaiveDate) {
+        backups.ensure(&self.store, path, day);
+    }
+
     /// Applies one change and records it in the history. Returns the item's id.
     pub fn apply(&mut self, agent: &str, action: AgentAction, now: DateTime<Utc>) -> Result<Id> {
+        self.apply_cancellable(agent, action, now, || false)
+    }
+
+    pub fn apply_cancellable(
+        &mut self,
+        agent: &str,
+        action: AgentAction,
+        now: DateTime<Utc>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Id> {
         let tx = self
             .store
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
         let (item, id) = match &action {
             AgentAction::SaveProject(p) => (Item::Project, p.id),
             AgentAction::SaveTask(p) => (Item::Task, p.id),
@@ -172,6 +202,9 @@ impl AgentStore {
         }
         let id = history::write(&tx, item, id, &state, now)?;
         history::record(&tx, agent, item, id, before, now)?;
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
         tx.commit()?;
         Ok(id)
     }
@@ -204,9 +237,16 @@ fn project(tx: &Transaction, state: &mut State, patch: ProjectPatch) -> Result<(
         if seen.insert(field_id, ()).is_some() {
             return Err(Error::Invalid("Duplicate field."));
         }
-        // An empty value never reaches the storage layer, so check the id here.
-        tx.query_row("SELECT 1 FROM fields WHERE id=?", [field_id], |_| Ok(()))?;
         let value = value.trim();
+        // Nonempty values are checked when saving the project.
+        if value.is_empty() {
+            let stage = history::get(state, "stage")
+                .as_i64()
+                .ok_or(Error::NotFound)?;
+            if field_area(tx, field_id)? != Some(stage_area(tx, stage)?) {
+                return Err(Error::Invalid("Field does not belong to the area."));
+            }
+        }
         history::put(
             state,
             &format!("value:{field_id}"),
@@ -290,11 +330,7 @@ pub(crate) fn action(
             let stage_id = read(state, "stage")?;
             Action::SaveProject {
                 id,
-                area_id: tx.query_row(
-                    "SELECT area_id FROM stages WHERE id=?",
-                    [stage_id],
-                    |r| r.get(0),
-                )?,
+                area_id: stage_area(tx, stage_id)?,
                 stage_id,
                 name: read(state, "name")?,
                 notes: read(state, "notes")?,

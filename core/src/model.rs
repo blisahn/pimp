@@ -11,6 +11,8 @@ pub type Id = i64;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Snapshot {
+    /// SQLite's data version on the connection that read this snapshot.
+    pub data_version: i64,
     /// Today's date in the user's zone.
     pub local_date: NaiveDate,
     pub areas: Vec<Area>,

@@ -12,6 +12,8 @@ fn parse<T: FromStr>(value: String) -> Result<T> {
 impl Store {
     pub fn snapshot(&self, now: DateTime<Utc>, zone: Tz) -> Result<Snapshot> {
         let tx = self.db.unchecked_transaction()?;
+        // Reading the pragma starts the SQLite read transaction for this snapshot.
+        let data_version = crate::store::data_version(&tx)?;
         let mut areas = BTreeMap::new();
         let mut projects = BTreeMap::new();
         let mut tasks = BTreeMap::new();
@@ -207,6 +209,7 @@ impl Store {
         }
         tx.commit()?;
         let mut snapshot = Snapshot {
+            data_version,
             local_date: now.with_timezone(&zone).date_naive(),
             areas: areas.into_values().collect(),
             projects: projects.into_values().collect(),

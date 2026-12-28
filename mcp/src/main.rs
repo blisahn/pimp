@@ -51,17 +51,8 @@ where
 }
 
 fn default_db_path() -> Result<PathBuf, String> {
-    let data_dir = std::env::var_os("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|v| !v.is_empty())
-                .map(|home| PathBuf::from(home).join(".local/share"))
-        })
-        .ok_or_else(|| {
-            "cannot determine data directory: neither XDG_DATA_HOME nor HOME is set".to_owned()
-        })?;
+    let data_dir =
+        dirs::data_dir().ok_or_else(|| "cannot determine the app data directory".to_owned())?;
     Ok(data_dir.join("dev.amos.pimp").join("pimp.db"))
 }
 

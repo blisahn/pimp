@@ -13,4 +13,4 @@ Using the app as a new user showed that a confirmed deletion was final, although
 
 ## Consequences
 - Undo ends when the app closes or something else is deleted. Older losses need a backup (ADR 0016).
-- The history for agents (ADR 0007) stays a separate, later decision.
+- Undoing an assistant change clears the pending deletion undo only if it removes an item created by the assistant.

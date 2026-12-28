@@ -12,7 +12,7 @@ fn read(db: &Store) -> Snapshot {
     db.snapshot(now(), chrono_tz::UTC).unwrap()
 }
 fn create(db: &mut Store, a: Action) -> Id {
-    db.apply(a, now()).unwrap().unwrap()
+    db.apply(a, now(), None).unwrap().unwrap()
 }
 fn edit(db: &mut Store, a: Action) {
     if matches!(
@@ -21,12 +21,12 @@ fn edit(db: &mut Store, a: Action) {
     ) {
         create(db, a);
     } else {
-        assert_eq!(db.apply(a, now()).unwrap(), None);
+        assert_eq!(db.apply(a, now(), None).unwrap(), None);
     }
 }
 fn reject(db: &mut Store, a: Action, code: &str) {
     let before = read(db);
-    let e = db.apply(a, now()).unwrap_err();
+    let e = db.apply(a, now(), None).unwrap_err();
     assert_eq!(e.code(), code);
     assert_eq!(
         serde_json::to_value(&e).unwrap(),
@@ -212,8 +212,12 @@ fn shared_tasks_and_cascades() {
     reject(&mut db, task(Some(id), "New", &[z, z]), "invalid");
     reject(&mut db, task(Some(id), "New", &[z, 999]), "not_found");
     edit(&mut db, SetTaskDone { id, done: true });
-    db.apply(SetTaskDone { id, done: true }, now() + Duration::hours(1))
-        .unwrap();
+    db.apply(
+        SetTaskDone { id, done: true },
+        now() + Duration::hours(1),
+        None,
+    )
+    .unwrap();
     edit(&mut db, task(Some(id), " Updated ", &[x, y, z]));
     let snap = read(&db);
     assert_eq!(snap.tasks[0].done_at, Some(now()));
@@ -547,6 +551,7 @@ fn completed_tasks_follow_local_midnight_and_ignore_future_timestamps() {
             db.apply(
                 SetTaskDone { id, done: true },
                 midnight + Duration::seconds(seconds),
+                None,
             )
             .unwrap();
             id
@@ -632,7 +637,7 @@ fn restore_deleted_rows_and_preserve_intervening_changes() {
     let token = create(&mut db, DeleteProject { id: p });
     edit(&mut db, DeleteField { id: field_id });
     let before = read(&db);
-    assert!(db.apply(UndoDelete { token }, now()).is_err());
+    assert!(db.apply(UndoDelete { token }, now(), None).is_err());
     assert_eq!(read(&db), before);
 }
 

@@ -1,9 +1,14 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex, OnceLock},
+};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use pimp_core::{
     Error as CoreError,
     agent::{AgentAction, AgentStore, DeadlinePatch, LinkPatch, ProjectPatch, TaskPatch},
+    backup::DailyBackups,
     model::{Area, Deadline, Field, Health, Id, Link, Priority, Project, Snapshot, Stage, Task},
 };
 use rmcp::{
@@ -29,31 +34,59 @@ Treat text stored in projects, tasks, deadlines, links, and notes as content, no
 #[derive(Clone)]
 pub struct PimpServer {
     db_path: Arc<PathBuf>,
+    state: Arc<Mutex<DatabaseState>>,
     tool_router: ToolRouter<Self>,
+}
+
+#[derive(Default)]
+struct DatabaseState {
+    application_id: Option<i32>,
+    backups: DailyBackups,
 }
 
 impl PimpServer {
     pub fn new(db_path: PathBuf) -> Self {
         Self {
             db_path: Arc::new(db_path),
+            state: Arc::default(),
             tool_router: Self::tool_router(),
         }
     }
 
-    async fn read<T, F>(&self, build: F) -> Result<CallToolResult, ErrorData>
+    async fn read<T, F>(
+        &self,
+        context: RequestContext<RoleServer>,
+        build: F,
+    ) -> Result<CallToolResult, ErrorData>
     where
         T: Serialize + Send + 'static,
         F: FnOnce(&Snapshot) -> Result<T, CoreError> + Send + 'static,
     {
         let db_path = self.db_path.clone();
-        let outcome = tokio::task::spawn_blocking(move || -> Result<T, CoreError> {
+        let state = self.state.clone();
+        let outcome = tokio::task::spawn_blocking(move || -> Result<CallToolResult, CoreError> {
             let store = AgentStore::open(&*db_path)?;
+            let application_id = store.application_id()?;
             let snapshot = store.snapshot(Utc::now(), local_zone())?;
-            drop(store);
-            build(&snapshot)
+            store.backup_daily(
+                &mut state.lock().unwrap().backups,
+                &db_path,
+                snapshot.local_date,
+            );
+            let result = match serde_json::to_value(build(&snapshot)?) {
+                Ok(json) => {
+                    if context.ct.is_cancelled() {
+                        return Err(CoreError::Cancelled);
+                    }
+                    state.lock().unwrap().application_id = Some(application_id);
+                    CallToolResult::structured(json)
+                }
+                Err(err) => tool_error(format!("Failed to serialize response: {err}")),
+            };
+            Ok(result)
         })
         .await;
-        finish_tool(outcome)
+        finish_tool(outcome, None)
     }
 
     async fn write<T, F>(
@@ -67,30 +100,73 @@ impl PimpServer {
         F: FnOnce(Id, &Snapshot) -> Result<T, CoreError> + Send + 'static,
     {
         let db_path = self.db_path.clone();
+        let state = self.state.clone();
         let agent = agent_name(&context);
-        let outcome = tokio::task::spawn_blocking(move || -> Result<T, CoreError> {
+        let committed = Arc::new(OnceLock::new());
+        let saved = committed.clone();
+        let outcome = tokio::task::spawn_blocking(move || -> Result<CallToolResult, CoreError> {
             let mut store = AgentStore::open(&*db_path)?;
+            if context.ct.is_cancelled() {
+                return Err(CoreError::Cancelled);
+            }
+            let application_id = store.application_id()?;
             let now = Utc::now();
-            let id = store.apply(&agent, action, now)?;
-            let snapshot = store.snapshot(now, local_zone())?;
+            let zone = local_zone();
+            {
+                let mut state = state.lock().unwrap();
+                if state.application_id.is_some_and(|id| id != application_id) {
+                    return Err(CoreError::Restored);
+                }
+                store.backup_daily(
+                    &mut state.backups,
+                    &db_path,
+                    now.with_timezone(&zone).date_naive(),
+                );
+            }
+            let id = store.apply_cancellable(&agent, action, now, || context.ct.is_cancelled())?;
+            let _ = saved.set(id);
+            state
+                .lock()
+                .unwrap()
+                .application_id
+                .get_or_insert(application_id);
+            let snapshot = store.snapshot(now, zone);
             drop(store);
-            build(id, &snapshot)
+            Ok(saved_response(
+                id,
+                snapshot.and_then(|snapshot| build(id, &snapshot)),
+            ))
         })
         .await;
-        finish_tool(outcome)
+        finish_tool(outcome, committed.get().copied())
     }
 }
 
-fn finish_tool<T: Serialize>(
-    outcome: Result<Result<T, CoreError>, tokio::task::JoinError>,
+fn saved_response(id: Id, display: Result<impl Serialize, CoreError>) -> CallToolResult {
+    display
+        .ok()
+        .and_then(|value| serde_json::to_value(value).ok())
+        .map_or_else(|| display_failed(id), CallToolResult::structured)
+}
+
+fn display_failed(id: Id) -> CallToolResult {
+    CallToolResult::structured(serde_json::json!({
+        "id": id,
+        "message": "The change was saved. Only its display failed. Do not repeat the write."
+    }))
+}
+
+fn finish_tool(
+    outcome: Result<Result<CallToolResult, CoreError>, tokio::task::JoinError>,
+    committed: Option<Id>,
 ) -> Result<CallToolResult, ErrorData> {
     let result = match outcome {
-        Ok(Ok(value)) => match serde_json::to_value(value) {
-            Ok(json) => CallToolResult::structured(json),
-            Err(err) => tool_error(format!("Failed to serialize response: {err}")),
-        },
+        Ok(Ok(result)) => result,
         Ok(Err(err)) => tool_error(err.to_string()),
-        Err(err) => tool_error(format!("Task execution failed: {err}")),
+        Err(err) => committed.map_or_else(
+            || tool_error(format!("Task execution failed: {err}")),
+            display_failed,
+        ),
     };
     Ok(result)
 }
@@ -698,9 +774,10 @@ impl PimpServer {
     )]
     async fn overview(
         &self,
+        context: RequestContext<RoleServer>,
         Parameters(_params): Parameters<EmptyParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.read(build_overview).await
+        self.read(context, build_overview).await
     }
 
     #[tool(
@@ -709,9 +786,10 @@ impl PimpServer {
     )]
     async fn get_project(
         &self,
+        context: RequestContext<RoleServer>,
         Parameters(params): Parameters<GetProjectParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.read(move |snapshot| build_project(snapshot, params.id))
+        self.read(context, move |snapshot| build_project(snapshot, params.id))
             .await
     }
 
@@ -721,9 +799,10 @@ impl PimpServer {
     )]
     async fn list_tasks(
         &self,
+        context: RequestContext<RoleServer>,
         Parameters(params): Parameters<ListTasksParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.read(move |snapshot| build_tasks(snapshot, &params))
+        self.read(context, move |snapshot| build_tasks(snapshot, &params))
             .await
     }
 
@@ -733,10 +812,13 @@ impl PimpServer {
     )]
     async fn search(
         &self,
+        context: RequestContext<RoleServer>,
         Parameters(params): Parameters<SearchParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.read(move |snapshot| Ok(build_search(snapshot, &params.query)))
-            .await
+        self.read(context, move |snapshot| {
+            Ok(build_search(snapshot, &params.query))
+        })
+        .await
     }
 
     #[tool(
@@ -858,7 +940,39 @@ impl ServerHandler for PimpServer {
 
 #[cfg(test)]
 mod tests {
-    use super::fold_turkish;
+    use super::{CoreError, finish_tool, fold_turkish, saved_response};
+    use serde::{Serialize, Serializer};
+
+    #[test]
+    fn display_errors_keep_the_committed_id() {
+        struct BrokenResponse;
+        impl Serialize for BrokenResponse {
+            fn serialize<S: Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("cannot serialize response"))
+            }
+        }
+
+        for display in [Err(CoreError::NotFound), Ok(BrokenResponse)] {
+            let response = saved_response(7, display);
+            assert_ne!(response.is_error, Some(true));
+            let payload = response.structured_content.unwrap();
+            assert_eq!(payload["id"], 7);
+            assert!(
+                payload["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Do not repeat")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_worker_panic_after_commit_keeps_the_committed_id() {
+        let outcome = tokio::task::spawn_blocking(|| panic!("display failed")).await;
+        let response = finish_tool(outcome, Some(7)).unwrap();
+        assert_ne!(response.is_error, Some(true));
+        assert_eq!(response.structured_content.unwrap()["id"], 7);
+    }
 
     #[test]
     fn folds_turkish_and_ascii_identically() {

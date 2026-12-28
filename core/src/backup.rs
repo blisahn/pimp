@@ -40,10 +40,12 @@ pub struct DailyBackups {
 impl DailyBackups {
     pub fn after_snapshot(&mut self, store: &Store, path: &Path, snapshot: &Snapshot) {
         if !snapshot.areas.is_empty() {
-            self.run(Instant::now(), || {
-                store.backup_daily(path, snapshot.local_date)
-            });
+            self.ensure(store, path, snapshot.local_date);
         }
+    }
+
+    pub(crate) fn ensure(&mut self, store: &Store, path: &Path, day: NaiveDate) {
+        self.run(Instant::now(), || store.backup_daily(path, day));
     }
 
     fn run(&mut self, now: Instant, backup: impl FnOnce() -> Result<()>) {
@@ -321,10 +323,11 @@ fn data_dir(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
-/// All connections to the live database must be closed until this returns.
+/// The caller must close any desktop store. Assistant calls are handled by the lock.
 pub fn restore(path: &Path, day: NaiveDate, now: DateTime<Utc>) -> Result<Store> {
-    let staging = prepare(path, day, now).map_err(Error::BackupOperation)?;
-    swap(path, staging, now).map_err(Error::BackupOperation)
+    let mut current = None;
+    restore_store(&mut current, path, day, now)?;
+    Ok(current.expect("a successful restore opens the store"))
 }
 
 /// Keep the open store and its undo token until validation has succeeded.
@@ -392,7 +395,7 @@ fn prepare(path: &Path, day: NaiveDate, now: DateTime<Utc>) -> BackupResult<temp
 
 // Only corruption permits moving sidecars separately. A lock or I/O error
 // must abort the swap while the original database is still in place.
-fn consolidate_current(path: &Path) -> BackupResult<bool> {
+fn consolidate_current(path: &Path) -> BackupResult<Option<i32>> {
     use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
     let opened =
         Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE).and_then(|db| {
@@ -402,11 +405,9 @@ fn consolidate_current(path: &Path) -> BackupResult<bool> {
     match opened {
         Ok(db) => {
             fold_wal(&db)?;
-            Ok(true)
+            Ok(Some(application_id(&db)?))
         }
-        Err(e) if matches!(e.sqlite_error_code(), Some(DatabaseCorrupt | NotADatabase)) => {
-            Ok(false)
-        }
+        Err(e) if matches!(e.sqlite_error_code(), Some(DatabaseCorrupt | NotADatabase)) => Ok(None),
         Err(e) => Err(e.into()),
     }
 }
@@ -418,15 +419,16 @@ fn swap(path: &Path, staging: tempfile::TempDir, now: DateTime<Utc>) -> BackupRe
     let mut moved = Vec::new();
     let mut replaced = false;
     let result = (|| -> BackupResult<Store> {
-        let consolidated = if saved.is_some() {
+        let live_id = if saved.is_some() {
             sync_dir(&folder(path))?;
             let consolidated = consolidate_current(path)?;
             copy(path, &previous)?;
             consolidated
         } else {
-            false
+            None
         };
-        if !consolidated {
+        renew_application_id(live_id, &candidate)?;
+        if live_id.is_none() {
             for suffix in SIDECARS {
                 match fs::rename(sidecar(path, suffix), sidecar(&previous, suffix)) {
                     Ok(()) => moved.push(suffix),
@@ -481,6 +483,25 @@ fn swap(path: &Path, staging: tempfile::TempDir, now: DateTime<Utc>) -> BackupRe
         );
     }
     result
+}
+
+pub(crate) fn application_id(db: &Connection) -> Result<i32> {
+    Ok(db.pragma_query_value(None, "application_id", |r| r.get(0))?)
+}
+
+fn renew_application_id(live: Option<i32>, candidate: &Path) -> BackupResult<()> {
+    let db = Connection::open(candidate)?;
+    let previous = application_id(&db)?;
+    loop {
+        let id = db.query_row("SELECT random() & 2147483647", [], |r| r.get::<_, i32>(0))?;
+        if id != 0 && Some(id) != live && id != previous {
+            db.pragma_update(None, "application_id", id)?;
+            break;
+        }
+    }
+    drop(db);
+    File::open(candidate)?.sync_all()?;
+    Ok(())
 }
 
 #[cfg(test)]

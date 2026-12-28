@@ -24,6 +24,7 @@ fn add_area(store: &mut Store, name: &str) {
                 }],
             },
             NOW,
+            None,
         )
         .unwrap();
 }
@@ -310,22 +311,22 @@ fn an_undo_token_from_before_restore_cannot_undo_a_later_deletion() {
     drop(db);
     store.backup_daily(&path, day(1)).unwrap();
     let delete = || Action::DeleteProject { id: 1 };
-    let old_token = store.apply(delete(), NOW).unwrap().unwrap();
+    let old_token = store.apply(delete(), NOW, None).unwrap().unwrap();
     drop(store);
     let mut restored = backup::restore(&path, day(1), NOW).unwrap();
     assert!(
         restored
-            .apply(Action::UndoDelete { token: old_token }, NOW)
+            .apply(Action::UndoDelete { token: old_token }, NOW, None)
             .is_err()
     );
-    let new_token = restored.apply(delete(), NOW).unwrap().unwrap();
+    let new_token = restored.apply(delete(), NOW, None).unwrap().unwrap();
     assert!(
         restored
-            .apply(Action::UndoDelete { token: old_token }, NOW)
+            .apply(Action::UndoDelete { token: old_token }, NOW, None)
             .is_err()
     );
     restored
-        .apply(Action::UndoDelete { token: new_token }, NOW)
+        .apply(Action::UndoDelete { token: new_token }, NOW, None)
         .unwrap();
 }
 
@@ -425,13 +426,55 @@ fn validation_failure_preserves_open_store_and_undo() {
         .execute("INSERT INTO projects VALUES (1,1,0,'Example','','')", [])
         .unwrap();
     let token = store
-        .apply(Action::DeleteProject { id: 1 }, NOW)
+        .apply(Action::DeleteProject { id: 1 }, NOW, None)
         .unwrap()
         .unwrap();
     let mut current = Some(store);
     assert!(backup::restore_store(&mut current, &path, day(1), NOW).is_err());
     current
         .unwrap()
-        .apply(Action::UndoDelete { token }, NOW)
+        .apply(Action::UndoDelete { token }, NOW, None)
         .unwrap();
+}
+
+#[test]
+fn each_restore_changes_the_identity_and_daily_copies_keep_it() {
+    let (dir, mut store) = fixture();
+    let path = dir.path().join("pimp.db");
+    let id = |path: &Path| {
+        Connection::open(path)
+            .unwrap()
+            .pragma_query_value(None, "application_id", |r| r.get::<_, i32>(0))
+            .unwrap()
+    };
+    assert_eq!(id(&path), 0);
+    store.backup_daily(&path, day(1)).unwrap();
+    let mut open = Some(store);
+    backup::restore_store(&mut open, &path, day(1), NOW).unwrap();
+    let first = id(&path);
+    assert_ne!(first, 0);
+    assert_eq!(id(&daily(dir.path(), 1)), 0);
+    store = open.take().unwrap();
+    store.backup_daily(&path, day(2)).unwrap();
+    assert_eq!(id(&daily(dir.path(), 2)), first);
+    drop(store);
+    backup::restore(&path, day(2), NOW).unwrap();
+    assert_ne!(id(&path), 0);
+    assert_ne!(id(&path), first);
+    assert_eq!(id(&daily(dir.path(), 2)), first);
+}
+
+#[test]
+fn restore_without_an_app_store_also_respects_the_assistant_lock() {
+    let (dir, store) = fixture();
+    let path = dir.path().join("pimp.db");
+    store.backup_daily(&path, day(1)).unwrap();
+    drop(store);
+    let assistant = pimp_core::agent::AgentStore::open(&path).unwrap();
+    assert!(matches!(
+        backup::restore(&path, day(1), NOW),
+        Err(pimp_core::Error::Busy)
+    ));
+    drop(assistant);
+    assert!(backup::restore(&path, day(1), NOW).is_ok());
 }

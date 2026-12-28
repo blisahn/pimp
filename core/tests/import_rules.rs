@@ -141,7 +141,7 @@ fn fixture() -> Value {
     json!({"area":" Delta ","stages":[{"name":"Start"}],
         "projects":[{"key":"a","stage":"Start","name":"Science","institution":"Demo College","country":"XY","notes":"Example","waiting":"Reply",
         "links":[{"title":"Program","url":"https://example.org"}],"deadlines":[{"date":"2030-02-01","label":"Application"}]}],
-        "tasks":[{"title":"Record","priority":"normal","notes":"Sample","done":true,"projects":[{"key":"a","note":"Two copies"}]}]})
+        "tasks":[{"title":"Record","priority":"normal","notes":"Sample","due":null,"done":true,"projects":[{"key":"a","note":"Two copies"}]}]})
 }
 
 #[test]
@@ -154,6 +154,8 @@ fn import_is_atomic() {
         ("/projects/0/stage", json!("bad")),
         ("/projects/0/links/0/url", json!("file:///example")),
         ("/projects/0/deadlines/0/date", json!("2030-02-30")),
+        ("/projects/0/deadlines/0/date", json!("0000-01-01")),
+        ("/tasks/0/due", json!("+10000-01-01")),
         (
             "/projects",
             json!([fixture()["projects"][0], fixture()["projects"][0]]),

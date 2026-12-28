@@ -14,7 +14,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Holds no nulls: a missing key and an empty value are the same.
+const MOMENT: [&str; 4] = ["date", "time", "zone", "verified"];
+
+/// An absent value is represented by a missing key in live state and by null
+/// when the history needs to distinguish it from a value it never recorded.
 pub(crate) type State = BTreeMap<String, Value>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -200,9 +203,16 @@ pub(crate) fn record(
     let before = match before {
         None => None,
         Some(mut before) => {
+            let moment_changed = item == Item::Deadline
+                && MOMENT
+                    .iter()
+                    .any(|key| get(&before, key) != get(&after, key));
             let same: Vec<_> = before
                 .iter()
-                .filter(|(key, value)| after.get(*key) == Some(*value))
+                .filter(|(key, value)| {
+                    after.get(*key) == Some(*value)
+                        && !(moment_changed && MOMENT.contains(&key.as_str()))
+                })
                 .map(|(key, _)| key.clone())
                 .collect();
             for key in same {
@@ -211,6 +221,13 @@ pub(crate) fn record(
             }
             if before.is_empty() && after.is_empty() {
                 return Ok(());
+            }
+            if moment_changed {
+                // Record the whole moment, including absent time or zone.
+                for key in MOMENT {
+                    before.entry(key.into()).or_insert(Value::Null);
+                    after.entry(key.into()).or_insert(Value::Null);
+                }
             }
             Some(serde_json::to_string(&before)?)
         }
@@ -332,7 +349,8 @@ fn restorable(tx: &Transaction, before: &State) -> Result<bool> {
     Ok(true)
 }
 
-pub(crate) fn undo(tx: &Transaction, id: Id, now: DateTime<Utc>) -> Result<()> {
+/// Returns whether this undo deleted an item.
+pub(crate) fn undo(tx: &Transaction, id: Id, now: DateTime<Utc>) -> Result<bool> {
     let entry = {
         let mut stmt = tx.prepare(&format!(
             "SELECT {} FROM changes WHERE id=?",
@@ -346,6 +364,16 @@ pub(crate) fn undo(tx: &Transaction, id: Id, now: DateTime<Utc>) -> Result<()> {
     if let Some(before) = &entry.before {
         for key in entry.keys() {
             put(&mut current, key, get(before, key).clone());
+        }
+        if entry.item == Item::Deadline
+            && MOMENT
+                .iter()
+                .any(|key| before.contains_key(*key) || entry.after.contains_key(*key))
+            && !MOMENT
+                .iter()
+                .all(|key| before.contains_key(*key) && entry.after.contains_key(*key))
+        {
+            put(&mut current, "verified", Value::Bool(false));
         }
         write(tx, entry.item, Some(id), &current, now)?;
     } else {
@@ -361,7 +389,7 @@ pub(crate) fn undo(tx: &Transaction, id: Id, now: DateTime<Utc>) -> Result<()> {
         "UPDATE changes SET undone_at=? WHERE id=?",
         params![now.to_rfc3339(), entry.id],
     )?;
-    Ok(())
+    Ok(entry.before.is_none())
 }
 
 fn name(tx: &Transaction, table: &str, id: Id) -> Result<Option<String>> {
@@ -407,7 +435,7 @@ fn describe(tx: &Transaction, entry: Entry) -> Result<Change> {
     let blank = State::new();
     let old = entry.before.as_ref().unwrap_or(&blank);
     for key in entry.keys() {
-        if key == "project_id" {
+        if key == "project_id" || get(old, key) == get(&entry.after, key) {
             continue;
         }
         let (field, id) = match key.split_once(':') {

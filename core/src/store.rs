@@ -1,5 +1,5 @@
 use crate::{Error, Result, model::*};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 use std::{
     collections::HashSet,
@@ -62,16 +62,32 @@ impl Store {
 
     /// Changes only when another connection writes to the database.
     pub fn data_version(&self) -> Result<i64> {
-        Ok(self
-            .db
-            .pragma_query_value(None, "data_version", |r| r.get(0))?)
+        data_version(&self.db)
     }
 
     /// Returns the created id, a one-use deletion token, or None for other writes.
-    pub fn apply(&mut self, action: Action, now: DateTime<Utc>) -> Result<Option<Id>> {
+    pub fn apply(
+        &mut self,
+        action: Action,
+        now: DateTime<Utc>,
+        expected: Option<i64>,
+    ) -> Result<Option<Id>> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(expected) = expected
+            && data_version(&tx)? != expected
+        {
+            return Err(Error::Stale);
+        }
+        if let Action::UndoChange { id } = action {
+            let deleted = crate::history::undo(&tx, id, now)?;
+            tx.commit()?;
+            if deleted {
+                self.deletion = None;
+            }
+            return Ok(None);
+        }
         if let Action::UndoDelete { token } = action {
             self.deletion
                 .as_ref()
@@ -85,10 +101,7 @@ impl Store {
         let deletion = crate::undo::Deletion::capture(&tx, &action)?;
         let expires_undo = matches!(
             action,
-            Action::DeleteArea { .. }
-                | Action::DeleteStage { .. }
-                | Action::DeleteField { .. }
-                | Action::UndoChange { .. }
+            Action::DeleteArea { .. } | Action::DeleteStage { .. } | Action::DeleteField { .. }
         );
         let id = apply(&tx, action, now)?;
         tx.commit()?;
@@ -102,6 +115,17 @@ impl Store {
         }
         Ok(id)
     }
+}
+
+pub(crate) fn data_version(db: &Connection) -> Result<i64> {
+    Ok(db.pragma_query_value(None, "data_version", |r| r.get(0))?)
+}
+
+pub(crate) fn checked_date(date: NaiveDate) -> Result<String> {
+    if !(1..=9999).contains(&date.year()) {
+        return Err(Error::Invalid("Dates must be in years 0001 through 9999."));
+    }
+    Ok(date.to_string())
 }
 
 pub(crate) fn required(value: &str) -> Result<&str> {
@@ -124,11 +148,11 @@ fn check_area(tx: &Transaction, id: Id) -> Result<()> {
     Ok(tx.query_row("SELECT 1 FROM areas WHERE id=?", [id], |_| Ok(()))?)
 }
 
-fn stage_area(tx: &Transaction, id: Id) -> Result<Id> {
+pub(crate) fn stage_area(tx: &Transaction, id: Id) -> Result<Id> {
     Ok(tx.query_row("SELECT area_id FROM stages WHERE id=?", [id], |r| r.get(0))?)
 }
 
-fn field_area(tx: &Transaction, id: Id) -> Result<Option<Id>> {
+pub(crate) fn field_area(tx: &Transaction, id: Id) -> Result<Option<Id>> {
     use rusqlite::OptionalExtension;
     Ok(tx
         .query_row("SELECT area_id FROM fields WHERE id=?", [id], |r| r.get(0))
@@ -460,7 +484,7 @@ pub(crate) fn apply(tx: &Transaction, action: Action, now: DateTime<Utc>) -> Res
                 Priority::Normal => "normal",
                 Priority::Low => "low",
             };
-            let due = due.map(|d| d.to_string());
+            let due = due.map(checked_date).transpose()?;
             let task = if let Some(id) = id {
                 changed(tx.execute(
                     "UPDATE tasks SET title=?,notes=?,priority=?,due=? WHERE id=?",
@@ -492,8 +516,7 @@ pub(crate) fn apply(tx: &Transaction, action: Action, now: DateTime<Utc>) -> Res
             "UPDATE tasks SET done_at=CASE WHEN ? THEN coalesce(done_at,?) END WHERE id=?",
             params![done, now.to_rfc3339(), id],
         )?)?,
-        UndoDelete { .. } => return Err(Error::NotFound),
-        UndoChange { id } => crate::history::undo(tx, id, now)?,
+        UndoDelete { .. } | UndoChange { .. } => return Err(Error::NotFound),
         SetTaskStarred { id, starred } => changed(tx.execute(
             "UPDATE tasks SET starred=? WHERE id=?",
             params![starred, id],
@@ -510,7 +533,7 @@ pub(crate) fn apply(tx: &Transaction, action: Action, now: DateTime<Utc>) -> Res
         } => {
             location(tx, project_id)?;
             let label = required(&label)?;
-            let date = date.to_string();
+            let date = checked_date(date)?;
             let time = time.map(|t| t.to_string());
             let zone = zone.map(|z| z.name());
             if let Some(id) = id {

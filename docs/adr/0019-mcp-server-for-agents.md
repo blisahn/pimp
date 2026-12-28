@@ -11,10 +11,12 @@ The user wants ChatGPT, Codex and Claude Code to read their projects and to add 
 - Assistants can read everything and add or change projects, tasks, deadlines and links. They cannot delete,
   unlink a task from a project, or change areas, stages and fields. The core enforces this.
 - Every assistant write is one entry in a history stored in the database (schema 4): when, which assistant,
-  what, and the values before and after. The user can undo an entry in the app. If the item was changed
-  since, the undo is refused instead of overwriting the newer change.
+  what, and the values before and after. Undo checks the affected values, treating a deadline's date, time, zone,
+  and verification status as a unit.
 - The program never creates or upgrades a database. It opens it for one call and closes it again, under a
   lock file that restore and upgrade take exclusively.
+- Desktop saves can guard against assistant writes with a snapshot's data version, and a server that has seen
+  an earlier database identity requires a successful read before writing to a restored database.
 
 ## Consequences
 - What an assistant reads is sent to its provider. The user chooses which assistants to connect.

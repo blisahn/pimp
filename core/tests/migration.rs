@@ -52,7 +52,10 @@ fn counts(db: &Connection) {
 }
 
 fn snapshot(db: &Store) -> Snapshot {
-    db.snapshot(DateTime::UNIX_EPOCH, chrono_tz::UTC).unwrap()
+    let mut snapshot = db.snapshot(DateTime::UNIX_EPOCH, chrono_tz::UTC).unwrap();
+    // Migration comparisons span connections, each with its own data version.
+    snapshot.data_version = 0;
+    snapshot
 }
 
 #[test]
@@ -132,7 +135,11 @@ fn upgrades_v1_and_keeps_a_versioned_backup() {
     assert!(!dir.path().join("sample.db.v1.bak.2").exists());
 
     reopened
-        .apply(Action::DeleteField { id: university }, DateTime::UNIX_EPOCH)
+        .apply(
+            Action::DeleteField { id: university },
+            DateTime::UNIX_EPOCH,
+            None,
+        )
         .unwrap();
     let remaining: i64 = updated
         .query_row("SELECT count(*) FROM project_values", [], |r| r.get(0))

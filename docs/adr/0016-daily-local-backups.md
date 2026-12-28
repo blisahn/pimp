@@ -7,11 +7,11 @@ The database is the only copy of the user's data. They need backups they do not 
 and a way back even when the database can no longer be opened.
 
 ## Decision
-- The core writes one backup per local day, on the first read of that day, to `backups/` beside the
+- The core writes one backup per local day, on the first read or before the first MCP write, to `backups/` beside the
   database, with `VACUUM INTO`. The newest 14 are kept.
 - A failed backup never blocks the app. Settings shows the last backup and warns about a failure.
 - Restoring first saves the current database as a separate copy (the newest 5 are kept), checks the
-  chosen backup, then replaces the database.
+  chosen backup, then replaces the database with an exclusive lock and assigns the restored copy a new identity.
 - Restore is also offered on the screen shown when the database cannot be opened.
 
 ## Consequences

@@ -104,7 +104,7 @@ impl Fixture {
         self.dir.path().join("pimp.db")
     }
     fn user(&mut self, action: Action) -> Option<Id> {
-        self.app.apply(action, now()).unwrap()
+        self.app.apply(action, now(), None).unwrap()
     }
     fn try_agent(&self, action: Value) -> Result<Id, Error> {
         let action: AgentAction = serde_json::from_value(action)?;
@@ -114,7 +114,7 @@ impl Fixture {
         self.try_agent(action).unwrap()
     }
     fn undo(&mut self, id: Id) -> Result<Option<Id>, Error> {
-        self.app.apply(UndoChange { id }, now())
+        self.app.apply(UndoChange { id }, now(), None)
     }
     fn refuse_undo(&mut self, id: Id) {
         let before = self.data();
@@ -465,6 +465,7 @@ fn restoring_waits_for_an_assistant_and_keeps_the_app_working() {
                 starred: true,
             },
             now(),
+            None,
         )
         .unwrap();
     drop(assistant);
@@ -516,4 +517,218 @@ fn data_version_changes_only_when_another_connection_writes() {
         starred: false,
     });
     assert_eq!(f.app.data_version().unwrap(), after_agent);
+}
+
+#[test]
+fn a_snapshot_version_guards_app_writes_against_external_changes() {
+    let mut f = fixture();
+    let version = f.app.snapshot(now(), UTC).unwrap().data_version;
+    f.app.backup_daily(&f.path(), now().date_naive()).unwrap();
+    let edit = SetTaskStarred {
+        id: 1,
+        starred: true,
+    };
+    f.app.apply(edit.clone(), now(), Some(version)).unwrap();
+    assert_eq!(f.app.snapshot(now(), UTC).unwrap().data_version, version);
+    f.agent(json!({"type":"save_task","id":1,"title":"New title","projects":[{"project_id":2,"note":"Keep me"}]}));
+    let before = f.data();
+    let err = f
+        .app
+        .apply(DeleteTask { id: 1 }, now(), Some(version))
+        .unwrap_err();
+    assert_eq!(err.code(), "stale");
+    assert_eq!(f.data(), before);
+    assert_eq!(f.history().len(), 1);
+    let fresh = f.app.snapshot(now(), UTC).unwrap();
+    assert_ne!(fresh.data_version, version);
+    assert_eq!(fresh.tasks[0].title, "New title");
+    f.app.apply(edit, now(), Some(fresh.data_version)).unwrap();
+}
+
+#[test]
+fn deadline_history_checks_the_whole_moment_but_shows_only_changes() {
+    let mut f = fixture();
+    f.agent(json!({"type":"save_deadline","id":1,"date":"2030-05-01"}));
+    let change = f.change(1);
+    assert_eq!(
+        change
+            .fields
+            .iter()
+            .map(|f| f.field.as_str())
+            .collect::<Vec<_>>(),
+        ["date", "verified"]
+    );
+    f.agent(json!({"type":"save_deadline","id":1,"time":"20:00:00"}));
+    f.refuse_undo(1);
+    f.accept_undo(2);
+    f.accept_undo(1);
+    f.agent(json!({"type":"save_deadline","id":1,"clear_time":true}));
+    let db = Connection::open(f.path()).unwrap();
+    let after: String = db
+        .query_row("SELECT after FROM changes WHERE id=3", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&after).unwrap(),
+        json!({
+            "date": "2030-04-01", "time": null, "zone": null, "verified": false,
+        })
+    );
+    f.accept_undo(3);
+    assert!(
+        f.app
+            .snapshot(now(), UTC)
+            .unwrap()
+            .projects
+            .iter()
+            .find(|p| p.id == 1)
+            .unwrap()
+            .deadlines[0]
+            .verified
+    );
+}
+
+#[test]
+fn undo_of_legacy_moment_leaves_it_unverified() {
+    let mut f = fixture();
+    let db = Connection::open(f.path()).unwrap();
+    db.execute(
+        "UPDATE deadlines SET date='2030-05-01', time='20:00:00', verified=0 WHERE id=1",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO changes(at,agent,item,item_id,title,before,after) VALUES (?,'Demo','deadline',1,'Apply',?,?)",
+        [
+            now().to_rfc3339(),
+            json!({"date":"2030-04-01","verified":true}).to_string(),
+            json!({"date":"2030-05-01","verified":false}).to_string(),
+        ],
+    ).unwrap();
+    f.accept_undo(1);
+    let (date, time, verified): (String, String, bool) = db
+        .query_row(
+            "SELECT date,time,verified FROM deadlines WHERE id=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (date.as_str(), time.as_str(), verified),
+        ("2030-04-01", "20:00:00", false)
+    );
+}
+
+#[test]
+fn only_undoing_a_creation_expires_the_pending_deletion() {
+    let mut f = fixture();
+    f.agent(json!({"type":"save_project","id":1,"notes":"Edited"}));
+    f.agent(json!({"type":"save_project","stage_id":1,"name":"Gamma"}));
+    let token = f.user(DeleteTask { id: 1 }).unwrap();
+    f.accept_undo(1);
+    f.user(UndoDelete { token });
+    let token = f.user(DeleteTask { id: 1 }).unwrap();
+    f.accept_undo(2);
+    assert!(matches!(
+        f.app.apply(UndoDelete { token }, now(), None),
+        Err(Error::NotFound)
+    ));
+}
+
+#[test]
+fn out_of_range_dates_are_rejected_by_app_and_assistant() {
+    let mut f = fixture();
+    for date in ["0000-01-01", "+10000-01-01"] {
+        let before = f.data();
+        for action in [
+            SaveTask {
+                id: Some(1),
+                title: "Task".into(),
+                notes: String::new(),
+                priority: Priority::Normal,
+                due: Some(date.parse().unwrap()),
+                projects: vec![link(1, "")],
+            },
+            SaveDeadline {
+                id: Some(1),
+                project_id: 1,
+                label: "Deadline".into(),
+                date: date.parse().unwrap(),
+                time: None,
+                zone: None,
+                verified: false,
+            },
+        ] {
+            assert!(matches!(
+                f.app.apply(action, now(), None),
+                Err(Error::Invalid(_))
+            ));
+        }
+        for patch in [
+            json!({"type":"save_task","id":1,"due":date}),
+            json!({"type":"save_deadline","id":1,"date":date}),
+        ] {
+            assert!(matches!(f.try_agent(patch), Err(Error::Invalid(_))));
+        }
+        assert_eq!(f.data(), before);
+        assert!(f.history().is_empty());
+    }
+    for date in ["0001-01-01", "9999-12-31"] {
+        f.agent(json!({"type":"save_task","id":1,"due":date}));
+        f.agent(json!({"type":"save_deadline","id":1,"date":date}));
+    }
+}
+
+#[test]
+fn cancellation_before_commit_rolls_back_the_write_and_history() {
+    let f = fixture();
+    let before = f.data();
+    let mut agent = AgentStore::open(f.path()).unwrap();
+    let checks = std::cell::Cell::new(0);
+    let action =
+        serde_json::from_value(json!({"type":"save_project","id":1,"notes":"Cancelled"})).unwrap();
+    let result = agent.apply_cancellable("Demo", action, now(), || {
+        checks.set(checks.get() + 1);
+        checks.get() > 1
+    });
+    assert!(matches!(result, Err(Error::Cancelled)));
+    assert_eq!(f.data(), before);
+    assert!(f.history().is_empty());
+}
+
+#[test]
+fn an_empty_field_patch_still_checks_its_area() {
+    let mut f = fixture();
+    let other = f
+        .user(CreateArea {
+            name: "Other area".into(),
+            stages: vec![NewStage {
+                name: "Start".into(),
+                closed: false,
+            }],
+        })
+        .unwrap();
+    let field = f
+        .user(SaveField {
+            id: None,
+            area_id: other,
+            name: "Other field".into(),
+            colored: false,
+        })
+        .unwrap();
+    let before = f.data();
+    assert!(matches!(f.try_agent(json!({
+        "type":"save_project","id":1,"notes":"Should roll back","values":[{"field_id":field,"value":""}]
+    })), Err(Error::Invalid(_))));
+    assert_eq!(f.data(), before);
+    assert!(f.history().is_empty());
+}
+
+#[test]
+fn null_clear_flags_keep_the_due_date_and_deadline_time() {
+    let f = fixture();
+    let before = f.data();
+    f.agent(json!({"type":"save_task","id":1,"clear_due":null}));
+    f.agent(json!({"type":"save_deadline","id":1,"clear_time":null}));
+    assert_eq!(f.data(), before);
+    assert!(f.history().is_empty());
 }

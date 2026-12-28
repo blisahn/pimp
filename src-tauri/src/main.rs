@@ -69,8 +69,12 @@ fn snapshot(db: State<'_, Db>) -> Result<Snapshot, Error> {
 }
 
 #[tauri::command(async)]
-fn apply(db: State<'_, Db>, action: Action) -> Result<Option<Id>, Error> {
-    db.with(|state, path| state.open(&db.folder, path)?.apply(action, Utc::now()))
+fn apply(db: State<'_, Db>, action: Action, expected: Option<i64>) -> Result<Option<Id>, Error> {
+    db.with(|state, path| {
+        state
+            .open(&db.folder, path)?
+            .apply(action, Utc::now(), expected)
+    })
 }
 
 #[tauri::command(async)]

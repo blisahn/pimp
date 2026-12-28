@@ -10,6 +10,7 @@ use std::{
 use chrono::{DateTime, NaiveDate, Utc};
 use pimp_core::{
     Store,
+    backup::{self, DailyBackups},
     model::{Action::*, FieldValue, Id, NewStage, Priority, TaskLink},
 };
 use serde_json::{Value, json};
@@ -44,6 +45,7 @@ impl Fixture {
                     stages: vec![stage("Researching", false), stage("Submitted", true)],
                 },
                 now,
+                None,
             )
             .unwrap();
         store
@@ -55,6 +57,7 @@ impl Fixture {
                     colored: true,
                 },
                 now,
+                None,
             )
             .unwrap();
         store
@@ -66,6 +69,7 @@ impl Fixture {
                     colored: false,
                 },
                 now,
+                None,
             )
             .unwrap();
         store
@@ -89,6 +93,7 @@ impl Fixture {
                     waiting: "Advisor reply".into(),
                 },
                 now,
+                None,
             )
             .unwrap();
         store
@@ -106,6 +111,7 @@ impl Fixture {
                     waiting: String::new(),
                 },
                 now,
+                None,
             )
             .unwrap();
         store
@@ -122,6 +128,7 @@ impl Fixture {
                     }],
                 },
                 now,
+                None,
             )
             .unwrap();
         store
@@ -131,6 +138,7 @@ impl Fixture {
                     starred: true,
                 },
                 now,
+                None,
             )
             .unwrap();
         store
@@ -147,9 +155,12 @@ impl Fixture {
                     }],
                 },
                 now,
+                None,
             )
             .unwrap();
-        store.apply(SetTaskDone { id: 2, done: true }, now).unwrap();
+        store
+            .apply(SetTaskDone { id: 2, done: true }, now, None)
+            .unwrap();
         store
             .apply(
                 SaveDeadline {
@@ -162,6 +173,7 @@ impl Fixture {
                     verified: true,
                 },
                 now,
+                None,
             )
             .unwrap();
         store
@@ -173,6 +185,7 @@ impl Fixture {
                     url: "https://example.org/msc".into(),
                 },
                 now,
+                None,
             )
             .unwrap();
 
@@ -197,9 +210,12 @@ impl McpClient {
         if let Some(path) = db_path {
             cmd.arg("--db").arg(path);
         }
-        cmd.env("XDG_DATA_HOME", xdg_dir)
-            .env("HOME", xdg_dir)
-            .stdin(Stdio::piped())
+        cmd.env("XDG_DATA_HOME", xdg_dir).env("HOME", xdg_dir);
+        Self::spawn_command(cmd)
+    }
+
+    fn spawn_command(mut cmd: Command) -> Self {
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
@@ -695,6 +711,7 @@ fn turkish_search_matches_across_item_types() {
                 }],
             },
             now,
+            None,
         )
         .unwrap();
     store
@@ -706,6 +723,7 @@ fn turkish_search_matches_across_item_types() {
                 colored: false,
             },
             now,
+            None,
         )
         .unwrap();
     store
@@ -723,6 +741,7 @@ fn turkish_search_matches_across_item_types() {
                 waiting: String::new(),
             },
             now,
+            None,
         )
         .unwrap();
     store
@@ -739,6 +758,7 @@ fn turkish_search_matches_across_item_types() {
                 }],
             },
             now,
+            None,
         )
         .unwrap();
     store
@@ -753,6 +773,7 @@ fn turkish_search_matches_across_item_types() {
                 verified: false,
             },
             now,
+            None,
         )
         .unwrap();
     store
@@ -764,6 +785,7 @@ fn turkish_search_matches_across_item_types() {
                 url: "https://example.org".into(),
             },
             now,
+            None,
         )
         .unwrap();
 
@@ -838,5 +860,163 @@ fn a_client_that_skips_initialize_is_named_from_its_requests() {
     assert_eq!(saved["result"]["structuredContent"]["id"], 1, "{saved}");
     let change = f.store().history(1, None).unwrap().pop().unwrap();
     assert_eq!(change.agent, "Claude Code");
+    assert!(client.close_and_wait().success());
+}
+
+#[test]
+fn writes_require_a_successful_read_after_restore() {
+    let f = Fixture::new();
+    let day = fixed_now().date_naive();
+    f.store().backup_daily(&f.db_path, day).unwrap();
+    let mut reader = McpClient::spawn(Some(&f.db_path), f.dir.path());
+    let mut writer = McpClient::spawn(Some(&f.db_path), f.dir.path());
+    let mut failed_writer = McpClient::spawn(Some(&f.db_path), f.dir.path());
+    for client in [&mut reader, &mut writer, &mut failed_writer] {
+        client.initialize("tester", None);
+    }
+    reader.call_ok("overview", json!({}));
+    writer.call_ok("save_project", json!({"stage_id":1,"name":"First write"}));
+    failed_writer.call_err("save_project", json!({"id":999,"name":"Missing"}));
+    drop(backup::restore(&f.db_path, day, fixed_now()).unwrap());
+    for client in [&mut reader, &mut writer] {
+        let patch = json!({"id":1,"notes":"Updated"});
+        for _ in 0..2 {
+            let error = client.call_err("save_project", patch.clone());
+            assert!(error.contains("restored") && error.contains("Read it again"));
+            client.call_err("get_project", json!({"id":999}));
+        }
+        assert!(f.store().history(10, None).unwrap().is_empty());
+    }
+    reader.call_ok("get_project", json!({"id":1}));
+    reader.call_ok("save_project", json!({"id":1,"notes":"Updated"}));
+    failed_writer.call_ok(
+        "save_project",
+        json!({"id":2,"notes":"First successful write"}),
+    );
+    for client in [reader, writer, failed_writer] {
+        assert!(client.close_and_wait().success());
+    }
+}
+
+#[test]
+fn a_cancelled_call_waiting_for_restore_cannot_write() {
+    let f = Fixture::new();
+    let mut client = McpClient::spawn(Some(&f.db_path), f.dir.path());
+    client.initialize("tester", None);
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(f.db_path.with_extension("db.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    // Use an id outside the request helper's sequence.
+    client.send(&json!({
+        "jsonrpc":"2.0","id":42,"method":"tools/call",
+        "params":{"name":"save_project","arguments":{"stage_id":1,"name":"Cancelled"}},
+    }));
+    assert!(client.request("ping", None)["result"].is_object());
+    thread::sleep(Duration::from_millis(100));
+    client.send(&json!({
+        "jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":42}
+    }));
+    assert!(client.request("ping", None)["result"].is_object());
+    drop(lock);
+    client.call_ok("overview", json!({}));
+    assert!(client.close_and_wait().success());
+    assert!(f.store().history(1, None).unwrap().is_empty());
+}
+
+#[test]
+fn a_committed_write_reports_success_even_when_the_snapshot_fails() {
+    let f = Fixture::new();
+    let db = rusqlite::Connection::open(&f.db_path).unwrap();
+    db.execute("UPDATE tasks SET priority='unknown' WHERE id=1", [])
+        .unwrap();
+    let mut client = McpClient::spawn(Some(&f.db_path), f.dir.path());
+    client.initialize("tester", None);
+    let output = client.call_ok("save_project", json!({"stage_id":1,"name":"Saved"}));
+    assert_eq!(output["id"], 3);
+    let message = output["message"].as_str().unwrap();
+    assert!(
+        message.contains("saved")
+            && message.contains("Do not repeat")
+            && message.contains("display")
+    );
+    let entries = f.store().history(5, None).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].item_id, 3);
+    assert!(client.close_and_wait().success());
+}
+
+#[test]
+fn mcp_takes_a_daily_backup_on_read_or_before_the_first_write() {
+    for read_first in [false, true] {
+        let f = Fixture::new();
+        let mut writer = McpClient::spawn(Some(&f.db_path), f.dir.path());
+        writer.initialize("tester", None);
+        if read_first {
+            let mut reader = McpClient::spawn(Some(&f.db_path), f.dir.path());
+            reader.initialize("tester", None);
+            thread::scope(|scope| {
+                let other = scope.spawn(|| reader.call_ok("overview", json!({})));
+                writer.call_ok("overview", json!({}));
+                other.join().unwrap();
+            });
+            assert!(reader.close_and_wait().success());
+            assert_eq!(
+                DailyBackups::default()
+                    .status(&f.db_path)
+                    .unwrap()
+                    .backups
+                    .len(),
+                1
+            );
+        }
+        writer.call_ok("save_project", json!({"stage_id":1,"name":"Added today"}));
+        let backups = DailyBackups::default().status(&f.db_path).unwrap().backups;
+        assert_eq!(backups.len(), 1);
+        let path = f
+            .dir
+            .path()
+            .join("backups")
+            .join(format!("pimp-{}.db", backups[0].day));
+        let backup = rusqlite::Connection::open(path).unwrap();
+        let projects: i64 = backup
+            .query_row("SELECT count(*) FROM projects", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(projects, 2);
+        assert!(writer.close_and_wait().success());
+    }
+}
+
+#[test]
+fn a_failed_daily_backup_does_not_block_mcp() {
+    let f = Fixture::new();
+    std::fs::write(f.dir.path().join("backups"), "Blocked").unwrap();
+    let mut client = McpClient::spawn(Some(&f.db_path), f.dir.path());
+    client.initialize("tester", None);
+    client.call_ok("overview", json!({}));
+    client.call_ok("save_project", json!({"stage_id":1,"name":"Added today"}));
+    assert!(client.close_and_wait().success());
+}
+
+#[test]
+fn a_relative_xdg_data_home_is_ignored() {
+    let f = Fixture::new();
+    let app_dir = f.dir.path().join(".local/share/dev.amos.pimp");
+    std::fs::create_dir_all(&app_dir).unwrap();
+    std::fs::rename(&f.db_path, app_dir.join("pimp.db")).unwrap();
+    let decoy = f.dir.path().join("relative/dev.amos.pimp");
+    std::fs::create_dir_all(&decoy).unwrap();
+    drop(Store::open(decoy.join("pimp.db")).unwrap());
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pimp-mcp"));
+    cmd.current_dir(f.dir.path())
+        .env("XDG_DATA_HOME", "relative")
+        .env("HOME", f.dir.path());
+    let mut client = McpClient::spawn_command(cmd);
+    client.initialize("tester", None);
+    let output = client.call_ok("overview", json!({}));
+    assert_eq!(output["projects"].as_array().unwrap().len(), 2);
     assert!(client.close_and_wait().success());
 }
