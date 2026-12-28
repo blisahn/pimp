@@ -47,11 +47,11 @@ export function ChangeRow({ change, open, undoing, onUndo, compact = false }: {
     : <strong>{change.title}</strong>;
 
   return <li className="panel history-entry" data-undone={change.undone ? "true" : undefined}>
-    <div className="history-header">
+    <div className="history-header" data-compact={compact || undefined}>
       {compact ? <button className="flex min-w-0 flex-1 items-center gap-1 text-left text-sm"
         aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
         <ChevronRight size={14} className={expanded ? "shrink-0 rotate-90" : "shrink-0"}/>
-        <span className={expanded ? "" : "truncate"}>{t.assistantSentence(change.agent, change.item, change.created, <strong>{change.title}</strong>)}</span>
+        <span className={expanded ? "min-w-0 [overflow-wrap:anywhere]" : "min-w-0 truncate"}>{t.assistantSentence(change.agent, change.item, change.created, <strong>{change.title}</strong>)}</span>
       </button> : <div className="history-summary">
         <div className="history-meta">
           <time dateTime={change.at}>{dates.time(change.at)}</time>

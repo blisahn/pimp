@@ -25,6 +25,8 @@
 
 .history-entry {
   display: grid;
+  /* An implicit column would grow to the unwrapped sentence and push the button outside. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -38,6 +40,11 @@
   align-items: start;
   justify-content: space-between;
   gap: 10px;
+}
+
+.history-header[data-compact] {
+  flex-wrap: nowrap;
+  align-items: center;
 }
 
 .history-summary {
@@ -67,6 +74,8 @@
 }
 
 .history-title-link {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   display: inline;
   font-weight: 680;
   color: var(--requirement-link);
@@ -104,6 +113,7 @@
 
 .history-fields {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   margin: 0;
   padding-top: 8px;

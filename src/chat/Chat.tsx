@@ -63,7 +63,7 @@ export function Chat({ options, project, open, page, covered }: {
   const busy = running || loading || restoring;
   const changingKey = backend && options.saving[backend];
   const checking = backends.some(b => !status[b]);
-  const configure = () => options.setDialog(true);
+  const configure = () => options.configure(backend);
   const end = () => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   };
@@ -111,7 +111,7 @@ export function Chat({ options, project, open, page, covered }: {
     return item.role === "user" ? <div key={key} data-fresh={running && index === messages.length - 1} className="max-w-[88%] justify-self-end">
       {item.context && <small className="mb-1 block text-right">{item.context}</small>}
       <p className="rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap">{item.text}</p>
-    </div> : <Reply key={key} item={item} active={false} configure={configure} open={open}
+    </div> : <Reply key={key} item={item} active={false} configure={() => options.configure(item.backend ?? backend)} open={open}
       latest={index === messages.length - 1}
       send={!busy && !changingKey && index === messages.length - 1 ? text => submit(text, context?.name ?? null, "card") : undefined}
       retry={!busy && !changingKey && previous ? () => submit(previous.text, previous.context) : undefined}/>;

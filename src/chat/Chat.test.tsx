@@ -84,12 +84,54 @@ test("shortcut, composition, streaming corrections, closed drafts, stop, retry a
   expect(api.chatSend).toHaveBeenLastCalledWith(expect.objectContaining({ backend: "claude", text: "Question" }), expect.anything());
 });
 
+test.each([
+  ["codex", "Sohbet"],
+  ["open_ai_api", "API anahtarları"],
+])("chat setup opens the right section for %s", async (backend, name) => {
+  localStorage.setItem("pimp.settings", JSON.stringify({ backend }));
+  api.chatStatus = async b => b === "codex" || b === "claude" ? { type: "not_installed" } : { type: "no_key" };
+  await start();
+  fireEvent.click(await within(document.querySelector<HTMLElement>(".chat-thread")!).findByRole("button", { name: "Ayarlar" }));
+  expect(screen.getByRole("tab", { name, selected: true })).toBeTruthy();
+});
+
+test("a running reply blocks key editing and backup restore", async () => {
+  api.chatStatusTurn = async () => ({ type: "running", id: saved.id });
+  api.chatStatus = async () => ({ type: "no_key" });
+  localStorage.setItem("pimp.settings", JSON.stringify({ chatOpen: true }));
+  render(<App/>);
+  await screen.findByRole("button", { name: "Durdur" });
+  fireEvent.click(document.querySelector(".settings-trigger")!);
+  await userEvent.click(screen.getByRole("tab", { name: "API anahtarları" }));
+  expect((await screen.findByLabelText("OpenAI API anahtarı")).matches(":disabled")).toBe(true);
+  await userEvent.click(screen.getByRole("tab", { name: "Yedekler" }));
+  expect(await screen.findByRole("button", { name: "Geri yükle" })).toHaveProperty("disabled", true);
+});
+
+test("closing settings discards an unfinished API key", async () => {
+  api.chatStatus = async () => ({ type: "no_key" });
+  const save = vi.spyOn(api, "chatSetKey");
+  await start();
+  async function openKeys() {
+    fireEvent.click(document.querySelector(".settings-trigger")!);
+    expect(screen.getByRole("tab", { name: "Görünüm", selected: true })).toBeTruthy();
+    await userEvent.click(screen.getByRole("tab", { name: "API anahtarları" }));
+    return screen.findByLabelText("OpenAI API anahtarı");
+  }
+  fireEvent.change(await openKeys(), { target: { value: "unfinished-key" } });
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(await openKeys()).toHaveProperty("value", "");
+  expect(save).not.toHaveBeenCalled();
+  expect(JSON.stringify(localStorage)).not.toContain("unfinished-key");
+});
+
 test("no automatic paid selection and no retained password", async () => {
   api.chatStatus = async b => b === "codex" || b === "claude" ? { type: "not_installed" } : { type: "api_ready" };
   const set = vi.spyOn(api, "chatSetKey");
   await start();
   expect((screen.getByLabelText("Asistan") as HTMLSelectElement).value).toBe("");
   fireEvent.click(document.querySelector(".settings-trigger")!);
+  await userEvent.click(screen.getByRole("tab", { name: "API anahtarları" }));
   const editor = (await screen.findByText("OpenAI API", { selector: "strong" })).parentElement!.parentElement!;
   const scope = within(editor);
   fireEvent.click(await scope.findByText("Değiştir"));
@@ -120,6 +162,7 @@ test("single undo and restored conversation lose obsolete cards", async () => {
   click("Geri al");
   await screen.findByText("Geri alındı");
   fireEvent.click(document.querySelector(".settings-trigger")!);
+  await userEvent.click(screen.getByRole("tab", { name: "Yedekler" }));
   fireEvent.click(await screen.findByText("Geri yükle"));
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByText("Geri yükle"));
   await waitFor(() => expect(api.chatOpen).toHaveBeenCalledTimes(2));
@@ -245,8 +288,9 @@ test("uses the saved model during catalog loading and selects the default if it 
   expect(api.chatSend).toHaveBeenNthCalledWith(1, expect.objectContaining({ model: "saved-model" }), expect.anything());
   await act(async () => loadCatalog(catalog));
   fireEvent.click(document.querySelector(".settings-trigger")!);
+  await userEvent.click(screen.getByRole("tab", { name: "API anahtarları" }));
   const editor = (await screen.findByText("OpenAI API", { selector: "strong" })).parentElement!.parentElement!;
-  expect((within(editor).getByLabelText("Model") as HTMLSelectElement).value).toBe(fallback);
+  expect(within(editor).getByRole("combobox", { name: "Model" }).textContent).toBe(fallback);
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   fireEvent.change(input, { target: { value: "Next question" } });
   click("Gönder");
@@ -263,6 +307,7 @@ test.each(["save", "remove"])("blocks sending and automatic Settings while a key
   api.chatClearKey = pending;
   const input = await start();
   fireEvent.click(document.querySelector(".settings-trigger")!);
+  await userEvent.click(screen.getByRole("tab", { name: "API anahtarları" }));
   const dialog = await screen.findByRole("dialog");
   const editor = within(within(dialog).getByText("OpenAI API", { selector: "strong" }).parentElement!.parentElement!);
   if (operation === "save") {
@@ -628,6 +673,30 @@ test("the live reply stays with its conversation while another is read", async (
   fireEvent.click(screen.getByText(saved.title));
   await within(screen.getByRole("log")).findByText("Geri al");
   expect(screen.queryByLabelText("Yeni yanıt")).toBeNull();
+});
+
+test.each([
+  ["tr", "Önceki sohbetler", "Geri al", "Sonradan değişti"],
+  ["en", "Earlier chats", "Undo", "Changed since"],
+])("long change titles keep their action and status when expanded (%s)", async (language, earlier, undo, note) => {
+  const title = "W".repeat(400);
+  saved.messages[1]!.change_ids = Array.from({ length: 10 }, (_, i) => i + 1);
+  api.chatOpen = async () => saved;
+  api.changes = async ids => ids.map(id => ({ ...demoHistory[1]!, id, title, can_undo: id !== 9 }));
+  localStorage.setItem("pimp.settings", JSON.stringify({ language, chatOpen: true }));
+  render(<App/>);
+  fireEvent.click(await screen.findByRole("button", { name: earlier }));
+  fireEvent.click(await screen.findByText(saved.title));
+  const log = within(screen.getByRole("log"));
+  await log.findByText(note);
+  const rows = log.getAllByRole("listitem");
+  expect(rows).toHaveLength(10);
+  for (const row of rows.slice(0, 2)) {
+    const toggle = within(row).getByRole("button", { name: new RegExp(title) });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(within(row).getByText(row === rows[0] ? undo : note)).toBeTruthy();
+  }
 });
 
 test("three changes start compact with undo all first and independent disclosures", async () => {

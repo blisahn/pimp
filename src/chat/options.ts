@@ -5,7 +5,8 @@ import { reportError, useApp } from "@/lib/state";
 import { names } from "./words";
 
 export const backends = Object.keys(names) as ChatBackend[];
-type Probe = ChatStatus | { type: "error"; failure: ChatFailure };
+export type Probe = ChatStatus | { type: "error"; failure: ChatFailure };
+export type Section = "appearance" | "language" | "chat" | "keys" | "backups";
 export const ready = (probe?: Probe) => probe?.type === "ready" || probe?.type === "api_ready";
 
 export function failureOf(error: unknown): ChatFailure {
@@ -18,6 +19,7 @@ export function useChatOptions(page = false) {
   const { client } = useApp();
   const { settings } = useSettings();
   const [dialog, setDialog] = useState(false);
+  const [section, setSection] = useState<Section>("appearance");
   const [running, setRunning] = useState(false);
   const [catalog, setCatalog] = useState<ApiModels[]>();
   const [status, setStatus] = useState<Partial<Record<ChatBackend, Probe>>>({});
@@ -51,6 +53,12 @@ export function useChatOptions(page = false) {
     }
   }
 
+  // Opens Settings where the given assistant can be set up.
+  function configure(b?: ChatBackend) {
+    setSection(b && b !== "codex" && b !== "claude" ? "keys" : "chat");
+    setDialog(true);
+  }
+
   const visible = page || !!settings.chatOpen;
   const wasOpen = useRef({ dialog: false, chat: false });
   useEffect(() => {
@@ -68,6 +76,6 @@ export function useChatOptions(page = false) {
     const group = catalog.find(g => g.backend === b);
     return group?.choices.find(c => c.id === settings[b])?.id ?? group?.default;
   }
-  return { running, setRunning, dialog, setDialog, catalog, status, saving, saved, changeKey, backend, model };
+  return { running, setRunning, dialog, setDialog, section, setSection, configure, catalog, status, saving, saved, changeKey, backend, model };
 }
 export type Options = ReturnType<typeof useChatOptions>;

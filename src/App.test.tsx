@@ -473,10 +473,49 @@ test("columns keep their view and filter and start creation in the chosen stage"
   expect(within(screen.getByRole("dialog")).getByRole("combobox", { name: "Aşama" }).textContent).toBe("Hazırlanıyor");
 });
 
-test("stage controls reorder by id and save the closed flag", async () => {
+async function moveStageUp() {
   const user = await board(true);
   await user.click(screen.getByRole("button", { name: "Aşamaları yönet" }));
-  await user.click(screen.getByRole("button", { name: "Hazırlanıyor sola taşı" }));
+  const list = within(screen.getByRole("list", { name: "Aşamaları yönet" }));
+  // Give dnd-kit the row geometry missing in jsdom.
+  list.getAllByRole("listitem").forEach((row, index) => {
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 52 * index, 460, 52));
+  });
+  list.getByRole("button", { name: "Hazırlanıyor aşamasını taşı" }).focus();
+  await user.keyboard("[Space]{ArrowUp}");
+  return { user, order: () => list.getAllByRole("listitem").map(row => row.dataset.stage) };
+}
+
+test("Escape cancels a stage drag without closing the window", async () => {
+  const { user, order } = await moveStageUp();
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("dialog", { name: "Aşamaları yönet" })).toBeTruthy();
+  expect(order()).toEqual(["1", "2", "3", "4"]);
+  expect(apply).not.toHaveBeenCalled();
+});
+
+test("stage reorder respects additions and removals since pickup", async () => {
+  const { user } = await moveStageUp();
+  const area = demo.areas[0]!;
+  const stages = [...area.stages.slice(0, 3), { ...area.stages[3]!, id: 5 }];
+  snapshot.mockResolvedValueOnce({ ...demo, data_version: 2, areas: [{ ...area, stages }] });
+  await user.keyboard("[Space]");
+  expect(apply).toHaveBeenCalledWith({ type: "reorder_stages", area_id: 1, stage_ids: [2, 1, 3, 5] }, 2);
+});
+
+test("a failed reorder restores the stored order after showing the drop immediately", async () => {
+  let reject!: (reason: unknown) => void;
+  apply.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  const { user, order } = await moveStageUp();
+  await user.keyboard("[Space]");
+  expect(order()).toEqual(["2", "1", "3", "4"]);
+  await act(async () => reject({ code: "storage" }));
+  expect(order()).toEqual(["1", "2", "3", "4"]);
+});
+
+test("stage controls reorder by id and save the closed flag", async () => {
+  const { user } = await moveStageUp();
+  await user.keyboard("[Space]");
   expect(apply).toHaveBeenCalledWith({ type: "reorder_stages", area_id: 1, stage_ids: [2, 1, 3, 4] }, demo.data_version);
   await user.click(screen.getByRole("button", { name: "Hazırlanıyor düzenle" }));
   await user.clear(screen.getByLabelText("Aşama adı"));
@@ -891,6 +930,7 @@ test("settings shows backup status and lets the user cancel a dated restore", as
   backupStatus.mockResolvedValue({ backups: sampleBackups, last_failure: true });
   const user = await home();
   await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  await user.click(screen.getByRole("tab", { name: "Yedekler" }));
   const list = within(await screen.findByRole("list", { name: "Yedekler" }));
   expect(list.getAllByRole("listitem").map(row => row.querySelector("time")?.dateTime)).toEqual([
     "2030-01-02", "2030-01-01",
@@ -909,6 +949,7 @@ test("settings shows backup status and lets the user cancel a dated restore", as
 
 async function restoreFirstBackup(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  await user.click(screen.getByRole("tab", { name: "Yedekler" }));
   const backups = within(await screen.findByRole("list", { name: "Yedekler" }));
   await user.click(backups.getAllByRole("button", { name: "Geri yükle" })[0]!);
   await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Geri yükle" }));
@@ -970,6 +1011,19 @@ test("keyboard settings apply the theme immediately and retain it across mounts"
   await user.keyboard("{Enter}");
   const dialog = within(await screen.findByRole("dialog", { name: "Ayarlar" }));
   expect(dialog.getByRole("radio", { name: "Açık", checked: true })).toBeTruthy();
+  const selected = (name: string) => expect(document.activeElement).toBe(dialog.getByRole("tab", { name, selected: true }));
+  selected("Görünüm");
+  await user.keyboard("{ArrowDown}");
+  selected("Dil");
+  expect(dialog.queryByRole("group", { name: "Tema" })).toBeNull();
+  await user.keyboard("{End}");
+  selected("Yedekler");
+  await user.keyboard("{ArrowUp}");
+  selected("API anahtarları");
+  await user.keyboard("{Home}");
+  selected("Görünüm");
+  await user.tab();
+  await user.tab();
   await user.keyboard("{ArrowRight}");
   expect(dialog.getByRole("radio", { name: "Koyu", checked: true })).toBeTruthy();
   expect(root.classList.contains("dark")).toBe(true);
@@ -996,6 +1050,7 @@ test("black persists and disables accent controls while keeping the stored accen
   await user.click(blue);
   expect(JSON.parse(localStorage.getItem("pimp.settings")!)).toMatchObject({ theme: "black", accent: "pink" });
 
+  await user.click(screen.getByRole("tab", { name: "Dil" }));
   await user.click(screen.getByRole("radio", { name: "English" }));
   cleanup();
   root.classList.remove("dark", "black");
@@ -1047,6 +1102,7 @@ test("accent radios apply the selection by keyboard and persist across mounts", 
   expect(root.dataset.accent).toBe("pink");
   expect(JSON.parse(localStorage.getItem("pimp.settings")!)).toMatchObject({ accent: "pink" });
 
+  await user.click(screen.getByRole("tab", { name: "Dil" }));
   await user.click(screen.getByRole("radio", { name: "English" }));
   cleanup();
   delete root.dataset.accent;
@@ -1700,11 +1756,13 @@ test("switching language translates an open session and its undo toast, then per
   expect(document.documentElement.lang).toBe("tr");
   await user.click(screen.getByRole("button", { name: "Ayarlar" }));
   const dialog = screen.getByRole("dialog", { name: "Ayarlar" });
+  await user.click(screen.getByRole("tab", { name: "Dil" }));
   await user.click(within(dialog).getByRole("radio", { name: "English" }));
   expect(screen.getByRole("dialog", { name: "Settings" })).toBe(dialog);
   const language = within(dialog).getByRole("group", { name: "Language" });
   expect(within(language).getByRole("radio", { name: "Türkçe" })).toBeTruthy();
   expect(within(language).getByRole("radio", { name: "English", checked: true })).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Appearance" }));
   expect(within(dialog).getByRole("group", { name: "Theme" })).toBeTruthy();
   expect(document.documentElement.lang).toBe("en");
   expect(document.title).toBe("PIMP");
@@ -1733,6 +1791,7 @@ test("a write error arriving after a language switch uses the current language",
   apply.mockImplementationOnce(() => new Promise((_, reject) => { rejectWrite = reject; }));
   await user.click(screen.getByRole("checkbox", { name: "Portfolyoyu yükle" }));
   await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  await user.click(screen.getByRole("tab", { name: "Dil" }));
   await user.click(screen.getByRole("radio", { name: "English" }));
   await act(async () => { rejectWrite({ code: "storage", message: "Database error" }); });
   await screen.findByText("Could not access the database.");
@@ -1743,7 +1802,9 @@ test.each([null, 1, "EN", "en-GB", ["en"]])("invalid stored language %j falls ba
   const user = await home();
   expect(document.documentElement.lang).toBe("tr");
   await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  await user.click(screen.getByRole("tab", { name: "Dil" }));
   expect(screen.getByRole("radio", { name: "Türkçe", checked: true })).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Görünüm" }));
   expect(screen.getByRole("radio", { name: "Koyu", checked: true })).toBeTruthy();
 });
 
@@ -1824,6 +1885,7 @@ test("an untouched first area uses the new language and a typed name survives th
   const name = await screen.findByRole("textbox", { name: "Alan adı" });
   expect(name).toHaveProperty("value", "Yüksek Lisans");
   await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  await user.click(screen.getByRole("tab", { name: "Dil" }));
   await user.click(screen.getByRole("radio", { name: "English" }));
   await user.keyboard("{Escape}");
   expect(screen.getByRole("textbox", { name: "Area name" })).toBe(name);
@@ -1831,6 +1893,7 @@ test("an untouched first area uses the new language and a typed name survives th
   await user.clear(name);
   await user.type(name, "Kişisel Alan");
   await user.click(screen.getByRole("button", { name: "Settings" }));
+  await user.click(screen.getByRole("tab", { name: "Language" }));
   await user.click(screen.getByRole("radio", { name: "Türkçe" }));
   await user.click(screen.getByRole("radio", { name: "English" }));
   await user.keyboard("{Escape}");

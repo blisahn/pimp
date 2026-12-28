@@ -1,0 +1,58 @@
+.stage-window[data-slot] {
+  max-width: min(520px, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  padding: 24px;
+  gap: 16px;
+}
+.stage-confirm[data-slot] {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 24px;
+}
+/* The padding keeps focus outlines inside the scrolling box. */
+.stage-scroll {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 5px;
+  margin: -5px;
+}
+.stage-list { border: 1px solid var(--border); border-radius: 12px; }
+.stage-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px 10px 6px 6px;
+  background: var(--popover);
+}
+.stage-row + .stage-row { border-top: 1px solid var(--border); }
+.stage-row:first-child { border-radius: 11px 11px 0 0; }
+.stage-row:last-child { border-radius: 0 0 11px 11px; }
+.stage-row:is(:hover, :focus-within) { background: var(--muted); }
+.stage-row[data-dragging=true] {
+  position: relative;
+  z-index: 1;
+  background: var(--accent);
+  box-shadow: 0 6px 18px var(--drag-shadow);
+}
+.stage-row .stage-handle {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 32px;
+  border-radius: 6px;
+  color: var(--drag-handle);
+  cursor: grab;
+  touch-action: none;
+}
+.stage-row[data-dragging=true] .stage-handle { cursor: grabbing; }
+/* The board's stage color without its pill. */
+.stage-row .stage.stage-dot { padding: 0; gap: 0; background: none; flex: none; }
+.stage-row .stage.stage-dot::before { width: 10px; height: 10px; }
+.stage-name { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; font-weight: 560; }
+.stage-count { flex: none; color: var(--muted-foreground); font-size: 13px; font-variant-numeric: tabular-nums; }

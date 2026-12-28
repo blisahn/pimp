@@ -32,7 +32,9 @@ function RestoreButton({ day, busy, restore }: { day: DateString; busy: boolean;
   </AlertDialog>;
 }
 
-export function Backups({ loadStatus, restore, busy, snapshot }: {
+export function Backups({ loadStatus, restore, busy, snapshot, embedded = false }: {
+  // The settings window supplies the heading and scrolls as a whole.
+  embedded?: boolean;
   loadStatus: () => Promise<BackupStatus>;
   restore: Restore;
   busy: boolean;
@@ -56,15 +58,15 @@ export function Backups({ loadStatus, restore, busy, snapshot }: {
 
   const latest = status?.backups[0];
   if (!snapshot && !latest && !failed) return null;
-  return <section className="grid w-full max-w-sm min-w-0 gap-2 text-sm">
-    <h2 className="font-medium">{t.backups}</h2>
+  return <section className={embedded ? "grid min-w-0 gap-3 text-sm" : "grid w-full max-w-sm min-w-0 gap-2 text-sm"}>
+    {!embedded && <h2 className="font-medium">{t.backups}</h2>}
     {latest && <p>{t.lastBackup(dates.date(latest.day))}</p>}
     {status && !latest && !failed && <p>{t.noBackups}</p>}
     {(!status && !failed) && <p role="status">{t.loading}</p>}
     {status?.last_failure && <p role="status" className="font-medium">{t.dailyBackupFailed}</p>}
     {failed && <p role="status" className="font-medium">{t.backupListFailed}</p>}
     <p className="text-muted-foreground">{t.backupsLocal}</p>
-    {latest && <ul aria-label={t.backups} className="max-h-52 overflow-y-auto divide-y rounded-md border px-2">
+    {latest && <ul aria-label={t.backups} className={embedded ? "divide-y rounded-xl border px-3" : "max-h-52 overflow-y-auto divide-y rounded-md border px-2"}>
       {status.backups.map(({ day, size }) => <li key={day} className="flex items-center justify-between gap-2 py-1.5">
         <span>
           <time dateTime={day}>{dates.date(day)}</time>
