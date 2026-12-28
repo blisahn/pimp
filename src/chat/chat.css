@@ -37,9 +37,8 @@
   .shell[data-chat-docked=true] .project-panel { right: 0; }
 }
 .chat small { color: var(--muted-foreground); }
-.chat :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 /* The box around the input shows its focus. */
-.chat textarea:focus-visible { outline: none; }
+.chat textarea:focus-visible { outline: none !important; }
 .chat select {
   appearance: none;
   padding: 4px 22px 4px 8px;

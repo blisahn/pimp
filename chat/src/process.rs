@@ -1,7 +1,10 @@
 use super::*;
 use rustix::{
     fs::{OFlags, fcntl_setfl},
-    process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid},
+    process::{
+        Pid, Signal, WaitId, WaitIdOptions, kill_process_group, set_parent_process_death_signal,
+        waitid,
+    },
 };
 use std::{
     ffi::OsStr,
@@ -118,6 +121,12 @@ impl<'a> Process<'a> {
     pub fn spawn(cmd: &mut Command, cancel: &'a AtomicBool) -> Result<Self> {
         if cancel.load(Ordering::Relaxed) {
             return Err(Failure::Cancelled);
+        }
+        // Drop cannot run when the app itself is killed, for example at logout. The kernel
+        // then ends the program. The signal follows this thread, which outlives the process.
+        // SAFETY: between fork and exec this makes one prctl call and allocates nothing.
+        unsafe {
+            cmd.pre_exec(|| Ok(set_parent_process_death_signal(Some(Signal::KILL))?));
         }
         let mut child = cmd
             .process_group(0)
