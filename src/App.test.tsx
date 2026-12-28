@@ -57,6 +57,14 @@ async function projectPage() {
   return user;
 }
 
+const areaButton = (name: string) =>
+  within(screen.getByRole("navigation", { name: "Alanlar" })).getByRole("button", { name });
+
+async function pickArea(user: ReturnType<typeof userEvent.setup>, name: string | RegExp) {
+  await user.click(within(screen.getByRole("heading", { level: 1 })).getByRole("button"));
+  await user.click(screen.getByRole("menuitemradio", { name }));
+}
+
 async function detail(name = "Veri Bilimi") {
   const user = await projectPage();
   await user.click(within(screen.getByRole("list", { name: "Projeler" })).getByText(name));
@@ -70,6 +78,7 @@ test("health and area filters preserve the core order", async () => {
     ...demo, areas: [first, { id: 2, name: "İkinci alan", fields: [], stages: [{ id: 5, name: "İlk", closed: false }] }],
     projects: demo.projects.map(p => p.id === 3 ? { ...p, area_id: 2, stage_id: 5, values: [] } : p),
   });
+  localStorage.setItem("pimp.settings", '{"area":"all"}');
   const user = await projectPage();
   const projects = within(screen.getByRole("list", { name: "Projeler" }));
   await user.click(screen.getByRole("button", { name: /^Riskli 3/ }));
@@ -298,7 +307,7 @@ test("deleting a project warns about orphaned tasks and returns to the project l
   snapshot.mockResolvedValue({ ...demo, projects: demo.projects.slice(1) });
   await user.click(dialog.getByRole("button", { name: "Sil" }));
   expect(apply).toHaveBeenCalledWith({ type: "delete_project", id: 1 });
-  expect(await screen.findByRole("heading", { name: "Tüm projeler" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Yüksek Lisans", level: 1 })).toBeTruthy();
   expect(screen.queryByRole("complementary", { name: "Proje ayrıntıları" })).toBeNull();
   expect(within(screen.getByRole("list", { name: "Projeler" })).queryByText("Veri Bilimi")).toBeNull();
 });
@@ -554,7 +563,7 @@ test("project fields switch by area and keep separate drafts even with the same 
   }] });
   const user = await projectPage();
   const list = within(screen.getByRole("list", { name: "Projeler" }));
-  await user.click(screen.getByRole("button", { name: "Yüksek Lisans" }));
+  await user.click(areaButton("Yüksek Lisans"));
   expect(list.getAllByText("Ülke")).toHaveLength(demo.projects.length);
   expect(list.getAllByText("Almanya")).toHaveLength(2);
   await user.click(screen.getByRole("button", { name: "Yeni proje" }));
@@ -670,7 +679,8 @@ test("the area filter applies to all four views and can be cleared", async () =>
     expect(screen.queryByRole("button", { name: /Veri Bilimi/ })).toBeNull();
     expect(within(screen.getByRole("main")).getAllByText("Etkileşim Tasarımı").some(el => !el.closest("[hidden]"))).toBe(true);
   }
-  await user.click(screen.getByRole("button", { name: "Hepsini göster" }));
+  await pickArea(user, /^Tüm alanlar/);
+  expect(screen.getByRole("heading", { name: "Tüm alanlar", level: 1 })).toBeTruthy();
   expect(screen.getByRole("region", { name: "Hazırlanıyor" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Pano", pressed: true })).toBeTruthy();
 });
@@ -1173,7 +1183,7 @@ test("search uses Turkish casing across fields, project names and pages", async 
   await user.keyboard("{ArrowUp}{Enter}");
   expect(screen.getByRole("heading", { name: "Kentsel Tasarım" })).toBeTruthy();
   await user.keyboard("{Control>}k{/Control}PROJELER{Enter}");
-  expect(screen.getByRole("heading", { name: "Tüm projeler" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Yüksek Lisans", level: 1 })).toBeTruthy();
 });
 
 test("remembers the view and hide-done independently of malformed preferences", async () => {
@@ -1486,12 +1496,43 @@ test("star moves a task without completion, folding preserves counts and survive
   expect(screen.getByRole("checkbox", { name: "Portfolyoyu yükle" })).toBeTruthy();
 });
 
-test("multiple late projects open the late filter across areas", async () => {
-  snapshot.mockResolvedValue({ ...demo, projects: demo.projects.map(p => p.id <= 5 ? { ...p, health: "late" } : p) });
+test("multiple late projects open the late filter across areas once, keeping the chosen area", async () => {
+  const second = { id: 2, name: "İkinci alan", fields: [], stages: [{ id: 5, name: "İlk", closed: false }] };
+  snapshot.mockResolvedValue({ ...demo, areas: [...demo.areas, second],
+    projects: demo.projects.map(p => p.id > 5 ? p : { ...p, health: "late", ...p.id === 1 && { area_id: 2, stage_id: 5, values: [] } }) });
+  localStorage.setItem("pimp.settings", '{"area":2}');
   const user = await home();
   await user.click(screen.getByRole("button", { name: "5 gecikmiş proje" }));
-  expect(screen.getByRole("heading", { name: "Tüm projeler" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Tüm alanlar" })).toBeTruthy();
   expect(screen.getByRole("button", { name: /Gecikmiş 5/, pressed: true })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Projeler" }));
+  expect(screen.getByRole("heading", { name: "İkinci alan", level: 1 })).toBeTruthy();
+});
+
+test("the page title chooses the area, remembers it and falls back when it is gone", async () => {
+  const second = { id: 2, name: "İkinci alan", fields: [], stages: [{ id: 5, name: "İlk", closed: false }] };
+  const two = { ...demo, areas: [...demo.areas, second], projects: demo.projects.map(p => p.id === 2 ? { ...p, area_id: 2, stage_id: 5, values: [] } : p) };
+  snapshot.mockResolvedValue(two);
+  localStorage.setItem("pimp.settings", '{"area":{"bad":1}}');
+  const user = await projectPage();
+  expect(screen.getByRole("heading", { name: "Yüksek Lisans", level: 1 })).toBeTruthy();
+  expect(areaButton("Yüksek Lisans").getAttribute("aria-current")).toBe("true");
+  await user.click(screen.getByRole("button", { name: /^Gecikmiş 1/ }));
+  await pickArea(user, /^İkinci alan/);
+  // The late filter would leave the new area empty, so it goes away.
+  expect(screen.getByRole("button", { name: /^Tümü 1/, pressed: true })).toBeTruthy();
+  expect(areaButton("İkinci alan").getAttribute("aria-current")).toBe("true");
+  await user.click(screen.getByRole("button", { name: "Bugün" }));
+  expect(areaButton("İkinci alan").getAttribute("aria-current")).toBeNull();
+  cleanup();
+  await projectPage();
+  expect(screen.getByRole("heading", { name: "İkinci alan", level: 1 })).toBeTruthy();
+  cleanup();
+  snapshot.mockResolvedValue(demo);
+  await projectPage();
+  expect(screen.getByRole("heading", { name: "Yüksek Lisans", level: 1 })).toBeTruthy();
+  await user.click(within(screen.getByRole("heading", { level: 1 })).getByRole("button"));
+  expect(screen.queryByRole("menuitemradio", { name: /^Tüm alanlar/ })).toBeNull();
 });
 
 test("overdue dates carry the late color in all task views and nearest deadline follows health", async () => {
@@ -1642,7 +1683,7 @@ test("search returns to its origin or focuses the chosen page heading", async ()
   await user.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(trigger));
   await user.keyboard("{Control>}k{/Control}projeler{Enter}");
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Tüm projeler" })));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Yüksek Lisans", level: 1 })));
 });
 
 test("overlay panel isolates the page, cycles focus and allows search and dialogs", async () => {
@@ -1761,7 +1802,7 @@ test("board lanes share the full width and scroll below their minimum", () => {
 
 test("switching language translates an open session and its undo toast, then persists", async () => {
   const user = await projectPage();
-  await user.click(screen.getByRole("button", { name: "Yüksek Lisans" }));
+  await user.click(areaButton("Yüksek Lisans"));
   await user.click(screen.getByRole("button", { name: /^Gecikmiş 1/ }));
   await user.click(screen.getByRole("button", { name: /^Veri Bilimi,/ }));
   const panel = screen.getByRole("complementary", { name: "Proje ayrıntıları" });
@@ -1865,7 +1906,7 @@ test("every page, project view and the date picker render in English", async () 
   expectEnglish(document.body);
 
   await user.click(screen.getByRole("button", { name: "Projects" }));
-  expect(screen.getByRole("heading", { name: "All projects" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1, name: neutralDemo.areas[0]!.name })).toBeTruthy();
   expectEnglish(document.body);
   for (const view of ["Board", "Timeline", "Calendar"]) {
     await user.click(screen.getByRole("button", { name: view }));
@@ -2529,7 +2570,8 @@ test.each([0, 2, 30])("icon menu keeps navigation, focus and distinct area short
     act(() => buttons.at(-1)!.focus());
     await waitFor(() => expect(screen.getByRole("tooltip").textContent).toBe("Alan " + size + " · 0"));
     await user.keyboard("{Enter}");
-    expect(buttons.at(-1)?.getAttribute("aria-current")).toBe("page");
+    expect(buttons.at(-1)?.getAttribute("aria-current")).toBe("true");
+    expect(pages[1]!.getAttribute("aria-current")).toBe("page");
   }
   await user.click(screen.getByRole("button", { name: "Alanları yönet" }));
   expect(screen.getByRole("dialog", { name: "Alanları yönet" })).toBeTruthy();

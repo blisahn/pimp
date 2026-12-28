@@ -439,6 +439,7 @@ small { font-size: 13px; }
 [data-slot=checkbox][aria-checked=false] { border-color: var(--checkbox-border); }
 .today-task [data-slot=checkbox]::after { inset: -5px; }
 .project-header { margin: 14px 0 8px; }
+.project-header > :only-child { margin-left: auto; }
 .project-name { text-align: left; font-size: 14px; font-weight: 670; line-height: 1.35; width: 100%; justify-content: space-between; }
 .project-subtitle, .countdown { color: var(--muted-foreground); font-size: 13px; font-weight: 450; }
 .countdown strong { display: block; font-size: 14px; font-weight: 660; }
@@ -574,6 +575,8 @@ input[type=radio] { accent-color: var(--primary); width: 17px; height: 17px; }
 .rail :is(header, .brand) button:hover, .rail button:hover, #hits button:hover { background: var(--accent); }
 .rail button[aria-current] { background: var(--nav-selected, var(--hero)); color: var(--selection-text, white); font-weight: 600; }
 .rail [aria-current] small { color: inherit; }
+/* The chosen area is part of the current page, so it stays quieter than the page itself. */
+.rail .areas button[aria-current] { background: var(--accent); color: var(--foreground); }
 .shell > main { flex: 1; min-width: 0; container-type: inline-size; }
 .shell main, .project-panel { overflow-wrap: anywhere; }
 .page { height: 100%; overflow: auto; padding: 18px 20px 36px; }

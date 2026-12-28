@@ -48,7 +48,9 @@ Search, area management and settings remain available at either width (ADR 0029)
    The task card opens on Today with starred, overdue and due-today groups. Upcoming and Done
    (finished today) have their own tabs. Each tab shows a count and supports arrow keys.
    Lists scroll inside the card. The ring counts only starred tasks (ADR 0018 and 0029).
-2. **Projects.** One page, filtered by area, health and hidden finished projects, with four views (ADR 0015):
+2. **Projects.** One page with four views (ADR 0015), filtered by area, health and hidden finished projects.
+   The page title is the area picker. The page opens on the last chosen area, at first the first one; "All areas"
+   is an option (ADR 0030). The late list on Today shows every area once without changing the choice:
    - **List** (default): compact rows grouped by stage, most urgent first: name, subtitle field,
      colored field, health, deadline, progress and next step.
    - **Board:** projects by stage; drag to move.

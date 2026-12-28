@@ -83,7 +83,7 @@ function DeleteArea({ area, deleted }: { area: Area; deleted: (id: Id) => void }
   </AlertDialog>;
 }
 
-export function Areas({ deleted }: { deleted: (id: Id) => void }) {
+export function Areas() {
   const { t } = useI18n();
   const { snapshot, loading } = useApp();
   const [open, setOpen] = useState(false);
@@ -117,7 +117,6 @@ export function Areas({ deleted }: { deleted: (id: Id) => void }) {
           <DeleteArea area={area} deleted={id => {
             if (editing === id) edit(undefined);
             if (fieldsOf === id) setFieldsOf(undefined);
-            deleted(id);
           }}/>
           {editing === area.id && <div className="w-full">
             <AreaNameForm {...discard} area={area} close={() => edit(undefined)}/>

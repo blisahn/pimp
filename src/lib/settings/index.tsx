@@ -1,4 +1,5 @@
 import { backendNames, type ChatBackend } from "../chat";
+import type { Id } from "../model";
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { getMessages, type Language } from "../i18n/messages";
 import { translateNotifications } from "../i18n/notifications";
@@ -10,6 +11,8 @@ export const groups = ["starred", "overdue", "due_today"] as const;
 export type Group = typeof groups[number];
 
 export interface Settings {
+  /** The area shown on the Projects page. Without one, the first area. */
+  area?: Id | "all";
   menuCollapsed?: boolean;
   chatOpen?: boolean;
   backend?: ChatBackend;
@@ -30,6 +33,7 @@ export function readSettings(): Settings {
   try {
     const stored = JSON.parse(localStorage.getItem(key) ?? "{}");
     return {
+      area: stored?.area === "all" || Number.isSafeInteger(stored?.area) ? stored.area : undefined,
       menuCollapsed: stored?.menuCollapsed === true,
       chatOpen: stored?.chatOpen === true,
       backend: typeof stored?.backend === "string" && Object.hasOwn(backendNames, stored.backend) ? stored.backend : undefined,

@@ -49,8 +49,11 @@ function Shell() {
   const options = useChatOptions(chatPage);
   const [visited, setVisited] = useState<Page[]>(["today"]);
   const [health, setHealth] = useState<Health | null>(null);
-  const [areaId, filter] = useState<Id>();
-  const area = areas.find(a => a.id === areaId);
+  // The late list on Today spans every area without changing the remembered choice.
+  const [everyArea, showEveryArea] = useState(false);
+  const areaOf = (choice?: Id | "all") => areas.length > 1 && choice === "all" ? undefined
+    : areas.find(a => a.id === choice) ?? areas[0];
+  const area = areaOf(everyArea ? "all" : settings.area);
   const [id, setId] = useState<Id>();
   const project = projects.find(p => p.id === id);
   const [creating, setCreating] = useState<{ areaId: Id; stageId?: Id; revision: number }>();
@@ -85,17 +88,24 @@ function Shell() {
     documents: tasks.filter(t => !t.done_at && t.project_ids.length > 1).length,
   };
 
-  function navigate(next: Page, selected?: Id) {
+  function navigate(next: Page, selected?: Id | "all") {
     if (chatPage !== (next === "chat")) chatTransition("page", () => showPage(next, selected));
     else showPage(next, selected);
   }
-  function showPage(next: Page, selected?: Id) {
+  function chooseArea(selected: Id | "all") {
+    update({ area: selected });
+    showArea(selected);
+  }
+  function showArea(choice?: Id | "all") {
+    showEveryArea(false);
+    const next = areaOf(choice);
+    if (health && !projects.some(p => (!next || p.area_id === next.id) && p.health === health)) setHealth(null);
+  }
+  function showPage(next: Page, selected?: Id | "all") {
     if (next !== "chat") setVisited(prev => prev.includes(next) ? prev : [...prev, next]);
     setPage(next);
-    if (selected !== areaId && health && !projects.some(p => (selected === undefined || p.area_id === selected) && p.health === health)) {
-      setHealth(null);
-    }
-    filter(selected);
+    if (selected !== undefined) chooseArea(selected);
+    else showArea(settings.area);
     showSearch(false);
     setId(undefined);
   }
@@ -117,9 +127,8 @@ function Shell() {
     setId(undefined);
   }
   useEffect(() => {
-    if (areaId !== undefined && !area) filter(undefined);
     if (id !== undefined && !project) close();
-  }, [areaId, area, id, project]);
+  }, [id, project]);
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
       if (e.defaultPrevented || document.querySelector('[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-dragging=true]')) return;
@@ -167,14 +176,14 @@ function Shell() {
             return <RailHint key={key} label={t.pages[key]} count={counts[key]}>
               <button aria-label={t.pages[key]} aria-describedby={counts[key] !== undefined ? "count-" + key : undefined}
                 disabled={!areas.length && key !== "chat" && !(chatPage && key === "today")}
-                aria-current={(areas.length || chatPage) && page === key && !area ? "page" : undefined} onClick={() => navigate(key)}>
+                aria-current={(areas.length || chatPage) && page === key ? "page" : undefined} onClick={() => navigate(key)}>
                 <Icon size={18}/><span>{t.pages[key]}</span>
                 {counts[key] !== undefined && <small id={"count-" + key}>{counts[key]}</small>}
               </button>
             </RailHint>;
           })}
         </nav>
-        <header><span>{t.areas}</span><Areas key={Number(!areas.length)} deleted={removed => { if (areaId === removed) filter(undefined); }}/></header>
+        <header><span>{t.areas}</span><Areas key={Number(!areas.length)}/></header>
         <nav aria-label={t.areas} className="areas">
           {areas.map((a, i) => {
             const count = projects.filter(p => p.area_id === a.id).length;
@@ -183,7 +192,7 @@ function Shell() {
               initials.slice(0, i + 1).filter(l => l === letter).length;
             return <RailHint key={a.id} label={a.name} count={count}>
               <button title={collapsed ? undefined : a.name} aria-label={a.name} aria-describedby={"area-" + a.id}
-                aria-current={area === a ? "page" : undefined} onClick={() => navigate("projects", a.id)}>
+                aria-current={page === "projects" && area === a ? "true" : undefined} onClick={() => navigate("projects", a.id)}>
                 <i aria-hidden>{letter}{suffix}</i>
                 <span className="truncate">{a.name}</span><small id={"area-" + a.id}>{count}</small>
               </button>
@@ -196,8 +205,8 @@ function Shell() {
     <main hidden={chatPage} inert={covered || overlay}>
       {!areas.length ? <Welcome start={create}/> : visited.map(key =>
         <motion.div className="page" key={key} hidden={page !== key} initial={{ opacity: 0 }} animate={{ opacity: Number(page === key) }}>
-          {key === "today" ? <Today showLate={() => { navigate("projects"); setHealth("late"); }} open={open} add={add()}/> : key === "projects" ?
-            <Projects health={health} setHealth={setHealth} area={area} clear={() => filter(undefined)} add={add(area?.id)}
+          {key === "today" ? <Today showLate={() => { navigate("projects"); showEveryArea(true); setHealth("late"); }} open={open} add={add()}/> : key === "projects" ?
+            <Projects health={health} setHealth={setHealth} area={area} chooseArea={chooseArea} add={add(area?.id)}
               open={open} selected={project?.id} create={create}/> :
             key === "documents" ? <Documents key={restoreRevision} open={open}/> :
             <Assistants key={restoreRevision} open={open} active={page === "assistants" && !restoring}/>}

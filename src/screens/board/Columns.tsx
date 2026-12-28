@@ -52,6 +52,8 @@ function target(id: string) {
 }
 
 interface Props {
+  // The page title already names a single area.
+  titled: boolean;
   area: Area;
   visible: Set<Id>;
   projects: Project[];
@@ -59,7 +61,7 @@ interface Props {
   create: (stageId: Id) => void;
 }
 
-export function Columns({ projects, area, visible, open, create }: Props) {
+export function Columns({ projects, titled, area, visible, open, create }: Props) {
   const { t } = useI18n();
   const { applyLatest } = useApp();
   const [pending, setPending] = useState<Project[]>();
@@ -140,7 +142,7 @@ export function Columns({ projects, area, visible, open, create }: Props) {
     setPending(undefined);
   }
   return <>
-    <div className="project-header"><h2>{area.name}</h2><Stages area={area}/></div>
+    <div className="project-header">{titled && <h2>{area.name}</h2>}<Stages area={area}/></div>
     <DndContext sensors={sensors} collisionDetection={collision}
       accessibility={{
         screenReaderInstructions: { draggable: t.dragInstructions },
