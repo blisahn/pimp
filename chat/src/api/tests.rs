@@ -944,6 +944,7 @@ fn test_turn<'a>(
         active: HashMap::new(),
         backend: backend(provider),
         model: "",
+        reset_model: false,
         new_paragraph: false,
         candidate: Some(0),
         text_saved: None,

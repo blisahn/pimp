@@ -96,6 +96,17 @@ def mcp_args(args):
     return False
 
 
+def expected_model(tracked):
+    # A test that chooses a model writes what the program should receive.
+    chosen = root / "model"
+    if chosen.exists():
+        return chosen.read_text() or None
+    return None if tracked else "demo"
+
+
+refusal = "There's an issue with the selected model (demo)."
+unsupported = "The 'demo' model is not supported when using Codex."
+
 if claude:
     assert "--restricted" in args and "--strict-mcp-config" in args and "--disable-slash-commands" in args
     assert option("--setting-sources") == "" and option("--permission-mode") == "dontAsk"
@@ -105,10 +116,8 @@ if claude:
     assert set(servers) == {"pimp"}
     assert servers["pimp"]["command"] == str(root / "mcp")
     tracked = mcp_args(servers["pimp"]["args"])
-    if tracked:
-        assert "--model" not in args
-    else:
-        assert option("--model") == "demo"
+    model = option("--model") if "--model" in args else None
+    assert model == expected_model(tracked)
     text = sys.stdin.read()
     if "--resume" in args:
         sid = option("--resume")
@@ -116,19 +125,31 @@ if claude:
             print("No conversation found with session ID", file=sys.stderr)
             sys.exit(1)
     malformed()
+    if case == "refused_early":
+        emit(type="result", subtype="error_during_execution", is_error=True, errors=[refusal])
+        sys.exit(1)
+    if case == "refused_exit":
+        print(refusal, file=sys.stderr)
+        sys.exit(1)
     tools = ["WebSearch", "mcp__pimp__list"]
     servers = [dict(name="pimp", status="connected")]
     if case == "extra":
         tools.append("Bash")
     if case == "server":
         servers.append(dict(name="other"))
-    emit(type="system", subtype="init", session_id=sid, tools=tools, mcp_servers=servers)
+    emit(type="system", subtype="init", session_id=sid, tools=tools, mcp_servers=servers,
+         model="fictional-" + (model or "default"))
     if case in ("extra", "server"):
         time.sleep(60)
     prompt(text, "--resume" in args)
     if case == "empty":
         emit(type="result", subtype="success", is_error=False, result="")
         sys.exit()
+    if case in ("refused", "refused_text"):
+        emit(type="assistant", error="model_not_found" if case == "refused" else "invalid_request",
+             message=dict(model="<synthetic>", content=[dict(type="text", text=refusal)]))
+        emit(type="result", subtype="success", is_error=True, result=refusal)
+        sys.exit(1)
     if case == "limit":
         emit(type="assistant", error="rate_limit", message=dict(content=[dict(type="text", text="Limit reached")]))
         emit(type="result", subtype="success", is_error=True, result="Limit reached")
@@ -192,8 +213,11 @@ for line in sys.stdin:
             sys.exit(1)
     elif m in ("thread/start", "thread/resume"):
         assert p["sandbox"] == "read-only" and p["approvalPolicy"] == "never"
-        assert p.get("model") == (None if tracked else "demo")
+        assert p.get("model") == expected_model(tracked)
         assert p["config"]["web_search"] == "live"
+        if case == "refused_start":
+            emit(id=req["id"], error=dict(message=unsupported))
+            continue
         resumed = m == "thread/resume"
         if resumed:
             sid = p["threadId"]
@@ -201,7 +225,18 @@ for line in sys.stdin:
                 emit(id=req["id"], error=dict(message="no rollout found for thread"))
                 continue
         result = dict(thread=dict(id=sid), sandbox=dict(type="readOnly"), modelProvider="openai",
-                      approvalPolicy="never", instructionSources=["file"] if case == "source" else [])
+                      approvalPolicy="never", instructionSources=["file"] if case == "source" else [],
+                      model=p.get("model") or "fictional-default")
+    elif m == "model/list":
+        if p["cursor"] is None:
+            result = dict(data=[dict(model="fictional-hidden", displayName="Hidden", hidden=True,
+                                     isDefault=False)], nextCursor="next")
+        else:
+            result = dict(data=[
+                dict(model="fictional-default", displayName="Fictional Default", hidden=False,
+                     isDefault=True),
+                dict(model="fictional-other", displayName="Fictional Other", hidden=False,
+                     isDefault=False)])
     elif m == "experimentalFeature/list":
         features = True
         data = [dict(name=f, enabled=f not in flags) for f in p["names"]]
@@ -229,6 +264,14 @@ for line in sys.stdin:
             emit(method="error", params=dict(threadId=sid, turnId="turn", willRetry=False,
                  error=dict(message="Limit reached", codexErrorInfo="usageLimitExceeded")))
             continue
+        if case in ("refused", "refused_text"):
+            info = "modelNotFound" if case == "refused" else "badRequest"
+            emit(method="error", params=dict(threadId=sid, turnId="turn", willRetry=False,
+                 error=dict(message=unsupported, codexErrorInfo=info)))
+            continue
+        if case == "rerouted":
+            emit(method="model/rerouted", params=dict(threadId=sid, turnId="turn", fromModel="demo",
+                 toModel="fictional-rerouted", reason="highRiskCyberActivity"))
         emit(method="item/commandExecution/requestApproval", id=100, params={})
         denied = json.loads(next(sys.stdin))
         assert denied["id"] == 100 and "error" in denied

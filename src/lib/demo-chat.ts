@@ -61,6 +61,9 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
 
   return {
     chatModels: async () => structuredClone(models),
+    chatModelChoices: async backend => backend === "claude"
+      ? ["Fable", "Opus", "Sonnet", "Haiku"].map(name => ({ id: name.toLowerCase(), name }))
+      : models.find(group => group.backend === "open_ai_api")!.choices.map(({ id }) => ({ id, name: id })),
     chatStatus: async backend => {
       if (backend === "codex" || backend === "claude") return { type: "ready", data: backend === "codex" ? "0.180.0" : "2.1.358" };
       return { type: keys.has(backend) ? "api_ready" : "no_key" };
@@ -116,7 +119,7 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
       const answer: ChatMessage = {
         ...message("assistant", ""),
         backend: request.backend,
-        model: group ? request.model || group.default : null,
+        model: group ? request.model || group.default : request.model || null,
         error: "interrupted",
       };
       const continuing = conversation.messages.at(-1)?.questions.length;

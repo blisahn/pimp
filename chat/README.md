@@ -15,8 +15,9 @@ For desktop turns, call `Conversations::send_turn` with an existing conversation
 ID or `None` to save a new conversation with its first message. The first event
 carries the conversation ID. Run it on a blocking worker and pass an
 `AtomicBool` that another thread can set to cancel. Return promptly from the
-event callback. Installed programs choose their own model. For an API default
-pass an empty model string. `models()` exposes the API model catalog.
+event callback. For a default model pass an empty string. `models()` exposes the
+API model catalog and `Programs::choices` the models of an installed program
+(ADR 0031).
 
 The assistant reply includes the exact IDs of its committed history entries,
 even after cancellation. Reopening a conversation resolves them against the

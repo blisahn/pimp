@@ -1,5 +1,5 @@
 import { createContext, useEffect, useRef, useState } from "react";
-import type { ApiBackend, ApiModels, ChatBackend, ChatError, ChatFailure, ChatStatus } from "@/lib/chat";
+import type { ApiBackend, ApiModels, ChatBackend, ChatError, ChatFailure, ChatStatus, InstalledBackend, ModelChoice } from "@/lib/chat";
 import { useSettings } from "@/lib/settings";
 import { reportError, useApp } from "@/lib/state";
 import { names } from "./words";
@@ -9,6 +9,7 @@ export const backends = Object.keys(names) as ChatBackend[];
 export type Probe = ChatStatus | { type: "error"; failure: ChatFailure };
 export type Section = "appearance" | "language" | "chat" | "keys" | "backups";
 export const ready = (probe?: Probe) => probe?.type === "ready" || probe?.type === "api_ready";
+export const installed = (b: ChatBackend): b is InstalledBackend => b === "codex" || b === "claude";
 
 export function failureOf(error: unknown): ChatFailure {
   const e = error as ChatError | null;
@@ -27,6 +28,22 @@ export function useChatOptions(page = false) {
   const [saving, setSaving] = useState<Partial<Record<ChatBackend, boolean>>>({});
   const [saved, setSaved] = useState<Partial<Record<ApiBackend, boolean>>>({});
   const checks = useRef(new Map<ChatBackend, number>());
+  // Read once while the app runs. A refused model reads the list again.
+  const [offered, setOffered] = useState<Partial<Record<InstalledBackend, ModelChoice[]>>>({});
+  const asked = useRef(new Set<InstalledBackend>());
+
+  function loadChoices(b: InstalledBackend) {
+    if (asked.current.has(b)) return;
+    asked.current.add(b);
+    // Without a list the stored choice is still sent, and the next check tries again.
+    client.chatModelChoices(b).then(list => setOffered(prev => ({ ...prev, [b]: list })),
+      () => asked.current.delete(b));
+  }
+
+  function reloadChoices(b: InstalledBackend) {
+    asked.current.delete(b);
+    loadChoices(b);
+  }
 
   async function check(b: ChatBackend) {
     const n = (checks.current.get(b) ?? 0) + 1;
@@ -72,11 +89,26 @@ export function useChatOptions(page = false) {
 
   const backend = settings.backend ?? (ready(status.codex) ? "codex"
     : status.codex && ready(status.claude) ? "claude" : undefined);
-  function model(b: ApiBackend) {
-    if (!catalog) return settings[b];
-    const group = catalog.find(g => g.backend === b);
-    return group?.choices.find(c => c.id === settings[b])?.id ?? group?.default;
+  useEffect(() => {
+    if (visible && backend && installed(backend) && ready(status[backend])) loadChoices(backend);
+  }, [visible, backend, status]);
+
+  /** Undefined or empty until the list of models is known. */
+  function choices(b: ChatBackend): ModelChoice[] | undefined {
+    return installed(b) ? offered[b]
+      : catalog?.find(g => g.backend === b)?.choices.map(c => ({ id: c.id, name: c.id }));
   }
-  return { running, setRunning, dialog, setDialog, section, setSection, configure, catalog, status, saving, saved, changeKey, backend, model };
+  /** The stored model is no longer offered. */
+  function gone(b: ChatBackend) {
+    const list = choices(b);
+    return !!settings[b] && !!list?.length && !list.some(c => c.id === settings[b]);
+  }
+  /** What to send. An API needs a model, an installed program has its own default. */
+  function model(b: ChatBackend) {
+    const stored = gone(b) ? undefined : settings[b];
+    if (installed(b) || !catalog) return stored;
+    return stored ?? catalog.find(g => g.backend === b)?.default;
+  }
+  return { running, setRunning, dialog, setDialog, section, setSection, configure, catalog, status, saving, saved, changeKey, backend, choices, gone, model, reloadChoices };
 }
 export type Options = ReturnType<typeof useChatOptions>;

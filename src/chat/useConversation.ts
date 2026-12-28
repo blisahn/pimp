@@ -3,7 +3,7 @@ import { chatTransition } from "./transition";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatError, ChatEvent, ChatMessage, Conversation } from "@/lib/chat";
 import { useApp, reportError } from "@/lib/state";
-import { failureOf, type Options } from "./options";
+import { failureOf, installed, type Options } from "./options";
 import { failures, sendFailures } from "./words";
 
 function message(role: ChatMessage["role"], text: string): ChatMessage {
@@ -198,13 +198,14 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     setRunning(true);
     announce("");
     setSendError(undefined);
-    const model = backend === "codex" || backend === "claude" ? null : options.model(backend) ?? null;
+    const model = options.model(backend) ?? null;
     const history = [...messages, { ...message("user", text), context }];
     prior.current = { messages: history };
     let accepting = true;
     let started = false;
     let turn = id;
-    let reply: ChatMessage = { ...message("assistant", ""), backend, model };
+    // An installed program says which model answers; the choice may be an alias.
+    let reply: ChatMessage = { ...message("assistant", ""), backend, model: installed(backend) ? null : model };
     setFreshFrom(messages.length);
     setMessages(history);
     setPartial(reply);
@@ -226,6 +227,15 @@ export function useConversation(options: Options, visible: boolean, page: boolea
         }
       });
       if (!id && !started) setChoice(undefined);
+      if (conversation.messages.at(-1)?.error === "model_unavailable") {
+        if (installed(backend)) options.reloadChoices(backend);
+        // The message goes back to the draft of the chat it was written in.
+        if (current.current === turn) restoreDraft();
+        else {
+          const kept = drafts.current.get(turn);
+          drafts.current.set(turn, kept ? text + "\n" + kept : text);
+        }
+      }
       finish(turn, conversation);
     } catch (error) {
       if (started) {

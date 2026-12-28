@@ -13,6 +13,7 @@ import { Activity, Answer } from "./Answer";
 import { Changes } from "./Changes";
 import { Questions, type Answers } from "./Questions";
 import { Earlier } from "./Earlier";
+import { ModelSelect } from "./ModelSelect";
 import { names, useWords } from "./words";
 import { backends, ready, type Options } from "./options";
 import { useConversation } from "./useConversation";
@@ -116,7 +117,8 @@ export function Chat({ options, project, open, page, covered }: {
     // An unfinished check must not hold back a known choice; the turn reports a problem itself.
     if (!backend && checking) return;
     if (!backend || (status[backend] && !ready(status[backend]))) return configure();
-    if (source === "draft") setDraft("");
+    // A retry also takes its own text out of the box, where a refused model put it back.
+    setDraft(current => source === "draft" || current === text ? "" : current);
     if (id) positions.current.delete(id);
     setAway(false);
     void send(text, name, () => { if (source !== "card") setDraft(current => current ? text + "\n" + current : text); });
@@ -218,6 +220,8 @@ export function Chat({ options, project, open, page, covered }: {
                 : w("Taslağı yeni sohbete kopyala", "Copy draft to new chat")}</Button>}
           </div>}
           {sendError && <p role="alert">{w(...sendError)}</p>}
+          {backend && options.gone(backend) && <p role="status" className="text-sm text-muted-foreground">
+            {w("Kayıtlı model artık yok, varsayılan kullanılıyor.", "The saved model is gone. Using the default.")}</p>}
           {readOnly && <p role="status" className="text-sm text-muted-foreground">
             {w("Başka bir sohbette yanıt hazırlanıyor.", "Waiting for a reply in another chat.")}</p>}
           {page && <div className="chat-project">
@@ -245,25 +249,29 @@ export function Chat({ options, project, open, page, covered }: {
               }
             }}/>
           <div className="flex items-center gap-2">
-            <Select value={backend ?? ""} onValueChange={value => {
-              const choice = backends.find(b => b === value);
-              if (choice) update({ backend: choice });
-              // Let the list release the focus before the window takes it.
-              else if (value) setTimeout(configure);
-            }}>
-              <SelectTrigger size="sm" className="chat-select" aria-label={w("Asistan", "Assistant")}>
-                <SelectValue placeholder={w("Asistan seç", "Choose assistant")}/>
-              </SelectTrigger>
-              <SelectContent side="top" align="start" sideOffset={6} className="chat-options">
-                {backends.filter(b => b === backend || (ready(status[b]) && !options.saving[b])).map(b =>
-                  <SelectItem key={b} value={b}>{names[b]}{b.endsWith("_api") && w(" · ücretli", " · billed")}</SelectItem>)}
-                <SelectSeparator className="first:hidden"/>
-                <SelectItem value="settings">{t.settings}…</SelectItem>
-              </SelectContent>
-            </Select>
-            {changingKey || (checking && !(backend && ready(status[backend]))) ? <small>{w("Kontrol ediliyor…", "Checking…")}</small> :
-              (!backend || !ready(status[backend])) && <Button size="sm" variant="ghost" onClick={configure}>{t.settings}</Button>}
-            <Button size="icon" className="ml-auto rounded-full" disabled={!following && (busy || changingKey || !draft.trim())}
+            {/* Long names move the model list to its own line instead of cutting both. */}
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+              <Select value={backend ?? ""} onValueChange={value => {
+                const choice = backends.find(b => b === value);
+                if (choice) update({ backend: choice });
+                // Let the list release the focus before the window takes it.
+                else if (value) setTimeout(configure);
+              }}>
+                <SelectTrigger size="sm" className="chat-select" aria-label={w("Asistan", "Assistant")}>
+                  <SelectValue placeholder={w("Asistan seç", "Choose assistant")}/>
+                </SelectTrigger>
+                <SelectContent side="top" align="start" sideOffset={6} className="chat-options">
+                  {backends.filter(b => b === backend || (ready(status[b]) && !options.saving[b])).map(b =>
+                    <SelectItem key={b} value={b}>{names[b]}{b.endsWith("_api") && w(" · ücretli", " · billed")}</SelectItem>)}
+                  <SelectSeparator className="first:hidden"/>
+                  <SelectItem value="settings">{t.settings}…</SelectItem>
+                </SelectContent>
+              </Select>
+              {backend && (!status[backend] || ready(status[backend])) && <ModelSelect backend={backend} options={options}/>}
+              {changingKey || (checking && !(backend && ready(status[backend]))) ? <small>{w("Kontrol ediliyor…", "Checking…")}</small> :
+                (!backend || !ready(status[backend])) && <Button size="sm" variant="ghost" onClick={configure}>{t.settings}</Button>}
+            </div>
+            <Button size="icon" className="rounded-full" disabled={!following && (busy || changingKey || !draft.trim())}
               aria-label={following ? w("Durdur", "Stop") : w("Gönder", "Send")}
               onClick={() => following ? client.chatCancel().catch(reportError) : submit(draft, context?.name ?? null, "draft")}>
               {following ? <Square fill="currentColor"/> : <ArrowUp/>}

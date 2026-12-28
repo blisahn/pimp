@@ -116,7 +116,7 @@
 .chat-options { min-width: 180px; max-width: min(360px, calc(100vw - 24px)); }
 .chat-options [data-slot=select-item] { padding-block: 6px; padding-left: 8px; }
 /* The highlighted row already shows where the keyboard is. */
-.chat-options [data-slot=select-item]:is(:focus, [data-highlighted]) { outline: none; background: var(--filter-selected); }
+.chat-options [data-slot=select-item]:is(:focus, [data-highlighted]) { outline: none !important; background: var(--filter-selected); }
 .chat [role=log] { position: relative; overflow-anchor: none; overscroll-behavior: contain; }
 .chat-answer { line-height: 1.6; min-width: 0; overflow: auto; }
 .chat-answer > * + * { margin-top: 8px; }

@@ -74,6 +74,9 @@ pub(crate) struct Session {
     pub backend: Backend,
     pub id: Uuid,
     pub seen: usize,
+    /// The model chosen for the last successful turn. Empty means the program's default.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

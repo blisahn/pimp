@@ -7,7 +7,7 @@ mod models;
 mod process;
 mod store;
 
-pub use models::{ApiModels, Model, Pricing, models};
+pub use models::{ApiModels, Choice, Model, Pricing, models};
 pub use pimp_core::questions::Question;
 use pimp_core::{agent::AgentStore, model::Id};
 use process::Process;
@@ -129,6 +129,8 @@ pub enum Failure {
     InvalidKey,
     EncryptedReasoningRejected,
     EmptyAnswer,
+    /// An installed program refused the chosen model.
+    ModelUnavailable,
 }
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -243,6 +245,15 @@ impl Programs {
         }
         store::private(&self.work).map_err(|_| Failure::Unsafe)
     }
+    /// The models an installed program offers besides its own default.
+    pub fn choices(&self, backend: Backend) -> Result<Vec<Choice>> {
+        match backend {
+            Backend::Codex => codex::choices(self),
+            Backend::Claude => Ok(claude::choices()),
+            // API models come with prices from `models`.
+            Backend::OpenAiApi | Backend::AnthropicApi => Ok(vec![]),
+        }
+    }
     pub fn status(&self, backend: Backend) -> Result<Status> {
         if let Some(provider) = api::Provider::from_backend(backend) {
             return api::status(provider);
@@ -326,11 +337,6 @@ impl Conversations {
     ) -> io::Result<Conversation> {
         // Hold the shared database lock through the last history read.
         let database = AgentStore::open(&self.programs.database).map_err(io::Error::other)?;
-        let model = if api::Provider::from_backend(backend).is_some() {
-            model
-        } else {
-            ""
-        };
         self.send_inner(
             id,
             backend,
@@ -384,13 +390,11 @@ impl Conversations {
         if c.messages.is_empty() {
             c.title = text.trim().chars().take(64).collect();
         }
-        let resume = c
-            .sessions
-            .last()
-            .filter(|s| {
-                !restored && s.backend == backend && s.seen == c.messages.len() && s.seen != 0
-            })
-            .map(|s| s.id);
+        let session = c.sessions.last().filter(|s| {
+            !restored && s.backend == backend && s.seen == c.messages.len() && s.seen != 0
+        });
+        let resume = session.map(|s| s.id);
+        let reset_model = model.is_empty() && session.is_some_and(|s| !s.model.is_empty());
         if let Some(previous) = c.messages.last_mut().filter(|message| {
             message
                 .backend
@@ -426,9 +430,8 @@ impl Conversations {
             questions: vec![],
             error: Some(Failure::Interrupted),
             backend: Some(backend),
-            model: api::Provider::from_backend(backend)
-                .map(|p| p.model(model).to_owned())
-                .or_else(|| (!model.is_empty()).then(|| model.to_owned())),
+            // An installed program says which model answers. The choice may be an alias.
+            model: api::Provider::from_backend(backend).map(|p| p.model(model).to_owned()),
             notices: vec![],
             change_ids: vec![],
         });
@@ -446,6 +449,7 @@ impl Conversations {
             active: HashMap::new(),
             backend,
             model,
+            reset_model,
             new_paragraph: false,
             candidate: Some(0),
             text_saved: None,
@@ -465,7 +469,13 @@ impl Conversations {
         }
         if result.is_ok() && api::Provider::from_backend(backend).is_none() {
             let seen = turn.c.messages.len();
-            turn.c.sessions.last_mut().unwrap().seen = seen;
+            let session = turn.c.sessions.last_mut().unwrap();
+            session.seen = seen;
+            session.model = model.into();
+        }
+        if result == Err(Failure::ModelUnavailable) {
+            // Nothing answered, whatever the program reported when it started.
+            turn.answer().model = None;
         }
         turn.close_note();
         for ActiveStep { index, .. } in turn.active.into_values() {
@@ -507,6 +517,8 @@ struct Turn<'a> {
     active: HashMap<String, ActiveStep>,
     backend: Backend,
     model: &'a str,
+    /// The resumed session used a chosen model, and the user went back to the default.
+    reset_model: bool,
     /// The next text belongs to a new message of the assistant.
     new_paragraph: bool,
     // Byte offset of unclassified prose since the last tool or explicit phase.
@@ -585,6 +597,7 @@ impl Turn<'_> {
                 backend: self.backend,
                 id,
                 seen: 0,
+                model: String::new(),
             });
             self.save()?;
         }

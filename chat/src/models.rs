@@ -2,6 +2,13 @@ use crate::Backend;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
+/// A model of an installed program: what to pass to it and what to show.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Choice {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Deserialize, Serialize)]
 pub struct Pricing {
     pub input_usd_per_million: f64,

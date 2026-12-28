@@ -54,11 +54,32 @@ pub(super) fn purge(programs: &Programs, c: &Conversation) -> bool {
     }
 }
 
+/// The program has no command that lists models. These are its documented aliases.
+pub(super) fn choices() -> Vec<Choice> {
+    [
+        ("fable", "Fable"),
+        ("opus", "Opus"),
+        ("sonnet", "Sonnet"),
+        ("haiku", "Haiku"),
+    ]
+    .map(|(id, name)| Choice {
+        id: id.into(),
+        name: name.into(),
+    })
+    .into()
+}
+
 fn allowed(name: &str) -> bool {
     name == "WebSearch"
         || name
             .strip_prefix("mcp__pimp__")
             .is_some_and(|s| !s.is_empty())
+}
+
+fn refused(result: &Value) -> bool {
+    ["result", "errors"]
+        .iter()
+        .any(|key| process::refused_model(&result[*key].to_string()))
 }
 
 fn validate(init: &Value) -> Result<()> {
@@ -134,8 +155,14 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
         "--append-system-prompt",
         SYSTEM,
     ]);
-    if !turn.model.is_empty() {
-        cmd.arg("--model").arg(turn.model);
+    // A resumed session may keep its earlier model. `default` is the alias that drops it.
+    let model = if turn.model.is_empty() && turn.reset_model && resume.is_some() {
+        "default"
+    } else {
+        turn.model
+    };
+    if !model.is_empty() {
+        cmd.arg("--model").arg(model);
     }
     if let Some(id) = resume {
         cmd.arg("--resume").arg(id.to_string());
@@ -155,6 +182,11 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
                     || process::lost(&v["errors"].to_string())) =>
         {
             return Err(Failure::LostSession);
+        }
+        // The program may turn the model down before it starts the session.
+        Err(Failure::Program) if p.refused_model() => return Err(Failure::ModelUnavailable),
+        Ok(v) if v["type"] == "result" && v["is_error"] == true && refused(&v) => {
+            return Err(Failure::ModelUnavailable);
         }
         value => value?,
     };
@@ -215,11 +247,18 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
                 }
             }
             "assistant" => {
-                turn.answered_by(&v["message"]["model"]);
+                // An error message is written by the program, not by a model.
+                if v["error"].is_null() {
+                    turn.answered_by(&v["message"]["model"]);
+                }
                 failure = match v["error"].as_str() {
                     Some("rate_limit" | "billing_error") => Failure::UsageLimit,
                     Some("overloaded" | "server_error") => Failure::ProviderOverloaded,
                     Some("authentication_failed") => Failure::NotSignedIn,
+                    Some("model_not_found") => Failure::ModelUnavailable,
+                    Some(_) if process::refused_model(&v["message"]["content"].to_string()) => {
+                        Failure::ModelUnavailable
+                    }
                     _ => Failure::Program,
                 };
                 let mut full = String::new();
@@ -248,6 +287,9 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
             }
             "result" => {
                 if v["is_error"] == true || v["subtype"] != "success" {
+                    if refused(&v) {
+                        return Err(Failure::ModelUnavailable);
+                    }
                     return Err(failure);
                 }
                 if turn.c.messages.last().unwrap().text.is_empty() {

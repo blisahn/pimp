@@ -4,7 +4,7 @@
 .area-picker[data-state=open] svg { transform: rotate(180deg); }
 .area-options { width: max-content; min-width: 220px; max-width: min(360px, calc(100vw - 24px)); }
 .area-options [role=menuitemradio] { padding-block: 7px; }
-.area-options [role=menuitemradio]:is(:focus, [data-highlighted]) { outline: none; background: var(--filter-selected); }
+.area-options [role=menuitemradio]:is(:focus, [data-highlighted]) { outline: none !important; background: var(--filter-selected); }
 .area-options small { margin-left: auto; padding-left: 16px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .lane header, .card-state, .calendar-event > span, .calendar-task {
   display: flex; align-items: center; gap: 6px;

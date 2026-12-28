@@ -9,7 +9,8 @@ use std::{
 };
 
 use pimp_chat::{
-    ApiModels, Backend, Conversation, Conversations, Entry, Event, Failure, Programs, Status, Uuid,
+    ApiModels, Backend, Choice, Conversation, Conversations, Entry, Event, Failure, Programs,
+    Status, Uuid,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, ipc::Channel};
@@ -234,6 +235,16 @@ pub(crate) async fn chat_clear_key(backend: Backend) -> Result<(), ChatError> {
 #[tauri::command]
 pub(crate) fn chat_models() -> &'static [ApiModels; 2] {
     pimp_chat::models()
+}
+
+// Runs outside the turn gate, so reading the list never holds a message back.
+#[tauri::command]
+pub(crate) async fn chat_model_choices(
+    chat: State<'_, Chat>,
+    backend: Backend,
+) -> Result<Vec<Choice>, ChatError> {
+    let chat = chat.inner().clone();
+    blocking(move || Ok(chat.conversations()?.programs.choices(backend)?)).await
 }
 
 #[tauri::command]

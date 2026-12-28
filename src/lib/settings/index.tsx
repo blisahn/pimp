@@ -16,6 +16,9 @@ export interface Settings {
   menuCollapsed?: boolean;
   chatOpen?: boolean;
   backend?: ChatBackend;
+  /** The chosen model of each assistant. Without one, its default. */
+  codex?: string;
+  claude?: string;
   open_ai_api?: string;
   anthropic_api?: string;
   language: Language;
@@ -37,6 +40,8 @@ export function readSettings(): Settings {
       menuCollapsed: stored?.menuCollapsed === true,
       chatOpen: stored?.chatOpen === true,
       backend: typeof stored?.backend === "string" && Object.hasOwn(backendNames, stored.backend) ? stored.backend : undefined,
+      codex: typeof stored?.codex === "string" ? stored.codex : undefined,
+      claude: typeof stored?.claude === "string" ? stored.claude : undefined,
       open_ai_api: typeof stored?.open_ai_api === "string" ? stored.open_ai_api : undefined,
       anthropic_api: typeof stored?.anthropic_api === "string" ? stored.anthropic_api : undefined,
       language: stored?.language === "en" ? "en" : defaults.language,

@@ -311,6 +311,92 @@ test("uses the saved model during catalog loading and selects the default if it 
   expect(api.chatSend).toHaveBeenNthCalledWith(2, expect.objectContaining({ model: fallback }), expect.anything());
 });
 
+async function chooseModel(name: string) {
+  await userEvent.click(screen.getByLabelText("Model"));
+  await userEvent.click(await screen.findByRole("option", { name }));
+}
+const stored = () => JSON.parse(localStorage.getItem("pimp.settings")!);
+
+test("the model is chosen per assistant, sent with the message and locked during a reply", async () => {
+  localStorage.setItem("pimp.settings", JSON.stringify({ backend: "claude" }));
+  let resolve!: (result: Conversation) => void;
+  api.chatSend = vi.fn(() => new Promise<Conversation>(done => { resolve = done; }));
+  const input = await start();
+  expect(screen.getByLabelText("Model").textContent).toBe("Varsayılan");
+  await userEvent.click(screen.getByLabelText("Model"));
+  await waitFor(() => expect(screen.getAllByRole("option").map(o => o.textContent))
+    .toEqual(["Varsayılan", "Fable", "Opus", "Sonnet", "Haiku"]));
+  await userEvent.click(screen.getByRole("option", { name: "Sonnet" }));
+  await userEvent.click(screen.getByLabelText("Asistan"));
+  await userEvent.click(screen.getByRole("option", { name: "Codex" }));
+  expect(screen.getByLabelText("Model").textContent).toBe("Varsayılan");
+  await userEvent.click(screen.getByLabelText("Asistan"));
+  await userEvent.click(screen.getByRole("option", { name: "Claude Code" }));
+  expect(screen.getByLabelText("Model").textContent).toBe("Sonnet");
+  fireEvent.change(input, { target: { value: "Question" } });
+  click("Gönder");
+  expect(api.chatSend).toHaveBeenLastCalledWith(expect.objectContaining({ backend: "claude", model: "sonnet" }), expect.anything());
+  expect(screen.getByLabelText("Model")).toHaveProperty("disabled", true);
+  await act(async () => resolve(saved));
+  expect(screen.getByLabelText("Model")).toHaveProperty("disabled", false);
+  await chooseModel("Varsayılan");
+  expect(stored().claude).toBeUndefined();
+  fireEvent.change(input, { target: { value: "Next" } });
+  click("Gönder");
+  expect(api.chatSend).toHaveBeenLastCalledWith(expect.objectContaining({ model: null }), expect.anything());
+});
+
+test("the model list of an API is the choice in Settings", async () => {
+  api.chatStatus = async () => ({ type: "api_ready" });
+  localStorage.setItem("pimp.settings", JSON.stringify({ backend: "anthropic_api" }));
+  await start();
+  const group = (await api.chatModels()).find(g => g.backend === "anthropic_api")!;
+  const other = group.choices.find(c => c.id !== group.default)!.id;
+  await chooseModel(other);
+  expect(stored().anthropic_api).toBe(other);
+  expect(screen.getByLabelText("Asistan").textContent).toBe("Anthropic API · ücretli");
+  fireEvent.click(document.querySelector(".settings-trigger")!);
+  await userEvent.click(screen.getByRole("tab", { name: "API anahtarları" }));
+  const editor = (await screen.findByText("Anthropic API", { selector: "strong" })).parentElement!.parentElement!;
+  expect(within(editor).getByRole("combobox", { name: "Model" }).textContent).toBe(other);
+});
+
+test("a model that is gone falls back to the default and says so", async () => {
+  localStorage.setItem("pimp.settings", JSON.stringify({ backend: "codex", codex: "retired-model" }));
+  api.chatSend = vi.fn(async () => saved);
+  const input = await start();
+  await screen.findByText("Kayıtlı model artık yok, varsayılan kullanılıyor.");
+  expect(screen.getByLabelText("Model").textContent).toBe("Varsayılan");
+  fireEvent.change(input, { target: { value: "Question" } });
+  click("Gönder");
+  expect(api.chatSend).toHaveBeenLastCalledWith(expect.objectContaining({ model: null }), expect.anything());
+  await waitFor(() => expect(screen.getByLabelText("Model")).toHaveProperty("disabled", false));
+  await chooseModel("Varsayılan");
+  expect(screen.queryByText("Kayıtlı model artık yok, varsayılan kullanılıyor.")).toBeNull();
+});
+
+test("a refused model keeps the draft and reads the list again", async () => {
+  localStorage.setItem("pimp.settings", JSON.stringify({ backend: "codex", codex: "fictional-model" }));
+  const list = vi.fn(async () => [{ id: "fictional-model", name: "Fictional" }]);
+  api.chatModelChoices = list;
+  api.chatSend = async (request, event) => {
+    if (!request.model) return saved;
+    event({ type: "started", data: saved.id });
+    const reply = { ...saved.messages[1]!, text: "", steps: [], change_ids: [], model: null, error: "model_unavailable" as const };
+    return { ...saved, messages: [{ ...saved.messages[0]!, text: request.text }, reply] };
+  };
+  const input = await start();
+  await waitFor(() => expect(screen.getByLabelText("Model").textContent).toBe("Fictional"));
+  fireEvent.change(input, { target: { value: "Question" } });
+  click("Gönder");
+  await screen.findByText(failures.model_unavailable[0]);
+  expect((input as HTMLTextAreaElement).value).toBe("Question");
+  expect(list).toHaveBeenCalledTimes(2);
+  await chooseModel("Varsayılan");
+  click("Tekrar dene");
+  await waitFor(() => expect((input as HTMLTextAreaElement).value).toBe(""));
+});
+
 test.each(["save", "remove"])("blocks sending and automatic Settings while a key is pending (%s)", async operation => {
   localStorage.setItem("pimp.settings", JSON.stringify({ backend: "open_ai_api" }));
   api.chatStatus = async () => ({ type: "api_ready" });

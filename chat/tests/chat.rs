@@ -160,6 +160,110 @@ fn normal_resume_loss_switch_and_cleanup() {
 }
 
 #[test]
+fn a_chosen_model_reaches_the_program_and_keeps_the_session() {
+    for b in [Claude, Codex] {
+        let f = Fixture::new();
+        pimp_core::Store::open(&f.store.programs.database).unwrap();
+        // Going back to the default names it, or the resumed session keeps the old model.
+        let default = if b == Claude {
+            "default"
+        } else {
+            "fictional-default"
+        };
+        for (chosen, passed, case) in [
+            ("", "", "ok"),
+            ("first-choice", "first-choice", "resume"),
+            ("second-choice", "second-choice", "resume"),
+            ("", default, "resume"),
+            ("", "", "resume"),
+        ] {
+            f.case(case);
+            fs::write(f.tmp.path().join("model"), passed).unwrap();
+            let c = f
+                .store
+                .send_turn(
+                    Some(f.id),
+                    b,
+                    chosen,
+                    "fictional question",
+                    Some("quoted"),
+                    |_| {},
+                    &AtomicBool::new(false),
+                )
+                .unwrap();
+            let reply = c.messages.last().unwrap();
+            assert_eq!(reply.error, None, "{b:?} {chosen} {passed}");
+            let answered = match (b, passed) {
+                (Claude, "") => "fictional-default".into(),
+                (Claude, name) => format!("fictional-{name}"),
+                (_, "") => "fictional-default".into(),
+                (_, name) => name.into(),
+            };
+            assert_eq!(reply.model, Some(answered), "{b:?}");
+        }
+    }
+}
+
+#[test]
+fn a_refused_model_is_reported_as_such() {
+    for (b, case) in [
+        (Claude, "refused"),
+        (Claude, "refused_text"),
+        (Claude, "refused_early"),
+        (Claude, "refused_exit"),
+        (Codex, "refused"),
+        (Codex, "refused_text"),
+        (Codex, "refused_start"),
+    ] {
+        let f = Fixture::new();
+        let (c, events) = f.send(b, case, "first fictional");
+        assert_eq!(
+            c.messages[1].error,
+            Some(Failure::ModelUnavailable),
+            "{b:?} {case} {events:?}"
+        );
+        assert_eq!(c.messages[1].model, None, "{b:?} {case}");
+    }
+}
+
+#[test]
+fn a_rerouted_reply_names_the_model_that_answered() {
+    let f = Fixture::new();
+    let (c, _) = f.send(Codex, "rerouted", "first fictional");
+    assert_eq!(c.messages[1].model.as_deref(), Some("fictional-rerouted"));
+}
+
+#[test]
+fn installed_programs_offer_their_models() {
+    let f = Fixture::new();
+    f.case("ok");
+    let ids = |b| {
+        f.store
+            .programs
+            .choices(b)
+            .unwrap()
+            .into_iter()
+            .map(|choice| (choice.id, choice.name))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(Codex),
+        [
+            ("fictional-default".into(), "Fictional Default".into()),
+            ("fictional-other".into(), "Fictional Other".into()),
+        ]
+    );
+    assert_eq!(
+        ids(Claude)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>(),
+        ["fable", "opus", "sonnet", "haiku"]
+    );
+    assert!(!f.tmp.path().join("started").exists());
+}
+
+#[test]
 fn failed_cleanup_is_reported() {
     let f = Fixture::new();
     f.send(Codex, "ok", "first fictional");

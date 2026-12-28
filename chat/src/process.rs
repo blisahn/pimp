@@ -188,6 +188,11 @@ impl<'a> Process<'a> {
         lost(&String::from_utf8_lossy(&self.stderr))
     }
 
+    pub fn refused_model(&mut self) -> bool {
+        let _ = self.check();
+        refused_model(&String::from_utf8_lossy(&self.stderr))
+    }
+
     pub fn write(&mut self, mut input: &[u8]) -> Result<()> {
         while !input.is_empty() {
             self.check()?;
@@ -292,6 +297,19 @@ pub(crate) fn lost(s: &str) -> bool {
         "no rollout found for thread",
         "thread not found",
         "no saved thread found",
+    ]
+    .iter()
+    .any(|v| s.contains(v))
+}
+
+/// The wording with which a program or its provider turns down a model.
+pub(crate) fn refused_model(s: &str) -> bool {
+    let s = s.to_ascii_lowercase();
+    [
+        "model is not supported",
+        "model_not_found",
+        "issue with the selected model",
+        "does not exist or you do not have access",
     ]
     .iter()
     .any(|v| s.contains(v))

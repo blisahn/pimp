@@ -109,6 +109,14 @@ impl<'a> Server<'a> {
                 if method == "thread/resume" && process::lost(string(&error["message"])?) {
                     return Err(Failure::LostSession);
                 }
+                let turning = matches!(method, "thread/start" | "thread/resume" | "turn/start");
+                if turning
+                    && error["message"]
+                        .as_str()
+                        .is_some_and(process::refused_model)
+                {
+                    return Err(Failure::ModelUnavailable);
+                }
                 return Err(Failure::Program);
             }
             if !v["result"].is_object() {
@@ -117,7 +125,30 @@ impl<'a> Server<'a> {
             return Ok(v["result"].take());
         }
     }
-    fn preflight(&mut self, programs: &Programs, cwd: &Path, turn_id: Option<&str>) -> Result<()> {
+    /// Every model the program lists, hidden ones included when it returns them.
+    fn models(&mut self) -> Result<Vec<Value>> {
+        let mut all = vec![];
+        let mut cursor = Value::Null;
+        for _ in 0..20 {
+            let mut page = self.call("model/list", json!({"cursor":cursor}))?;
+            let Value::Array(data) = page["data"].take() else {
+                return Err(Failure::Protocol);
+            };
+            all.extend(data);
+            cursor = page["nextCursor"].take();
+            if cursor.is_null() {
+                return Ok(all);
+            }
+        }
+        Err(Failure::Protocol)
+    }
+    /// Refuse an unsafe setup. Returns the model set in the user's configuration.
+    fn preflight(
+        &mut self,
+        programs: &Programs,
+        cwd: &Path,
+        turn_id: Option<&str>,
+    ) -> Result<Option<String>> {
         let account = self.call("account/read", json!({"refreshToken":false}))?;
         if account["account"]["type"] != "chatgpt" {
             return Err(Failure::NotSignedIn);
@@ -156,7 +187,7 @@ impl<'a> Server<'a> {
         {
             return Err(Failure::Unsafe);
         }
-        Ok(())
+        Ok(config["model"].as_str().map(String::from))
     }
     fn features(&mut self, id: Option<Uuid>) -> Result<()> {
         let mut names = OFF.to_vec();
@@ -206,6 +237,21 @@ pub(super) fn probe(programs: &Programs) -> Result<()> {
     s.preflight(programs, &programs.work, None)?;
     s.features(None)
 }
+pub(super) fn choices(programs: &Programs) -> Result<Vec<Choice>> {
+    programs.validate()?;
+    let mut s = Server::connect(programs, &programs.work, &NEVER, None)?;
+    s.preflight(programs, &programs.work, None)?;
+    s.models()?
+        .iter()
+        .filter(|model| model["hidden"] != true)
+        .map(|model| {
+            Ok(Choice {
+                id: string(&model["model"])?.into(),
+                name: string(&model["displayName"])?.into(),
+            })
+        })
+        .collect()
+}
 pub(super) fn delete(programs: &Programs, id: Uuid) -> Result<()> {
     programs.validate()?;
     let mut s = Server::connect(programs, &programs.work, &NEVER, None)?;
@@ -220,6 +266,13 @@ fn failure(error: &Value) -> Failure {
         Some("serverOverloaded") => Failure::ProviderOverloaded,
         Some("contextWindowExceeded") => Failure::ContextWindowExceeded,
         Some("unauthorized") => Failure::NotSignedIn,
+        Some("modelNotFound") => Failure::ModelUnavailable,
+        _ if error["message"]
+            .as_str()
+            .is_some_and(process::refused_model) =>
+        {
+            Failure::ModelUnavailable
+        }
         _ => Failure::Program,
     }
 }
@@ -241,7 +294,21 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
         return Err(Failure::Unsafe);
     }
     let mut server = Server::connect(programs, &cwd, turn.cancel, turn.turn_id)?;
-    server.preflight(programs, &cwd, turn.turn_id)?;
+    let configured = server.preflight(programs, &cwd, turn.turn_id)?;
+    let mut model = turn.model.to_owned();
+    if model.is_empty() && turn.reset_model && resume.is_some() {
+        // A resumed thread may keep its earlier model, so name the default.
+        model = match configured {
+            Some(model) => model,
+            None => server
+                .models()?
+                .iter()
+                .find(|model| model["isDefault"] == true)
+                .and_then(|model| model["model"].as_str())
+                .unwrap_or_default()
+                .into(),
+        };
+    }
     let mut params = json!({
         "cwd": cwd,
         "sandbox": "read-only",
@@ -251,8 +318,8 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
         "modelProvider": "openai",
         "config": {"web_search":"live"}
     });
-    if !turn.model.is_empty() {
-        params["model"] = json!(turn.model);
+    if !model.is_empty() {
+        params["model"] = json!(model);
     }
     let result = if let Some(id) = resume {
         params["threadId"] = json!(id);
@@ -375,6 +442,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
             }
             "error" if p["willRetry"] == true => (turn.on_event)(Event::Notice(Notice::Retrying)),
             "error" => return Err(failure(&p["error"])),
+            "model/rerouted" => turn.answered_by(&p["toModel"]),
             _ => {}
         }
     }

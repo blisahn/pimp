@@ -84,6 +84,69 @@ fn installed(backend: Backend) {
     }
 }
 
+/// A chosen model, then another one, then the default again, in one session.
+fn switching(backend: Backend) {
+    let database = PathBuf::from(env::var_os("PIMP_CHAT_TEST_DB").expect("Set PIMP_CHAT_TEST_DB"))
+        .canonicalize()
+        .unwrap();
+    let mcp = PathBuf::from(env::var_os("PIMP_CHAT_TEST_MCP").expect("Set PIMP_CHAT_TEST_MCP"))
+        .canonicalize()
+        .unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("work");
+    fs::create_dir(&work).unwrap();
+    fs::set_permissions(&work, fs::Permissions::from_mode(0o700)).unwrap();
+    let store = Conversations::new(
+        tmp.path().join("store"),
+        Programs {
+            work,
+            mcp,
+            database,
+            claude: "claude".into(),
+            codex: "codex".into(),
+        },
+    )
+    .unwrap();
+    let choices = store.programs.choices(backend).unwrap();
+    // The first choice may need extra credits on some plans.
+    assert!(choices.len() > 2, "{choices:?}");
+    let id = store.create().unwrap().id;
+    let mut replies = vec![];
+    for model in ["", &choices[1].id, &choices[2].id, "", "no-such-model"] {
+        let conversation = store
+            .send_turn(
+                Some(id),
+                backend,
+                model,
+                "Reply only OK. Do not use tools.",
+                None,
+                |event| assert!(!matches!(event, Event::Notice(Notice::SessionLost))),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+        let reply = conversation.messages.last().unwrap();
+        eprintln!("{model:?}: {:?} {:?}", reply.model, reply.error);
+        replies.push((reply.model.clone(), reply.error));
+    }
+    assert!(store.delete(id).unwrap().is_empty());
+    assert!(replies[..4].iter().all(|(_, error)| error.is_none()));
+    assert_ne!(replies[1].0, replies[2].0);
+    assert_eq!(replies[0].0, replies[3].0, "Default was not restored");
+    assert_eq!(replies[4], (None, Some(Failure::ModelUnavailable)));
+}
+
+#[test]
+#[ignore = "requires installed Codex, a test database and plan usage"]
+fn installed_codex_models() {
+    switching(Backend::Codex);
+}
+
+#[test]
+#[ignore = "requires installed Claude Code, a test database and plan usage"]
+fn installed_claude_models() {
+    switching(Backend::Claude);
+}
+
 #[test]
 #[ignore = "requires installed Codex, a test database and plan usage"]
 fn installed_codex() {

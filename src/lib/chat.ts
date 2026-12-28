@@ -11,7 +11,10 @@ export type ChatFailure =
   | "key_rejected" | "no_credit" | "rate_limited" | "usage_limit" | "provider_unreachable"
   | "provider_overloaded" | "refused" | "answer_cut_off" | "context_window_exceeded"
   | "unknown_stop_reason" | "too_many_steps" | "keyring_unavailable" | "invalid_key"
-  | "encrypted_reasoning_rejected" | "empty_answer";
+  | "encrypted_reasoning_rejected" | "empty_answer" | "model_unavailable";
+
+/** A model of an installed program: what to pass to it and what to show. */
+export interface ModelChoice { id: string; name: string }
 
 export type ChatError =
   | ApiError
@@ -109,6 +112,7 @@ export interface ChatApi {
   chatSetKey(backend: ApiBackend, key: string): Promise<void>;
   chatClearKey(backend: ApiBackend): Promise<void>;
   chatModels(): Promise<ApiModels[]>;
+  chatModelChoices(backend: InstalledBackend): Promise<ModelChoice[]>;
   chatRename(id: ConversationId, title: string): Promise<void>;
   chatList(query?: string, signal?: AbortSignal): Promise<ChatEntry[]>;
   chatOpen(id: ConversationId): Promise<Conversation>;

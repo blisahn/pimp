@@ -77,6 +77,10 @@ Search, area management and settings remain available at either width (ADR 0029)
    An answer can end with up to four questions with single or multiple choices. The user can select
    options, write an answer, skip or send a normal message. Questions remain available after restart
    or switching assistants. No turn waits for input (ADR 0025).
+   A list beside the assistant chooses its model, remembered per assistant: the program's own default
+   first, or one of its models. An API shares this choice with Settings. A change applies to the next
+   message of the same conversation and waits while a reply runs. A refused model returns the message
+   to the draft, and a model that is gone falls back to the default with a note (ADR 0031).
    Ctrl+J toggles the panel and Escape collapses it to a strip with new chat and reply indicators.
    The app remembers the panel state. Collapse preserves drafts, choices and scroll position.
    Below 840 px the expanded panel covers the page (ADR 0026).
