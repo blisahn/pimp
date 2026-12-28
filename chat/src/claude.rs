@@ -164,6 +164,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
     turn.session(uuid(&init["session_id"])?, resume)?;
     p.begin_turn(INSTALLED_IDLE);
     let mut streamed = String::new();
+    let mut inputs = HashMap::<u64, (String, String)>::new();
     let mut failure = Failure::Program;
     loop {
         let v = p.json()?;
@@ -174,9 +175,37 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
                 match string(&e["type"])? {
                     "message_start" => {
                         streamed.clear();
+                        inputs.clear();
                         turn.new_paragraph = true;
                     }
-                    "content_block_start" => tool(turn, &e["content_block"])?,
+                    "content_block_start" => {
+                        let block = &e["content_block"];
+                        tool(turn, block)?;
+                        if block["name"] == "mcp__pimp__ask_user" {
+                            inputs.insert(
+                                e["index"].as_u64().unwrap_or_default(),
+                                (string(&block["id"])?.into(), String::new()),
+                            );
+                        }
+                    }
+                    "content_block_delta" if e["delta"]["type"] == "input_json_delta" => {
+                        if let Some((_, input)) =
+                            inputs.get_mut(&e["index"].as_u64().unwrap_or_default())
+                        {
+                            input.push_str(e["delta"]["partial_json"].as_str().unwrap_or_default());
+                        }
+                    }
+                    "content_block_stop" => {
+                        if let Some((id, input)) =
+                            inputs.remove(&e["index"].as_u64().unwrap_or_default())
+                            && !input.is_empty()
+                        {
+                            turn.arguments(
+                                &id,
+                                &serde_json::from_str(&input).unwrap_or(Value::Null),
+                            );
+                        }
+                    }
                     "content_block_delta" if e["delta"]["type"] == "text_delta" => {
                         let text = string(&e["delta"]["text"])?;
                         streamed.push_str(text);
@@ -222,7 +251,11 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
                     return Err(failure);
                 }
                 if turn.c.messages.last().unwrap().text.is_empty() {
-                    turn.delta(string(&v["result"])?)?;
+                    if let Some(text) = v["result"].as_str() {
+                        turn.delta(text)?;
+                    } else if turn.answer().questions.is_empty() {
+                        return Err(Failure::Protocol);
+                    }
                 }
                 return if p.finish()? {
                     Ok(())
@@ -244,7 +277,11 @@ fn tool(turn: &mut Turn, b: &Value) -> Result<()> {
         if !allowed(name) {
             return Err(Failure::Unsafe);
         }
-        turn.start(string(&b["id"])?, name)?;
+        let id = string(&b["id"])?;
+        turn.start(id, name)?;
+        if let Some(input) = b.get("input") {
+            turn.arguments(id, input);
+        }
     } else if b["type"] == "web_search_tool_result" {
         turn.finish(
             string(&b["tool_use_id"])?,

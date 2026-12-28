@@ -5,7 +5,7 @@ import { failureOf, type Options } from "./options";
 import { failures, sendFailures } from "./words";
 
 function message(role: ChatMessage["role"], text: string): ChatMessage {
-  return { role, text, context: null, backend: null, model: null, steps: [], notes: [], notices: [], error: null, change_ids: [] };
+  return { role, text, context: null, backend: null, model: null, steps: [], notes: [], questions: [], notices: [], error: null, change_ids: [] };
 }
 
 function receive(reply: ChatMessage, event: ChatEvent): ChatMessage {
@@ -15,6 +15,7 @@ function receive(reply: ChatMessage, event: ChatEvent): ChatMessage {
       const [text, steps, notes] = event.data;
       return { ...reply, text, steps, notes };
     }
+    case "questions": return { ...reply, questions: event.data };
     case "note": {
       const notes = reply.notes.slice();
       notes[event.data[0]] = event.data[1];
@@ -62,7 +63,7 @@ export function useConversation(options: Options, visible: boolean, signal: (val
     }
     if (shown.current) {
       for (const change of last?.change_ids ?? []) chatWrites.current.ids.add(change);
-      announce(last?.text ?? "");
+      announce(last ? [last.text, ...last.questions.map(q => q.title)].join("\n") : "");
     } else signal("new");
     chatWrites.current.pending = false;
     setRunning(false);

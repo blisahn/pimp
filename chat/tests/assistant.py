@@ -14,6 +14,7 @@ case = (root / "case").read_text()
 args = sys.argv[1:]
 claude = sys.argv[0].endswith("claude")
 sid = str(uuid.uuid4())
+questions = dict(questions=[dict(title="Season", options=["Summer", "Winter"])])
 assert "fictional" not in str(args)
 assert not any(key.endswith("API_KEY") for key in os.environ)
 
@@ -40,6 +41,8 @@ def prompt(text, resumed):
     assert "fictional" in text
     assert any("fictional" in p.read_text() for p in (root / "store").glob("*.json"))
     assert "quoted" in text
+    if case == "after_questions":
+        assert not resumed and '"questions":[' in text and 'Season' in text and 'Winter' in text
     if case == "resume":
         assert resumed and "Quoted history" not in text
     if case == "restored":
@@ -130,6 +133,21 @@ if claude:
         emit(type="assistant", error="rate_limit", message=dict(content=[dict(type="text", text="Limit reached")]))
         emit(type="result", subtype="success", is_error=True, result="Limit reached")
         sys.exit(1)
+    if case in ("questions", "stream_questions"):
+        tool = dict(type="tool_use", id="q", name="mcp__pimp__ask_user", input={})
+        if case == "stream_questions":
+            emit(type="stream_event", event=dict(type="content_block_start", index=1, content_block=tool))
+            data = json.dumps(questions)
+            for piece in (data[:15], data[15:]):
+                emit(type="stream_event", event=dict(type="content_block_delta", index=1,
+                     delta=dict(type="input_json_delta", partial_json=piece)))
+            emit(type="stream_event", event=dict(type="content_block_stop", index=1))
+        else:
+            tool["input"] = questions
+            emit(type="assistant", message=dict(content=[tool]))
+        emit(type="user", message=dict(content=[dict(type="tool_result", tool_use_id="q", is_error=False)]))
+        emit(type="result", subtype="success", is_error=False, result="")
+        sys.exit()
     tool = dict(type="tool_use", id="t", name=tools[1])
     if case == "no_phase":
         emit(type="assistant", message=dict(content=[dict(type="text", text="İş🙂"), tool]))
@@ -215,6 +233,15 @@ for line in sys.stdin:
         denied = json.loads(next(sys.stdin))
         assert denied["id"] == 100 and "error" in denied
         ids = dict(threadId=sid, turnId="turn")
+        if case == "questions":
+            for index, args in enumerate([dict(questions=[dict(title="First", options=["A","B"])]),
+                                           questions, dict(questions=[]), questions]):
+                item = dict(id=str(index), type="mcpToolCall", server="pimp", tool="ask_user", arguments=args)
+                emit(method="item/started", params=dict(**ids, item=item))
+                item.update(status="completed", result=dict(isError=index == 3))
+                emit(method="item/completed", params=dict(**ids, item=item))
+            emit(method="turn/completed", params=dict(threadId=sid, turn=dict(id="turn", status="completed")))
+            continue
         if case in ("commentary", "late", "partial_answer", "final_answer", "stop_note", "no_phase"):
             phase = None if case in ("late", "no_phase") else "commentary" if case == "stop_note" else case
             note = dict(type="agentMessage", id="note", phase=phase)

@@ -69,7 +69,7 @@ export function ChangeRow({ change, open, undoing, onUndo }: {
     </div>
     {!!fields.length && <dl className="history-fields">
       {fields.map((fc, index) => {
-        const label = fieldLabel(fc.field, fc.name, t);
+        const label = change.item === "area" && fc.field === "name" ? t.areaName : fieldLabel(fc.field, fc.name, t);
         if (change.created) {
           const text = formatFieldValue(fc.field, fc.new, t, dates);
           return <div key={`${fc.field}-${fc.name ?? index}`} className="history-field">

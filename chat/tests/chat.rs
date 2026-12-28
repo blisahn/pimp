@@ -650,6 +650,7 @@ fn opens_0100_file_without_positions() {
     let mut file: serde_json::Value = serde_json::from_slice(&fs::read(f.path()).unwrap()).unwrap();
     for message in file["messages"].as_array_mut().unwrap() {
         message.as_object_mut().unwrap().remove("notes");
+        message.as_object_mut().unwrap().remove("questions");
         for step in message["steps"].as_array_mut().unwrap() {
             step.as_object_mut().unwrap().remove("at");
         }
@@ -659,4 +660,39 @@ fn opens_0100_file_without_positions() {
     assert_eq!(c.messages[1].text, "answer");
     assert!(c.messages[1].notes.is_empty());
     assert_eq!(c.messages[1].steps[0].at, 0);
+}
+
+#[test]
+fn questions_survive_restart_and_a_backend_switch() {
+    for (backend, case) in [
+        (Codex, "questions"),
+        (Claude, "questions"),
+        (Claude, "stream_questions"),
+    ] {
+        let f = Fixture::new();
+        let (c, events) = f.send(backend, case, "first fictional");
+        assert!(matches!(events.last(), Some(Event::Done)), "{events:?}");
+        assert!(c.messages[1].text.is_empty());
+        let reopened = f.store.open(f.id).unwrap();
+        let m = &reopened.messages[1];
+        assert_eq!(m.questions[0].title, "Season");
+        assert!(!m.questions[0].multiple);
+        let shown: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Questions(q) => Some(q[0].title.as_str()),
+                _ => None,
+            })
+            .collect();
+        if backend == Codex {
+            assert_eq!(shown, ["First", "Season"]);
+            assert_eq!(m.steps[2].state, State::Failed);
+            assert_eq!(m.steps[3].state, State::Failed);
+        } else {
+            assert_eq!(shown, ["Season"]);
+        }
+        let other = if backend == Codex { Claude } else { Codex };
+        let (c, _) = f.send(other, "after_questions", "Season: Summer");
+        assert_eq!(c.messages[3].error, None);
+    }
 }

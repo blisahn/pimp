@@ -69,12 +69,27 @@ impl Stream {
 pub(super) struct OpenAiStream {
     searches: HashSet<String>,
     opaque: HashMap<String, Value>,
+    arguments: HashMap<String, String>,
 }
 
 impl OpenAiStream {
     fn event(&mut self, event: &str, value: &Value, turn: &mut Turn<'_>) -> Result<Option<Reply>> {
         let item = &value["item"];
         match event {
+            "response.function_call_arguments.delta" => {
+                if let (Some(id), Some(delta)) =
+                    (value["item_id"].as_str(), value["delta"].as_str())
+                {
+                    self.arguments.entry(id.into()).or_default().push_str(delta);
+                }
+            }
+            "response.function_call_arguments.done" => {
+                if let (Some(id), Some(args)) =
+                    (value["item_id"].as_str(), value["arguments"].as_str())
+                {
+                    self.arguments.insert(id.into(), args.into());
+                }
+            }
             "response.created" => turn.answered_by(&value["response"]["model"]),
             "response.output_item.added" if item["type"] == "message" => turn.new_paragraph = true,
             "response.output_text.delta" | "response.refusal.delta" => {
@@ -108,6 +123,14 @@ impl OpenAiStream {
                     .ok_or(Failure::Protocol)?
                     .clone();
                 for item in &mut items {
+                    if item["type"] == "function_call"
+                        && item["name"] == "ask_user"
+                        && item["arguments"].as_str().is_none_or(str::is_empty)
+                        && let Some(args) =
+                            item["id"].as_str().and_then(|id| self.arguments.remove(id))
+                    {
+                        item["arguments"] = args.into();
+                    }
                     if item["encrypted_content"].is_null()
                         && let Some(done) =
                             item["id"].as_str().and_then(|id| self.opaque.remove(id))

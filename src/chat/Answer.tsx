@@ -101,7 +101,8 @@ export function Activity({ text, busy = false }: { text: string; busy?: boolean 
 
 function Timeline({ item, active }: { item: ChatMessage; active: boolean }) {
   const w = useWords();
-  const { text, notes, steps } = item;
+  const { text, notes } = item;
+  const steps = item.steps.filter(s => s.tool !== "ask_user" && s.tool !== "mcp__pimp__ask_user");
   const cuts = new Set([0, text.length]);
   for (const note of notes) {
     cuts.add(note.from);

@@ -219,6 +219,7 @@ export const en = {
   assistantChangesToast: (agent: string | null, count: number) =>
     agent ? `${agent} made ${count} ${count === 1 ? "change" : "changes"}` : `Assistants made ${count} changes`,
   assistantSentence: (agent: string, item: HistoryItem, created: boolean, title: ReactNode) => {
+    if (item === "area") return createElement(Fragment, null, agent, " created the area “", title, "”");
     const noun = {
       project: "project",
       task: "task",

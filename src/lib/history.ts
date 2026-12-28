@@ -16,6 +16,8 @@ export function localDay(iso: string): string {
 
 export function fieldLabel(field: string, name: string | null, t: Messages): string {
   switch (field) {
+    case "stages": return t.stages;
+    case "fields": return t.fields;
     case "stage":
     case "stage_id":
       return t.stage;
@@ -85,7 +87,7 @@ export function visibleFields(change: Change): FieldChange[] {
     if (fc.field === "verified" && fc.new === false) return false;
     if (fc.field === "done" && !fc.new) return false;
     if (
-      ((fc.field === "name" && change.item === "project")
+      ((fc.field === "name" && (change.item === "project" || change.item === "area"))
         || (fc.field === "title" && (change.item === "task" || change.item === "link"))
         || (fc.field === "label" && change.item === "deadline"))
       && fc.new === change.title

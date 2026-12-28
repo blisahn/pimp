@@ -903,6 +903,120 @@ fn mcp_reports_unknown_tools_and_bad_arguments_without_running_them() {
     );
 }
 
+fn push_turn(c: &mut Conversation, provider: Provider) {
+    for role in [Role::User, Role::Assistant] {
+        c.messages.push(Message {
+            role,
+            text: if role == Role::User {
+                "fictional question".into()
+            } else {
+                String::new()
+            },
+            context: None,
+            steps: vec![],
+            notes: vec![],
+            questions: vec![],
+            error: None,
+            model: None,
+            backend: (role == Role::Assistant).then(|| backend(provider)),
+            notices: vec![],
+            change_ids: vec![],
+        });
+    }
+}
+
+fn test_turn<'a>(
+    conversations: &'a Conversations,
+    c: &'a mut Conversation,
+    file: &'a mut Snapshot,
+    provider: Provider,
+    on_event: &'a mut dyn FnMut(Event),
+) -> Turn<'a> {
+    push_turn(c, provider);
+    Turn {
+        programs: &conversations.programs,
+        turn_id: None,
+        c,
+        file,
+        on_event,
+        cancel: &NEVER,
+        active: HashMap::new(),
+        backend: backend(provider),
+        model: "",
+        new_paragraph: false,
+        candidate: Some(0),
+        text_saved: None,
+        restored: false,
+    }
+}
+
+#[test]
+fn streamed_questions_are_saved_only_after_a_successful_call() {
+    let root = tempfile::tempdir().unwrap();
+    let conversations = chat(root.path());
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let (mut c, mut file) = conversations.draft();
+        let id = c.id;
+        let mut ignore = |_| {};
+        let mut turn = test_turn(&conversations, &mut c, &mut file, provider, &mut ignore);
+        let mut mcp = Mcp::start(
+            turn.programs,
+            &NEVER,
+            Some("1234567890abcdef1234567890abcdef"),
+        )
+        .unwrap();
+        prepare(
+            &mut turn,
+            provider,
+            "fixture",
+            &mcp.provider_tools(provider),
+            false,
+        )
+        .unwrap();
+        let mut stream = Stream::new(provider);
+        let mut block = call(provider, "ask", "ask_user");
+        block["id"] = json!("ask");
+        let mut events = vec![];
+        if provider == Provider::Anthropic {
+            events.push(json!({"type":"message_start"}));
+            events.push(json!({"type":"content_block_start","index":0,"content_block":block}));
+        } else {
+            block["arguments"] = json!("");
+        }
+        for part in [
+            r#"{"questions":[{"title":"Date","#,
+            r#""options":["May","June"],"multiple":true}]}"#,
+        ] {
+            events.push(match provider {
+                Provider::OpenAi => json!({"type":"response.function_call_arguments.delta","item_id":"ask","delta":part}),
+                Provider::Anthropic => json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":part}}),
+            });
+        }
+        if provider == Provider::Anthropic {
+            events.push(json!({"type":"content_block_stop","index":0}));
+            events.push(json!({"type":"message_delta","delta":{"stop_reason":"tool_use"}}));
+            events.push(json!({"type":"message_stop"}));
+        } else {
+            events.push(json!({"type":"response.completed","response":{"output":[block]}}));
+        }
+        let mut reply = events
+            .iter()
+            .find_map(|v| {
+                stream
+                    .event(v["type"].as_str().unwrap(), v, &mut turn)
+                    .unwrap()
+            })
+            .unwrap();
+        checkpoint(&mut turn, 0, &mut reply, &mut false).unwrap();
+        assert!(turn.answer().questions.is_empty());
+        assert!(run_tool(&mut turn, provider, &mut mcp, &reply.calls[0]).unwrap());
+        let reopened = conversations.open(id).unwrap();
+        let question = &last(&reopened).questions[0];
+        assert_eq!(question.options, ["May", "June"]);
+        assert!(question.multiple);
+    }
+}
+
 #[test]
 fn checkpoints_round_trip_private_json_and_interrupted_batch_without_http() {
     let root = tempfile::tempdir().unwrap();
@@ -918,42 +1032,7 @@ fn checkpoints_round_trip_private_json_and_interrupted_batch_without_http() {
                 assert!(notes.is_empty());
             }
         };
-        let push_turn = |c: &mut Conversation| {
-            for role in [Role::User, Role::Assistant] {
-                c.messages.push(Message {
-                    role,
-                    text: if role == Role::User {
-                        "fictional question".into()
-                    } else {
-                        String::new()
-                    },
-                    context: None,
-                    steps: vec![],
-                    notes: vec![],
-                    error: None,
-                    model: None,
-                    backend: (role == Role::Assistant).then(|| backend(provider)),
-                    notices: vec![],
-                    change_ids: vec![],
-                });
-            }
-        };
-        push_turn(&mut c);
-        let mut turn = Turn {
-            programs: &conversations.programs,
-            turn_id: None,
-            c: &mut c,
-            file: &mut file,
-            on_event: &mut on_event,
-            cancel: &NEVER,
-            active: HashMap::new(),
-            backend: backend(provider),
-            model: "",
-            new_paragraph: false,
-            candidate: Some(0),
-            text_saved: None,
-            restored: false,
-        };
+        let mut turn = test_turn(&conversations, &mut c, &mut file, provider, &mut on_event);
         prepare(&mut turn, provider, "fixture", &tools, false).unwrap();
         let pair = vec![
             call(provider, "call_1", "read"),
@@ -992,7 +1071,7 @@ fn checkpoints_round_trip_private_json_and_interrupted_batch_without_http() {
             serde_json::to_string(&reopened.api.as_ref().unwrap().items).unwrap(),
             private
         );
-        push_turn(&mut reopened);
+        push_turn(&mut reopened, provider);
         turn.c = &mut reopened;
         turn.file = &mut snapshot;
         prepare(&mut turn, provider, "fixture", &tools, false).unwrap();

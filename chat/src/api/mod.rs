@@ -304,16 +304,23 @@ pub(super) fn run(turn: &mut Turn<'_>, provider: Provider) -> Result<()> {
                     if turn.cancel.load(Ordering::Relaxed) {
                         return Err(Failure::Cancelled);
                     }
-                    turn.start(&call.id, &call.name)?;
-                    let (value, failed, ran) = mcp.call(provider, call)?;
-                    ran_tools |= ran;
-                    turn.c.api.as_mut().unwrap().add_result(value);
-                    // The result is durable before the next call can start.
-                    turn.finish(&call.id, failed)?;
+                    ran_tools |= run_tool(turn, provider, &mut mcp, call)?;
                 }
             }
         }
     }
+}
+
+fn run_tool(turn: &mut Turn, provider: Provider, mcp: &mut Mcp, call: &Call) -> Result<bool> {
+    turn.start(&call.id, &call.name)?;
+    let (value, failed, ran) = mcp.call(provider, call)?;
+    turn.c.api.as_mut().unwrap().add_result(value);
+    // The result is durable before the next call can start.
+    if let Some(args) = &call.arguments {
+        turn.arguments(&call.id, args);
+    }
+    turn.finish(&call.id, failed)?;
+    Ok(ran)
 }
 
 fn prepare(

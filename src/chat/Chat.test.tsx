@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -385,4 +386,128 @@ test("keeps completed blocks while previewing incomplete Markdown", () => {
   show("```js\nfoo\n\nbar");
   expect(container.querySelector("pre")?.textContent).toContain("foo\n\nbar");
   expect(container.querySelector("strong")).toBe(first);
+});
+
+async function openQuestions(single = false) {
+  const answer = saved.messages[1]!;
+  answer.steps = [{ tool: "mcp__pimp__ask_user", at: 0, state: "finished" }];
+  answer.questions = [{ title: "Tarih", options: ["Mart", "Nisan"], multiple: false }];
+  if (!single) answer.questions.push({
+    title: "[Belgeler](https://example.org)", options: ["**CV**", "Referans"], multiple: true,
+  });
+  api.chatOpen = async () => saved;
+  api.chatSend = vi.fn(async request => ({
+    ...saved, messages: [...saved.messages, { ...saved.messages[0]!, text: request.text },
+      { ...answer, steps: [], questions: [], text: "Devam", change_ids: [] }],
+  }));
+  await earlier();
+  return within(screen.getByRole("log"));
+}
+
+test("reopened questions accept keyboard choices and own text, and keep them on send failure", async () => {
+  const user = userEvent.setup();
+  const log = await openQuestions();
+  expect(log.getByText("[Belgeler](https://example.org)").querySelector("a")).toBeNull();
+  expect(log.queryByText("Bir adım tamamladı")).toBeNull();
+  const send = () => log.getByRole("button", { name: "Gönder" }) as HTMLButtonElement;
+  expect(send().disabled).toBe(true);
+  const march = log.getByRole("radio", { name: "Mart" }) as HTMLInputElement;
+  march.focus();
+  await user.keyboard(" ");
+  expect(march.checked).toBe(true);
+  expect(send().disabled).toBe(true);
+  const [date, documents] = log.getAllByPlaceholderText("Başka bir şey yaz");
+  await user.type(date!, "Mayıs");
+  expect(march.checked).toBe(false);
+  const cv = log.getByRole("checkbox", { name: "**CV**" });
+  cv.focus();
+  await user.keyboard(" ");
+  await user.click(log.getByRole("checkbox", { name: "Referans" }));
+  await user.type(documents!, "Notlar");
+  expect(send().disabled).toBe(false);
+  vi.mocked(api.chatSend).mockRejectedValueOnce({ code: "chat_busy" });
+  await user.click(send());
+  await screen.findByRole("alert");
+  expect(log.getByDisplayValue("Mayıs")).toBeTruthy();
+  expect(log.getByRole("checkbox", { name: "**CV**", checked: true })).toBeTruthy();
+  expect((screen.getByPlaceholderText("Sor ya da yaptır") as HTMLTextAreaElement).value).toBe("");
+  await user.click(send());
+  await log.findByText("Devam", { selector: "p" });
+  expect(api.chatSend).toHaveBeenLastCalledWith(expect.objectContaining({
+    text: "Tarih: Mayıs\n[Belgeler](https://example.org): **CV**, Referans, Notlar",
+  }), expect.anything());
+  expect(log.queryByRole("radio")).toBeNull();
+  expect(log.getByText("Tarih", { selector: "li" })).toBeTruthy();
+});
+
+test.each(["click", "skip", "message"])("single question closes on %s", async mode => {
+  const log = await openQuestions(true);
+  if (mode === "click") await userEvent.click(log.getByRole("radio", { name: "Mart" }));
+  if (mode === "skip") click("Atla");
+  if (mode === "message") {
+    const input = screen.getByPlaceholderText("Sor ya da yaptır");
+    fireEvent.change(input, { target: { value: "Sonra" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  }
+  await log.findByText("Devam", { selector: "p" });
+  expect(api.chatSend).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    text: mode === "click" ? "Tarih: Mart" : mode === "message" ? "Sonra" : "Soruları atla ve makul varsayımlarla devam et.",
+  }), expect.anything());
+  expect(log.queryByRole("radio")).toBeNull();
+  expect(log.queryByText("Atla")).toBeNull();
+});
+
+test("a single question can be browsed with the keyboard before sending", async () => {
+  const user = userEvent.setup();
+  const log = await openQuestions(true);
+  const march = log.getByRole("radio", { name: "Mart" }) as HTMLInputElement;
+  march.focus();
+  await user.keyboard(" ");
+  expect(march.checked).toBe(true);
+  expect(api.chatSend).not.toHaveBeenCalled();
+  await user.click(log.getByRole("button", { name: "Gönder" }));
+  await log.findByText("Devam", { selector: "p" });
+  expect(api.chatSend).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: "Tarih: Mart" }), expect.anything());
+});
+
+test("the area card names the stages and fields without a project link", async () => {
+  api.changes = async () => [{
+    ...demoHistory[1]!, id: saved.messages[1]!.change_ids[0]!, agent: "Claude Code", item: "area",
+    title: "Atölye", created: true, projects: [], fields: [
+      { field: "stages", old: null, new: "Başlangıç · Bitti", name: null },
+      { field: "fields", old: null, new: "Şehir · Ekip", name: null },
+    ],
+  }];
+  await earlier();
+  const log = screen.getByRole("log");
+  expect(log.querySelector(".history-sentence")?.textContent).toBe("Claude Code “Atölye” alanını oluşturdu");
+  expect(log.querySelector(".history-title-link")).toBeNull();
+  expect(within(log).getByText("Başlangıç · Bitti")).toBeTruthy();
+  expect(within(log).getByText("Şehir · Ekip")).toBeTruthy();
+});
+
+test("streamed questions wait for the turn, keep the last note and accept a typed single answer", async () => {
+  const answer = saved.messages[1]!;
+  const questions = [{ title: "Ay", options: ["Mart", "Nisan"], multiple: false }];
+  Object.assign(answer, { text: "Hazır", notes: [{ from: 0, to: 5 }], questions,
+    steps: [{ tool: "ask_user", at: 5, state: "finished" }], change_ids: [] });
+  let finish!: (data: Conversation) => void;
+  api.chatSend = vi.fn((_, emit) => {
+    emit({ type: "started", data: saved.id });
+    emit({ type: "questions", data: questions });
+    return new Promise<Conversation>(resolve => { finish = resolve; });
+  });
+  await start();
+  click("Bu hafta önceliklerim neler?");
+  const log = within(screen.getByRole("log"));
+  const option = log.getByRole("radio", { name: "Mart" });
+  expect(option.matches(":disabled")).toBe(true);
+  await act(async () => finish(saved));
+  expect(log.getByRole("radio", { name: "Mart" })).toBe(option);
+  expect(log.getByText("Hazır", { selector: "p" }).closest(".chat-note")).toBeNull();
+  expect(log.queryByText("Bir adım tamamladı")).toBeNull();
+  fireEvent.change(log.getByPlaceholderText("Başka bir şey yaz"), { target: { value: "Eylül" } });
+  fireEvent.click(log.getByRole("button", { name: "Gönder" }));
+  expect(api.chatSend).toHaveBeenLastCalledWith(expect.objectContaining({ text: "Ay: Eylül" }), expect.anything());
+  await act(async () => finish({ ...saved, messages: [] }));
 });

@@ -280,6 +280,8 @@ pub enum Action {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct NewStage {
     pub name: String,
     #[serde(default)]

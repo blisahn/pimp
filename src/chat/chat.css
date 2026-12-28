@@ -83,7 +83,7 @@
   transform: translateX(-100%);
   animation: chat-sweep 1.8s ease-in-out infinite;
 }
-.chat, .chat [data-fresh=true], .chat [data-fresh=true] .chat-changes { animation: chat-rise 160ms ease-out; }
+.chat, .chat [data-fresh=true], .chat [data-fresh=true] :is(.chat-changes, .chat-questions) { animation: chat-rise 160ms ease-out; }
 .chat-check { animation: chat-pop 180ms ease-out; }
 @keyframes chat-rise { from { opacity: 0; transform: translateY(4px); } }
 @keyframes chat-sweep { 80%, 100% { transform: translateX(100%); } }

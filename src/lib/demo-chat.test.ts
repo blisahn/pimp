@@ -67,3 +67,21 @@ test("the corrected answer replaces streamed text in storage", async () => {
   expect(events.at(-2)).toEqual({ type: "text_replaced", data: ["Corrected", conversation.messages[1]!.steps, []] });
   expect((await api.chatOpen(conversation.id)).messages.at(-1)?.text).toBe("Corrected");
 });
+
+test("planning demo asks two questions and continues after a reply", async () => {
+  vi.useFakeTimers();
+  const api = await loadApi();
+  const events: ChatEvent[] = [];
+  const pending = api.chatSend({ backend: "codex", text: "Bu hafta önceliklerim neler?" }, e => events.push(e));
+  await vi.runAllTimersAsync();
+  const { id } = await pending;
+  expect(events.map(e => e.type)).toEqual(["started", "questions", "done"]);
+  expect((await api.chatOpen(id)).messages[1]?.questions).toHaveLength(2);
+  const text = "Tarih: Mart 2027\nBelgeler: Referans";
+  const next = api.chatSend({ id, text, backend: "claude" }, vi.fn());
+  await vi.runAllTimersAsync();
+  const { messages } = await next;
+  expect(messages[2]?.text).toBe(text);
+  expect(messages[3]?.text).toContain("ilk adım");
+  expect(messages[3]?.questions).toEqual([]);
+});

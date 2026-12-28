@@ -821,3 +821,152 @@ fn chat_history_tracks_commits_from_concurrent_writers() {
     );
     assert_eq!(app.unwrap().history(10, None).unwrap()[0].id, 1);
 }
+
+fn new_area() -> Value {
+    json!({"type":"create_area", "name":" Işık İzleri ",
+           "stages":[{"name":" Start "},{"name":"Done","closed":true}], "fields":[" City ","Team"]})
+}
+
+#[test]
+fn area_validation_is_atomic_and_names_match_search() {
+    let f = fixture();
+    let initial = f.data();
+    for (key, value) in [
+        ("id", json!(1)),
+        ("name", json!(" ")),
+        ("stages", json!([])),
+        ("stages", json!(vec![json!({"name":"Open"}); 9])),
+        ("stages", json!([{"name":"Open"},{"name":" "}])),
+        ("stages", json!([{"name":"Open","id":1}])),
+        ("fields", json!(vec!["A"; 9])),
+        ("fields", json!(["A", " "])),
+    ] {
+        let mut input = new_area();
+        input[key] = value;
+        assert!(f.try_agent(input).is_err());
+        assert_eq!(f.data(), initial);
+        assert!(f.history().is_empty());
+    }
+    f.agent(new_area());
+    for name in ["ışık izleri", "ISIK IZLERI", " İŞİK ızlerı "] {
+        let mut duplicate = new_area();
+        duplicate["name"] = json!(name);
+        let error = f.try_agent(duplicate).unwrap_err();
+        assert_eq!(error.code(), "duplicate_name");
+        assert!(error.to_string().contains("Işık İzleri"));
+    }
+    assert_eq!(f.history().len(), 1);
+}
+
+#[test]
+fn undo_projects_before_their_area_in_one_turn() {
+    let mut f = fixture();
+    let before = f.data();
+    let mut writer = AgentStore::open(f.path()).unwrap();
+    for action in [
+        new_area(),
+        json!({"type":"save_project","stage_id":3,"name":"Alpha","values":[{"field_id":3,"value":"East"}]}),
+        json!({"type":"save_project","stage_id":4,"name":"Beta"}),
+    ] {
+        writer
+            .apply_for_turn(
+                "Claude Code",
+                serde_json::from_value(action).unwrap(),
+                now(),
+                || false,
+                Some("turn"),
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        writer
+            .turn_change_ids(writer.application_id().unwrap(), "turn")
+            .unwrap(),
+        [1, 2, 3]
+    );
+    assert_eq!(
+        f.history().iter().map(|c| c.id).collect::<Vec<_>>(),
+        [3, 2, 1]
+    );
+    let change = f.change(1);
+    assert_eq!(change.item, pimp_core::history::Item::Area);
+    assert_eq!(change.title, "Işık İzleri");
+    for (field, names) in [("fields", "City · Team"), ("stages", "Start · Done")] {
+        assert!(
+            change
+                .fields
+                .iter()
+                .any(|c| c.field == field && c.new == names),
+            "{change:?}"
+        );
+    }
+    f.refuse_undo(1);
+    f.accept_undo(3);
+    f.refuse_undo(1);
+    f.accept_undo(2);
+    f.accept_undo(1);
+    assert_eq!(f.data(), before);
+    f.refuse_undo(1);
+}
+
+#[test]
+fn changed_area_refuses_undo_without_disturbing_deletion_undo() {
+    for action in [
+        RenameArea {
+            id: 2,
+            name: "Changed".into(),
+        },
+        SaveStage {
+            id: Some(3),
+            area_id: 2,
+            name: "Start".into(),
+            closed: true,
+        },
+        SaveStage {
+            id: None,
+            area_id: 2,
+            name: "Next".into(),
+            closed: false,
+        },
+        ReorderStages {
+            area_id: 2,
+            stage_ids: vec![4, 3],
+        },
+        DeleteStage { id: 4 },
+        SaveField {
+            id: Some(3),
+            area_id: 2,
+            name: "City".into(),
+            colored: true,
+        },
+        SaveField {
+            id: Some(4),
+            area_id: 2,
+            name: "Group".into(),
+            colored: false,
+        },
+        ReorderFields {
+            area_id: 2,
+            field_ids: vec![4, 3],
+        },
+        DeleteField { id: 3 },
+        DeleteArea { id: 2 },
+    ] {
+        let mut f = fixture();
+        f.agent(new_area());
+        f.user(action);
+        let token = f.user(DeleteTask { id: 1 }).unwrap();
+        f.refuse_undo(1);
+        f.user(UndoDelete { token });
+    }
+    let mut f = fixture();
+    let token = f.user(DeleteTask { id: 1 }).unwrap();
+    f.agent(new_area());
+    f.user(UndoDelete { token });
+    let token = f.user(DeleteTask { id: 1 }).unwrap();
+    f.accept_undo(1);
+    assert!(matches!(
+        f.app.apply(UndoDelete { token }, now(), None),
+        Err(Error::NotFound)
+    ));
+}

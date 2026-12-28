@@ -8,6 +8,7 @@ pub mod import;
 mod lock;
 mod migration;
 pub mod model;
+pub mod questions;
 mod rules;
 pub mod store;
 

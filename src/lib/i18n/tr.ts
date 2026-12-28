@@ -218,6 +218,7 @@ export const tr = {
   assistantChangesToast: (agent: string | null, count: number) =>
     agent ? `${agent} ${count} değişiklik yaptı` : `Yapay zekâlar ${count} değişiklik yaptı`,
   assistantSentence: (agent: string, item: HistoryItem, created: boolean, title: ReactNode) => {
+    if (item === "area") return createElement(Fragment, null, agent, " “", title, "” alanını oluşturdu");
     const noun = {
       project: "projesini",
       task: "görevini",

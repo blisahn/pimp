@@ -48,7 +48,14 @@ export interface ChatStep {
 
 export type ChatNotice = "history_shortened" | "session_lost" | "retrying" | "compacted" | "api_session_restarted";
 
+export interface Question {
+  title: string;
+  options: string[];
+  multiple: boolean;
+}
+
 export interface ChatMessage {
+  questions: Question[];
   role: "user" | "assistant";
   text: string;
   context: string | null;
@@ -79,6 +86,7 @@ export type ChatEntry =
 export type ChatEvent =
   | { type: "started"; data: ConversationId }
   | { type: "text"; data: string }
+  | { type: "questions"; data: Question[] }
   | { type: "note"; data: [number, ChatNote] }
   | { type: "text_replaced"; data: [string, ChatStep[], ChatNote[]] }
   | { type: "step_started" | "step_finished"; data: [index: number, step: ChatStep] }

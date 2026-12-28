@@ -4,7 +4,7 @@ use crate::{
     Error, Result, Store,
     backup::DailyBackups,
     history::{self, Item, State},
-    model::{Action, FieldValue, Id, Priority, Snapshot, TaskLink},
+    model::{Action, FieldValue, Id, NewStage, Priority, Snapshot, TaskLink},
     store::{apply, field_area, stage_area},
 };
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
@@ -19,6 +19,7 @@ use std::{collections::BTreeMap, fs::File, path::Path};
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentAction {
+    CreateArea(NewArea),
     SaveProject(ProjectPatch),
     SaveTask(TaskPatch),
     SaveDeadline(DeadlinePatch),
@@ -120,6 +121,71 @@ pub struct TaskLinkPatch {
     pub note: Option<String>,
 }
 
+/// Folds Turkish characters so ASCII and Turkish spellings match regardless of case.
+pub fn fold_turkish(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            'İ' | 'I' | 'ı' | 'i' => out.push('i'),
+            'Ş' | 'ş' => out.push('s'),
+            'Ğ' | 'ğ' => out.push('g'),
+            'Ü' | 'ü' => out.push('u'),
+            'Ö' | 'ö' => out.push('o'),
+            'Ç' | 'ç' => out.push('c'),
+            '\u{0307}' => {}
+            _ => out.extend(ch.to_lowercase()),
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewArea {
+    pub name: String,
+    #[cfg_attr(feature = "schema", schemars(length(min = 1, max = 8)))]
+    pub stages: Vec<NewStage>,
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(length(max = 8)))]
+    pub fields: Vec<String>,
+}
+
+fn create_area(tx: &Transaction, area: NewArea, now: DateTime<Utc>) -> Result<Id> {
+    let NewArea {
+        name,
+        stages,
+        fields,
+    } = area;
+    if stages.len() > 8 || fields.len() > 8 {
+        return Err(Error::Invalid(
+            "An assistant can create up to eight stages and eight fields.",
+        ));
+    }
+    let key = fold_turkish(crate::store::required(&name)?);
+    let mut names = tx.prepare("SELECT name FROM areas")?;
+    for existing in names.query_map([], |row| row.get::<_, String>(0))? {
+        let existing = existing?;
+        if fold_turkish(existing.trim()) == key {
+            return Err(Error::ExistingArea(existing));
+        }
+    }
+    let area_id = apply(tx, Action::CreateArea { name, stages }, now)?.ok_or(Error::NotFound)?;
+    for name in fields {
+        apply(
+            tx,
+            Action::SaveField {
+                id: None,
+                area_id,
+                name,
+                colored: false,
+            },
+            now,
+        )?;
+    }
+    Ok(area_id)
+}
+
 /// Assistants often send null for an argument they leave out.
 fn list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
@@ -203,23 +269,19 @@ impl AgentStore {
         if cancelled() {
             return Err(Error::Cancelled);
         }
-        let (item, id) = match &action {
-            AgentAction::SaveProject(p) => (Item::Project, p.id),
-            AgentAction::SaveTask(p) => (Item::Task, p.id),
-            AgentAction::SaveDeadline(p) => (Item::Deadline, p.id),
-            AgentAction::SaveLink(p) => (Item::Link, p.id),
+        let (item, id, before) = match action {
+            AgentAction::CreateArea(area) => (Item::Area, create_area(&tx, area, now)?, None),
+            AgentAction::SaveProject(p) => patch(&tx, now, Item::Project, p.id, |state| {
+                project(&tx, state, p)
+            })?,
+            AgentAction::SaveTask(p) => {
+                patch(&tx, now, Item::Task, p.id, |state| task(state, p, now))?
+            }
+            AgentAction::SaveDeadline(p) => {
+                patch(&tx, now, Item::Deadline, p.id, |state| deadline(state, p))?
+            }
+            AgentAction::SaveLink(p) => patch(&tx, now, Item::Link, p.id, |state| link(state, p))?,
         };
-        let before = id
-            .map(|id| history::state(&tx, item, id)?.ok_or(Error::NotFound))
-            .transpose()?;
-        let mut state = before.clone().unwrap_or_else(|| item.blank());
-        match action {
-            AgentAction::SaveProject(patch) => project(&tx, &mut state, patch)?,
-            AgentAction::SaveTask(patch) => task(&mut state, patch, now)?,
-            AgentAction::SaveDeadline(patch) => deadline(&mut state, patch)?,
-            AgentAction::SaveLink(patch) => link(&mut state, patch)?,
-        }
-        let id = history::write(&tx, item, id, &state, now)?;
         history::record(
             &tx,
             history::Origin { agent, chat_turn },
@@ -234,6 +296,21 @@ impl AgentStore {
         tx.commit()?;
         Ok(id)
     }
+}
+
+fn patch(
+    tx: &Transaction,
+    now: DateTime<Utc>,
+    item: Item,
+    id: Option<Id>,
+    edit: impl FnOnce(&mut State) -> Result<()>,
+) -> Result<(Item, Id, Option<State>)> {
+    let before = id
+        .map(|id| history::state(tx, item, id)?.ok_or(Error::NotFound))
+        .transpose()?;
+    let mut state = before.clone().unwrap_or_else(|| item.blank());
+    edit(&mut state)?;
+    Ok((item, history::write(tx, item, id, &state, now)?, before))
 }
 
 fn set<T: serde::Serialize>(state: &mut State, key: &str, value: Option<T>) -> Result<()> {
@@ -352,6 +429,7 @@ pub(crate) fn action(
             .collect()
     }
     Ok(match item {
+        Item::Area => return Err(Error::Invalid("Areas cannot be edited by assistants.")),
         Item::Project => {
             let stage_id = read(state, "stage")?;
             Action::SaveProject {

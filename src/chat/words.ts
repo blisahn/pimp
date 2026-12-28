@@ -52,6 +52,7 @@ const steps = new Map<string, Labels>([
   ["get_project", [["Projeyi okudu", "Read the project"], ["Projeyi okuyor", "Reading the project"], ["Projeyi okuyamadı", "Could not read the project"]]],
   ["list_tasks", [["Görevleri listeledi", "Listed tasks"], ["Görevleri listeliyor", "Listing tasks"], ["Görevleri listeleyemedi", "Could not list tasks"]]],
   ["search", [["Kayıtlarda aradı", "Searched records"], ["Kayıtlarda arıyor", "Searching records"], ["Kayıtlarda arayamadı", "Could not search records"]]],
+  ["create_area", [["Alanı oluşturdu", "Created the area"], ["Alanı oluşturuyor", "Creating the area"], ["Alanı oluşturamadı", "Could not create the area"]]],
   ["save_project", [["Projeyi kaydetti", "Saved the project"], ["Projeyi kaydediyor", "Saving the project"], ["Projeyi kaydedemedi", "Could not save the project"]]],
   ["save_task", [["Görevi kaydetti", "Saved the task"], ["Görevi kaydediyor", "Saving the task"], ["Görevi kaydedemedi", "Could not save the task"]]],
   ["save_deadline", [["Son tarihi kaydetti", "Saved the deadline"], ["Son tarihi kaydediyor", "Saving the deadline"], ["Son tarihi kaydedemedi", "Could not save the deadline"]]],

@@ -147,7 +147,7 @@ export interface BackupStatus {
   last_failure: boolean;
 }
 
-export type HistoryItem = "project" | "task" | "deadline" | "link";
+export type HistoryItem = "area" | "project" | "task" | "deadline" | "link";
 export type ChangeValue = string | number | boolean | null;
 
 export interface FieldChange {

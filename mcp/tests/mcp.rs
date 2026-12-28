@@ -396,6 +396,7 @@ fn initialize_and_tools_list() {
     assert_eq!(
         names,
         [
+            "create_area",
             "get_project",
             "list_tasks",
             "overview",
@@ -1038,4 +1039,88 @@ fn tracked_mcp_writes_attach_only_the_committed_history_row() {
         .unwrap();
     assert_eq!(ids, [2]);
     assert_eq!(fixture.store().changes(&ids).unwrap()[0].title, "Chat edit");
+}
+
+#[test]
+fn area_ids_are_ready_for_projects_and_duplicate_names_are_reported() {
+    let f = Fixture::new();
+    let mut client = McpClient::spawn(Some(&f.db_path), f.dir.path());
+    client.initialize("claude", Some("Claude Code"));
+    let input = json!({"name":"Işık","stages":[{"name":"Open"},{"name":"Finished","closed":true}],"fields":["Lab"]});
+    let area = client.call_ok("create_area", input.clone());
+    assert_eq!(area["stages"][0]["closed"], false);
+    assert_eq!(area["stages"][1]["closed"], true);
+    let project = client.call_ok(
+        "save_project",
+        json!({"name":"Test","stage_id":area["stages"][0]["id"],
+        "values":[{"field_id":area["fields"][0]["id"],"value":"Blue"}]}),
+    );
+    assert_eq!(project["project"]["area"]["id"], area["id"]);
+    assert_eq!(project["project"]["values"][0]["name"], "Lab");
+    assert!(
+        client
+            .call_err(
+                "create_area",
+                json!({"name":"isik","stages":[{"name":"A"}]})
+            )
+            .contains("Işık")
+    );
+    client.call_ok(
+        "create_area",
+        json!({"name":"Other","stages":[{"name":"First"}]}),
+    );
+}
+
+#[test]
+fn only_chat_can_ask_questions_even_without_a_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("absent.db");
+    let mut external = McpClient::spawn(Some(&path), dir.path());
+    assert!(
+        !external
+            .initialize("external", None)
+            .to_string()
+            .contains("ask_user")
+    );
+    let question = json!({"title":"Date", "options":["March","April"]});
+    let input = json!({"questions":[question]});
+    let result = external.request(
+        "tools/call",
+        Some(json!({"name":"ask_user","arguments":input})),
+    );
+    assert!(result.get("error").is_some() || result["result"]["isError"] == true);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pimp-mcp"));
+    cmd.arg("--db")
+        .arg(&path)
+        .args(["--chat-turn", "1234567890abcdef1234567890abcdef"]);
+    let mut chat = McpClient::spawn_command(cmd);
+    chat.initialize("chat", None);
+    assert!(
+        chat.request("tools/list", None)["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "ask_user")
+    );
+    assert!(
+        chat.call_tool("ask_user", input)["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("End the turn")
+    );
+    for bad in [
+        json!([]),
+        json!(vec![question.clone(); 5]),
+        json!([{"title":" ","options":["A","B"]}]),
+        json!([{"title":"ü".repeat(201),"options":["A","B"]}]),
+        json!([{"title":"A","options":["A","B".repeat(81)]}]),
+        json!([{"title":"A","options":["A"," A "]}]),
+        json!([{"title":"A","options":["A"," "]}]),
+        json!([{"title":"A","options":["A"]}]),
+        json!([{"title":"A","options":["A","B","C","D","E","F"]}]),
+    ] {
+        chat.call_err("ask_user", json!({"questions":bad}));
+    }
+    chat.call_ok("ask_user",json!({"questions":vec![json!({"title":"Ş".repeat(200),"options":["ü".repeat(80),"B","C","D","E"],"multiple":true});4]}));
+    assert!(!path.exists());
 }

@@ -24,6 +24,8 @@ for line in sys.stdin:
                 {"name": "write", "description": "Apply a fictional edit", "inputSchema": schema},
                 {"name": "read", "description": (directory / "description").read_text(), "inputSchema": schema}
             ]}
+            if len(sys.argv) > 3:
+                result["tools"].append({"name": "ask_user", "inputSchema": schema})
         case "tools/call":
             name = request["params"]["name"]
             calls += 1

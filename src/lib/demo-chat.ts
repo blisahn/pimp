@@ -12,7 +12,7 @@ const fragments = [
 const starterId = "00000000-0000-4000-8000-000000000001";
 
 function message(role: ChatMessage["role"], text: string, context: string | null = null): ChatMessage {
-  return { role, text, context, backend: null, model: null, error: null, steps: [], notes: [], notices: [], change_ids: [] };
+  return { role, text, context, backend: null, model: null, error: null, steps: [], notes: [], questions: [], notices: [], change_ids: [] };
 }
 
 interface DemoOptions {
@@ -93,11 +93,18 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
         model: group ? request.model || group.default : null,
         error: "interrupted",
       };
+      const continuing = conversation.messages.at(-1)?.questions.length;
       conversation.messages.push(message("user", request.text, request.context ?? null), answer);
       conversations.set(conversation.id, conversation);
       const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
       const emit: typeof onEvent = event => {
         try { onEvent(event); } catch { /* The saved turn can be reopened. */ }
+      };
+      const finish = () => {
+        answer.error = turn.cancelled ? "cancelled" : null;
+        conversation.updated = Date.now();
+        emit(turn.cancelled ? { type: "failed", data: "cancelled" } : { type: "done" });
+        return structuredClone(conversation);
       };
       try {
         emit({ type: "started", data: turn.id });
@@ -119,6 +126,20 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
           if (note) mark(answer.text.length);
         };
         await wait(600);
+        if (!turn.cancelled && (continuing || /plan|öncelik|priorit/i.test(request.text))) {
+          if (continuing) {
+            const month = request.text.includes("Nisan") ? "Nisan" : "Mart";
+            const first = request.text.includes("Referans") ? "referans mektubunu istemek" : "belgeleri gözden geçirmek";
+            await write([month + " takviminde ilk adım, " + first + "."]);
+          } else {
+            answer.questions = [
+              { title: "Tarih", options: ["Mart 2027", "Nisan 2027"], multiple: false },
+              { title: "Belgeler", options: ["Referans", "Özgeçmiş", "Portfolyo"], multiple: true },
+            ];
+            emit({ type: "questions", data: answer.questions });
+          }
+          return finish();
+        }
         await write(["**Referans** tarihini ", "kontrol ediyorum."], true);
         for (const tool of ["get_project", "save_deadline"]) {
           if (turn.cancelled) break;
@@ -146,10 +167,7 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
           answer.steps = answer.steps.map(step => ({ ...step, at: 0 }));
           emit({ type: "text_replaced", data: [answer.text, answer.steps, []] });
         }
-        answer.error = turn.cancelled ? "cancelled" : null;
-        conversation.updated = Date.now();
-        emit(turn.cancelled ? { type: "failed", data: "cancelled" } : { type: "done" });
-        return structuredClone(conversation);
+        return finish();
       } finally {
         active = undefined;
       }

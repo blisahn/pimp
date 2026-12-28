@@ -10,19 +10,23 @@ import { useSettings } from "@/lib/settings";
 import { useApp, reportError } from "@/lib/state";
 import { Activity, Answer } from "./Answer";
 import { Changes } from "./Changes";
+import { Questions } from "./Questions";
 import { Earlier } from "./Earlier";
 import { names, useWords } from "./words";
 import { backends, ready, type Options } from "./options";
 import { useConversation } from "./useConversation";
 import "./chat.css";
 
-function Reply({ item, active, configure, retry, open }: {
+function Reply({ item, active, configure, retry, open, latest = false, send }: {
+  latest?: boolean; send?: (text: string) => void;
   item: ChatMessage; active: boolean; configure: () => void; retry?: () => void; open: (id: Id) => void;
 }) {
   const [fresh] = useState(active);
   return <div className="chat-reply grid min-w-0 gap-1" data-fresh={fresh}>
     <Answer item={item} active={active} configure={configure} retry={retry}/>
     {!!item.change_ids.length && <Changes ids={item.change_ids} open={open}/>}
+    {!!item.questions.length && <Questions key={JSON.stringify(item.questions)} questions={item.questions}
+      latest={latest || active} send={send}/>}
   </div>;
 }
 
@@ -76,14 +80,14 @@ export function Chat({ options, project, open, close, signal }: {
   }, [away, chatOpen, earlier]);
   useLayoutEffect(() => { if (!away) end(); }, [messages, partial, away]);
 
-  function submit(text: string, name = context?.name ?? null, clearDraft = false) {
+  function submit(text: string, name = context?.name ?? null, source?: "draft" | "card") {
     if (busy || changingKey || !text.trim()) return;
     // An unfinished check must not hold back a known choice; the turn reports a problem itself.
     if (!backend && checking) return;
     if (!backend || (status[backend] && !ready(status[backend]))) return configure();
-    if (clearDraft) setDraft("");
+    if (source === "draft") setDraft("");
     setAway(false);
-    void send(text, name, () => setDraft(current => current ? text + "\n" + current : text));
+    void send(text, name, () => { if (source !== "card") setDraft(current => current ? text + "\n" + current : text); });
     input.current?.focus();
   }
 
@@ -95,8 +99,10 @@ export function Chat({ options, project, open, close, signal }: {
       {item.context && <small className="mb-1 block text-right">{item.context}</small>}
       <p className="rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap">{item.text}</p>
     </div> : <Reply key={key} item={item} active={false} configure={configure} open={open}
+      latest={index === messages.length - 1}
+      send={!busy && !changingKey && index === messages.length - 1 ? text => submit(text, context?.name ?? null, "card") : undefined}
       retry={!busy && !changingKey && previous ? () => submit(previous.text, previous.context) : undefined}/>;
-  }), [messages, busy, changingKey, options, open, running]);
+  }), [messages, busy, changingKey, options, open, running, context]);
 
   if (!chatOpen) return null;
   const suggestions = context ? [
@@ -159,7 +165,7 @@ export function Chat({ options, project, open, close, signal }: {
           onKeyDown={e => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
               e.preventDefault();
-              submit(draft, context?.name ?? null, true);
+              submit(draft, context?.name ?? null, "draft");
             }
           }}/>
         <div className="flex items-center gap-2">
@@ -178,7 +184,7 @@ export function Chat({ options, project, open, close, signal }: {
             (!backend || !ready(status[backend])) && <Button size="sm" variant="ghost" onClick={configure}>{t.settings}</Button>}
           <Button size="icon" className="ml-auto rounded-full" disabled={!running && (busy || changingKey || !draft.trim())}
             aria-label={running ? w("Durdur", "Stop") : w("Gönder", "Send")}
-            onClick={() => running ? client.chatCancel().catch(reportError) : submit(draft, context?.name ?? null, true)}>
+            onClick={() => running ? client.chatCancel().catch(reportError) : submit(draft, context?.name ?? null, "draft")}>
             {running ? <Square fill="currentColor"/> : <ArrowUp/>}
           </Button>
         </div>

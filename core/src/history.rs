@@ -23,6 +23,7 @@ pub(crate) type State = BTreeMap<String, Value>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Item {
+    Area,
     Project,
     Task,
     Deadline,
@@ -60,6 +61,7 @@ pub struct FieldChange {
 impl Item {
     fn code(self) -> &'static str {
         match self {
+            Self::Area => "area",
             Self::Project => "project",
             Self::Task => "task",
             Self::Deadline => "deadline",
@@ -68,15 +70,21 @@ impl Item {
     }
 
     fn parse(code: &str) -> Result<Self> {
-        [Self::Project, Self::Task, Self::Deadline, Self::Link]
-            .into_iter()
-            .find(|item| item.code() == code)
-            .ok_or(Error::Storage(rusqlite::Error::InvalidQuery))
+        [
+            Self::Area,
+            Self::Project,
+            Self::Task,
+            Self::Deadline,
+            Self::Link,
+        ]
+        .into_iter()
+        .find(|item| item.code() == code)
+        .ok_or(Error::Storage(rusqlite::Error::InvalidQuery))
     }
 
     fn title_key(self) -> &'static str {
         match self {
-            Self::Project => "name",
+            Self::Area | Self::Project => "name",
             Self::Deadline => "label",
             Self::Task | Self::Link => "title",
         }
@@ -88,7 +96,7 @@ impl Item {
             Self::Project => json!({"notes": "", "waiting": ""}),
             Self::Task => json!({"notes": "", "priority": "normal", "starred": false}),
             Self::Deadline => json!({"verified": false}),
-            Self::Link => json!({}),
+            Self::Area | Self::Link => json!({}),
         };
         serde_json::from_value(value).expect("the defaults are an object")
     }
@@ -122,6 +130,14 @@ fn keyed(tx: &Transaction, state: &mut State, prefix: &str, sql: &str, id: Id) -
 
 pub(crate) fn state(tx: &Transaction, item: Item, id: Id) -> Result<Option<State>> {
     let sql = match item {
+        Item::Area => {
+            "SELECT json_object('name',name,
+                'stages',json((SELECT json_group_array(json_object('id',id,'name',name,'closed',closed) ORDER BY position)
+                          FROM stages WHERE area_id=areas.id)),
+                'fields',json((SELECT json_group_array(json_object('id',id,'name',name,'colored',colored) ORDER BY position)
+                          FROM fields WHERE area_id=areas.id)))
+             FROM areas WHERE id=?"
+        }
         Item::Project => {
             "SELECT json_object('stage',stage_id,'name',name,'notes',notes,'waiting',waiting)
              FROM projects WHERE id=?"
@@ -331,6 +347,11 @@ impl Entry {
             }
             None => {
                 current == self.after
+                    && (self.item != Item::Area
+                        || !tx.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM projects p JOIN stages s ON s.id=p.stage_id WHERE s.area_id=?)",
+                            [self.item_id], |r| r.get::<_, bool>(0),
+                        )?)
                     && (self.item != Item::Project
                         || !tx.query_row(
                             "SELECT EXISTS(SELECT 1 FROM deadlines WHERE project_id=?1)
@@ -384,6 +405,7 @@ pub(crate) fn undo(tx: &Transaction, id: Id, now: DateTime<Utc>) -> Result<bool>
         write(tx, entry.item, Some(id), &current, now)?;
     } else {
         let delete = match entry.item {
+            Item::Area => Action::DeleteArea { id },
             Item::Project => Action::DeleteProject { id },
             Item::Task => Action::DeleteTask { id },
             Item::Deadline => Action::DeleteDeadline { id },
@@ -469,6 +491,16 @@ fn describe(tx: &Transaction, entry: Entry) -> Result<Change> {
         };
         let value = |state: &State| -> Result<Value> {
             let value = get(state, key);
+            if entry.item == Item::Area
+                && let Some(rows) = value.as_array()
+            {
+                return Ok(rows
+                    .iter()
+                    .filter_map(|row| row["name"].as_str())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+                    .into());
+            }
             Ok(match value.as_i64() {
                 Some(stage) if field == "stage" => name(tx, "stages", stage)?.into(),
                 _ => value.clone(),

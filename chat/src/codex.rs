@@ -18,7 +18,7 @@ const OFF: &[&str] = &[
     "multi_agent_v2",
     "goals",
     "skill_mcp_dependency_install",
-    // Questions belong in the answer: the window cannot reply to a waiting turn.
+    // Only PIMP can ask questions. Native questions would keep the turn waiting.
     "defer_async_user_messaging",
     "sleep_tool",
 ];
@@ -355,10 +355,17 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
                             string(&item["tool"])?
                         };
                         turn.start(key, name)?;
+                        if let Some(args) = item.get("arguments") {
+                            turn.arguments(key, args);
+                        }
                         if done {
                             turn.finish(
                                 key,
-                                item["status"] == "failed" || item["result"]["isError"] == true,
+                                item["status"] == "failed"
+                                    || item["result"]["isError"] == true
+                                    || (asking(name)
+                                        && (item["status"] != "completed"
+                                            || !item["error"].is_null())),
                             )?;
                         }
                     }
