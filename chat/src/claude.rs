@@ -1,0 +1,233 @@
+use super::*;
+use std::{fs, os::unix::fs::DirBuilderExt};
+
+pub(super) fn signed_in(programs: &Programs) -> Result<()> {
+    let mut cmd = programs.command(Backend::Claude, &programs.work);
+    let mut p = Process::spawn(cmd.args(["auth", "status", "--json"]), &NEVER)?;
+    p.close_input();
+    let mut bytes = vec![];
+    while let Some(line) = p.line()? {
+        if bytes.len() + line.len() > 65536 {
+            return Err(Failure::Protocol);
+        }
+        bytes.extend(line);
+    }
+    let auth: Value = serde_json::from_slice(&bytes).map_err(|_| Failure::Protocol)?;
+    if p.finish()? && auth["loggedIn"] == true && auth["authMethod"] == "claude.ai" {
+        Ok(())
+    } else {
+        Err(Failure::NotSignedIn)
+    }
+}
+
+// Claude's purge operates on an entire project. Never share that project across
+// conversations, follow a symlink or purge a path supplied by a JSON file.
+fn directory(programs: &Programs, id: Uuid) -> Result<PathBuf> {
+    let root = programs.work.canonicalize().map_err(|_| Failure::Unsafe)?;
+    if root
+        .ancestors()
+        .any(|dir| dir.join(".git").is_file() || dir.join(".git/HEAD").exists())
+    {
+        return Err(Failure::Unsafe);
+    }
+    Ok(root.join(id.to_string()))
+}
+pub(super) fn purge(programs: &Programs, c: &Conversation) -> bool {
+    let Ok(dir) = directory(programs, c.id) else {
+        return false;
+    };
+    if programs.validate().is_err()
+        || c.claude_dir.as_ref() != Some(&dir)
+        || store::private(&dir).is_err()
+        || !fs::read_dir(&dir).is_ok_and(|mut files| files.next().is_none())
+    {
+        return false;
+    }
+    let mut cmd = programs.command(Backend::Claude, &programs.work);
+    let result =
+        Process::spawn(cmd.args(["purge", "--yes"]).arg(&dir), &NEVER).and_then(|mut p| p.finish());
+    if result == Ok(true) {
+        let _ = fs::remove_dir(dir);
+        true
+    } else {
+        false
+    }
+}
+
+fn allowed(name: &str) -> bool {
+    name == "WebSearch"
+        || name
+            .strip_prefix("mcp__projelerim__")
+            .is_some_and(|s| !s.is_empty())
+}
+
+fn validate(init: &Value) -> Result<()> {
+    let tools = init["tools"].as_array().ok_or(Failure::Unsafe)?;
+    let servers = init["mcp_servers"].as_array().ok_or(Failure::Unsafe)?;
+    if init["type"] != "system"
+        || init["subtype"] != "init"
+        || !tools.iter().all(|v| v.as_str().is_some_and(allowed))
+        || servers.len() != 1
+        || servers[0]["name"] != "projelerim"
+        || servers[0]["status"] != "connected"
+    {
+        return Err(Failure::Unsafe);
+    }
+    Ok(())
+}
+
+pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result<()> {
+    let programs = turn.programs;
+    let dir = directory(programs, turn.c.id)?;
+    match &turn.c.claude_dir {
+        None => {
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&dir)
+                .map_err(|_| Failure::Unsafe)?;
+            turn.c.claude_dir = Some(dir.clone());
+            turn.save()?;
+        }
+        Some(saved) if saved == &dir => store::private(&dir).map_err(|_| Failure::Unsafe)?,
+        _ => return Err(Failure::Unsafe),
+    }
+    if fs::read_dir(&dir)
+        .map_err(|_| Failure::Unsafe)?
+        .next()
+        .is_some()
+    {
+        return Err(Failure::Unsafe);
+    }
+    let mcp = json!({"mcpServers":{"projelerim":{"command":programs.mcp,"args":["--db",programs.database]}}});
+    let mut cmd = programs.command(Backend::Claude, &dir);
+    cmd.args([
+        "-p",
+        "--restricted",
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
+        "--mcp-config",
+        &mcp.to_string(),
+        "--tools",
+        "WebSearch",
+        "--allowedTools",
+        "WebSearch,mcp__projelerim",
+        "--disable-slash-commands",
+        "--permission-mode",
+        "dontAsk",
+        "--output-format",
+        "stream-json",
+        "--include-partial-messages",
+        "--verbose",
+        "--settings",
+        r#"{"autoMemoryEnabled":false,"claudeMdExcludes":["**"]}"#,
+        "--append-system-prompt",
+        SYSTEM,
+    ]);
+    if !turn.model.is_empty() {
+        cmd.arg("--model").arg(turn.model);
+    }
+    if let Some(id) = resume {
+        cmd.arg("--resume").arg(id.to_string());
+    }
+    let mut p = Process::spawn(&mut cmd, turn.cancel)?;
+    p.write(prompt.as_bytes())?;
+    p.close_input();
+    let init = match p.json() {
+        Err(Failure::Program) if resume.is_some() && p.missing_session() => {
+            return Err(Failure::LostSession);
+        }
+        Ok(v)
+            if resume.is_some()
+                && v["type"] == "result"
+                && v["is_error"] == true
+                && (process::lost(&v["result"].to_string())
+                    || process::lost(&v["errors"].to_string())) =>
+        {
+            return Err(Failure::LostSession);
+        }
+        value => value?,
+    };
+    validate(&init)?;
+    turn.session(uuid(&init["session_id"])?, resume)?;
+    p.begin_turn();
+    let mut streamed = String::new();
+    loop {
+        let v = p.json()?;
+        match string(&v["type"])? {
+            "system" if v["subtype"] == "init" => return Err(Failure::Unsafe),
+            "stream_event" => {
+                let e = &v["event"];
+                match string(&e["type"])? {
+                    "message_start" => {
+                        streamed.clear();
+                        turn.new_paragraph = true;
+                    }
+                    "content_block_start" => tool(turn, &e["content_block"])?,
+                    "content_block_delta" if e["delta"]["type"] == "text_delta" => {
+                        let text = string(&e["delta"]["text"])?;
+                        streamed.push_str(text);
+                        turn.delta(text)?;
+                    }
+                    _ => {}
+                }
+            }
+            "assistant" => {
+                let mut full = String::new();
+                for block in v["message"]["content"]
+                    .as_array()
+                    .ok_or(Failure::Protocol)?
+                {
+                    tool(turn, block)?;
+                    if block["type"] == "text" {
+                        full.push_str(string(&block["text"])?);
+                    }
+                }
+                if let Some(tail) = full.strip_prefix(&streamed) {
+                    turn.delta(tail)?;
+                }
+                streamed.clear();
+            }
+            "user" => {
+                if let Some(parts) = v["message"]["content"].as_array() {
+                    for b in parts.iter().filter(|b| b["type"] == "tool_result") {
+                        turn.finish(string(&b["tool_use_id"])?, b["is_error"] == true)?;
+                    }
+                }
+            }
+            "result" => {
+                if v["is_error"] == true || v["subtype"] != "success" {
+                    return Err(Failure::Program);
+                }
+                if turn.c.messages.last().unwrap().text.is_empty() {
+                    turn.delta(string(&v["result"])?)?;
+                }
+                return if p.finish()? {
+                    Ok(())
+                } else {
+                    Err(Failure::Program)
+                };
+            }
+            _ => {}
+        }
+    }
+}
+
+fn tool(turn: &mut Turn, b: &Value) -> Result<()> {
+    if b["type"] == "tool_use" || b["type"] == "server_tool_use" {
+        let name = match string(&b["name"])? {
+            "web_search" if b["type"] == "server_tool_use" => "WebSearch",
+            name => name,
+        };
+        if !allowed(name) {
+            return Err(Failure::Unsafe);
+        }
+        turn.start(string(&b["id"])?, name)?;
+    } else if b["type"] == "web_search_tool_result" {
+        turn.finish(
+            string(&b["tool_use_id"])?,
+            b["content"]["type"] == "web_search_tool_result_error",
+        )?;
+    }
+    Ok(())
+}

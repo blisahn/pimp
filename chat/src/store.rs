@@ -1,0 +1,236 @@
+use super::*;
+use std::{
+    fs::{self, File},
+    io::{BufReader, Write},
+    os::unix::fs::{DirBuilderExt, MetadataExt},
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tempfile::NamedTempFile;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Conversation {
+    pub id: Uuid,
+    pub title: String,
+    /// Unix milliseconds.
+    pub created: u64,
+    pub updated: u64,
+    pub messages: Vec<Message>,
+    pub(crate) sessions: Vec<Session>,
+    pub(crate) claude_dir: Option<PathBuf>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Session {
+    pub backend: Backend,
+    pub id: Uuid,
+    pub seen: usize,
+}
+
+#[derive(Debug)]
+pub enum Entry {
+    Summary {
+        id: Uuid,
+        title: String,
+        created: u64,
+        updated: u64,
+    },
+    Damaged {
+        file: PathBuf,
+    },
+}
+
+pub struct Conversations {
+    pub(crate) folder: PathBuf,
+    pub programs: Programs,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+pub(crate) fn private(path: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_dir()
+        || meta.uid() != rustix::process::geteuid().as_raw()
+        || meta.mode() & 0o077 != 0
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
+pub(crate) struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // A concurrent fork can hold a duplicate descriptor until exec.
+        let _ = self.0.unlock();
+    }
+}
+
+impl Conversations {
+    pub fn new(folder: impl AsRef<Path>, programs: Programs) -> io::Result<Self> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&folder)?;
+        private(folder.as_ref())?;
+        Ok(Self {
+            folder: folder.as_ref().canonicalize()?,
+            programs,
+        })
+    }
+
+    // Lock the directory inode. Locking a JSON file would lose the lock on rename.
+    pub(crate) fn lock(&self) -> io::Result<Lock> {
+        let dir = File::open(&self.folder)?;
+        dir.try_lock()?;
+        Ok(Lock(dir))
+    }
+
+    fn path(&self, id: Uuid) -> PathBuf {
+        self.folder.join(format!("{id}.json"))
+    }
+
+    pub fn create(&self) -> io::Result<Conversation> {
+        let _lock = self.lock()?;
+        let mut c = Conversation {
+            id: Uuid::new_v4(),
+            title: String::new(),
+            created: now(),
+            updated: 0,
+            messages: vec![],
+            sessions: vec![],
+            claude_dir: None,
+        };
+        Snapshot::new(self.path(c.id), None).save(&mut c)?;
+        Ok(c)
+    }
+
+    pub fn open(&self, id: Uuid) -> io::Result<Conversation> {
+        self.load(id).map(|(c, _)| c)
+    }
+
+    pub(crate) fn load(&self, id: Uuid) -> io::Result<(Conversation, Snapshot)> {
+        let path = self.path(id);
+        if !fs::symlink_metadata(&path)?.is_file() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let file = File::open(&path)?;
+        let snapshot = Snapshot::new(path, Some(&file.metadata()?));
+        let c: Conversation = serde_json::from_reader(BufReader::new(file))
+            .map_err(|_| io::ErrorKind::InvalidData)?;
+        if c.id != id
+            || c.messages.len() % 2 != 0
+            || c.messages
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .any(|m| m[0].role != Role::User || m[1].role != Role::Assistant)
+            || c.sessions.iter().any(|s| s.seen > c.messages.len())
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok((c, snapshot))
+    }
+
+    pub fn list(&self) -> io::Result<Vec<Entry>> {
+        let mut entries = vec![];
+        for item in fs::read_dir(&self.folder)? {
+            let path = item?.path();
+            if path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            let c = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .filter(|&id| self.path(id) == path)
+                .and_then(|id| self.open(id).ok());
+            entries.push(match c {
+                Some(c) => Entry::Summary {
+                    id: c.id,
+                    title: c.title,
+                    created: c.created,
+                    updated: c.updated,
+                },
+                None => Entry::Damaged { file: path },
+            });
+        }
+        entries.sort_by_key(|x| {
+            std::cmp::Reverse(match x {
+                Entry::Summary { updated, .. } => *updated,
+                Entry::Damaged { .. } => 0,
+            })
+        });
+        Ok(entries)
+    }
+
+    /// Returns backends whose local session cleanup could not be confirmed.
+    pub fn delete(&self, id: Uuid) -> io::Result<Vec<Backend>> {
+        let _lock = self.lock()?;
+        let (c, snapshot) = self.load(id)?;
+        let mut left = vec![];
+        if c.claude_dir.is_some() && !claude::purge(&self.programs, &c) {
+            left.push(Backend::Claude);
+        }
+        for session in c.sessions.iter().filter(|s| s.backend == Backend::Codex) {
+            if codex::delete(&self.programs, session.id).is_err() && !left.contains(&Backend::Codex)
+            {
+                left.push(Backend::Codex);
+            }
+        }
+        snapshot.check()?;
+        fs::remove_file(self.path(id))?;
+        Ok(left)
+    }
+}
+
+// Detect external edits, including damage between successive streamed updates.
+pub(crate) struct Snapshot {
+    path: PathBuf,
+    stamp: Option<(u64, i64, i64, u64)>,
+}
+
+impl Snapshot {
+    fn new(path: PathBuf, meta: Option<&fs::Metadata>) -> Self {
+        Self {
+            path,
+            stamp: meta.map(Self::stamp),
+        }
+    }
+    fn stamp(m: &fs::Metadata) -> (u64, i64, i64, u64) {
+        (m.ino(), m.ctime(), m.ctime_nsec(), m.len())
+    }
+    fn check(&self) -> io::Result<()> {
+        if self.stamp.is_some_and(|stamp| {
+            fs::symlink_metadata(&self.path)
+                .map(|m| Self::stamp(&m))
+                .ok()
+                != Some(stamp)
+        }) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(())
+    }
+    pub fn save(&mut self, c: &mut Conversation) -> io::Result<()> {
+        c.updated = now().max(c.updated);
+        let folder = self.path.parent().unwrap();
+        let mut tmp = NamedTempFile::new_in(folder)?;
+        tmp.write_all(&serde_json::to_vec(c)?)?;
+        tmp.as_file().sync_all()?;
+        self.check()?;
+        let file = if self.stamp.is_some() {
+            tmp.persist(&self.path)
+        } else {
+            tmp.persist_noclobber(&self.path)
+        }?;
+        self.stamp = Some(Self::stamp(&file.metadata()?));
+        File::open(folder)?.sync_all()
+    }
+}

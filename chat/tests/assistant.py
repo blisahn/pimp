@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Local protocol fixture. Only receives fictional data from chat.rs."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import tomllib
+import uuid
+
+root = Path(__file__).parent
+case = (root / "case").read_text()
+args = sys.argv[1:]
+claude = sys.argv[0].endswith("claude")
+sid = str(uuid.uuid4())
+assert "fictional" not in str(args)
+assert not any(key.endswith("API_KEY") for key in os.environ)
+
+
+def emit(**v):
+    print(json.dumps(v), flush=True)
+
+
+def option(key):
+    return args[args.index(key) + 1]
+
+
+def malformed():
+    if case == "garbage":
+        print("invalid")
+        sys.exit()
+    if case == "huge":
+        print("z" * 2200000, end="")
+        sys.exit()
+
+
+def prompt(text, resumed):
+    assert not list(Path.cwd().iterdir())
+    assert "fictional" in text
+    assert any("fictional" in p.read_text() for p in (root / "store").glob("*.json"))
+    assert "quoted" in text
+    if case == "resume":
+        assert resumed and "Quoted history" not in text
+    if case in ("lost", "switch", "after_crash"):
+        assert not resumed and "Quoted history" in text and "first fictional" in text
+    if case == "after_crash":
+        assert '"error":"Program"' in text and '"text":"answer"' in text
+    if case == "truncate":
+        assert "first fictional" not in text and "second fictional" in text
+    if case in ("hang", "orphan"):
+        child = subprocess.Popen(["sleep", "60"])
+        (root / "pid").write_text(str(child.pid))
+    if case == "stderr":
+        sys.stderr.write("fictional" * 10000)
+        sys.stderr.flush()
+    (root / "started").touch()
+
+
+def interrupt():
+    if case in ("crash", "orphan"):
+        os._exit(9)
+    if case == "hang":
+        time.sleep(60)
+
+
+if case == "silent":
+    child = subprocess.Popen(["sleep", "60"])
+    (root / "pid").write_text(str(child.pid))
+    time.sleep(60)
+if args == ["--version"]:
+    print("0.1.0" if case == "old" else ("2.1.358 (Claude Code)" if claude else "codex-cli 0.180.0"))
+    sys.exit()
+if args[0] == "auth":
+    print(json.dumps(dict(loggedIn=case != "out", authMethod="claude.ai"), indent=2))
+    sys.exit(case == "out")
+if args[0] == "purge":
+    assert args[1] == "--yes" and Path(args[2]).parent == root / "work"
+    uuid.UUID(Path(args[2]).name)
+    (root / "purged").touch()
+    sys.exit(case == "keep")
+
+if claude:
+    assert "--restricted" in args and "--strict-mcp-config" in args and "--disable-slash-commands" in args
+    assert option("--setting-sources") == "" and option("--permission-mode") == "dontAsk"
+    assert option("--tools") == "WebSearch" and option("--allowedTools") == "WebSearch,mcp__projelerim"
+    assert option("--model") == "demo"
+    assert "Projelerim" in option("--append-system-prompt")
+    assert json.loads(option("--mcp-config"))["mcpServers"] == {
+        "projelerim": {"command": str(root / "mcp"), "args": ["--db", str(root / "db")]}}
+    text = sys.stdin.read()
+    if "--resume" in args:
+        sid = option("--resume")
+        if case == "lost":
+            print("No conversation found with session ID", file=sys.stderr)
+            sys.exit(1)
+    malformed()
+    tools = ["WebSearch", "mcp__projelerim__list"]
+    servers = [dict(name="projelerim", status="connected")]
+    if case == "extra":
+        tools.append("Bash")
+    if case == "server":
+        servers.append(dict(name="other"))
+    emit(type="system", subtype="init", session_id=sid, tools=tools, mcp_servers=servers)
+    if case in ("extra", "server"):
+        time.sleep(60)
+    prompt(text, "--resume" in args)
+    tool = dict(type="tool_use", id="t", name=tools[1])
+    emit(type="stream_event", event=dict(type="content_block_start", content_block=tool))
+    emit(type="assistant", message=dict(content=[tool]))
+    emit(type="user", message=dict(content=[dict(type="tool_result", tool_use_id="t")]))
+    emit(type="stream_event", event=dict(type="content_block_delta", delta=dict(type="text_delta", text="answer")))
+    interrupt()
+    emit(type="assistant", message=dict(content=[dict(type="text", text="answer")]))
+    emit(type="result", subtype="success", is_error=False, result="answer")
+    sys.exit()
+
+assert args[0] == "app-server" and option("--forced-login-method") == "chatgpt"
+flags = [args[i+1] for i, a in enumerate(args) if a == "--disable"]
+config = tomllib.loads("\n".join(args[i+1] for i, a in enumerate(args) if a == "-c"))
+assert config["mcp_servers"]["projelerim"]["args"] == ["--db", str(root / "db")]
+assert config["mcp_servers"]["projelerim"]["default_tools_approval_mode"] == "approve"
+assert "Projelerim" in config["developer_instructions"]
+assert set("shell_tool unified_exec apps plugins hooks computer_use browser_use browser_use_external in_app_browser image_generation view_image".split()) <= set(flags)
+features = inventory = resumed = False
+for line in sys.stdin:
+    req = json.loads(line)
+    m = req["method"]
+    p = req.get("params")
+    result = {}
+    if m == "initialize":
+        malformed()
+    elif m == "initialized":
+        continue
+    elif m == "account/read":
+        result = dict(account=None if case == "out" else dict(type="chatgpt"))
+    elif m == "config/read":
+        if case == "config":
+            config["mcp_servers"]["alien"] = {}
+        if case == "instructions":
+            config["instructions"] = "unexpected"
+        result = dict(config=config)
+    elif m == "thread/delete":
+        (root / "deleted").touch()
+        if case == "keep":
+            sys.exit(1)
+    elif m in ("thread/start", "thread/resume"):
+        assert p["sandbox"] == "read-only" and p["approvalPolicy"] == "never" and p["model"] == "demo"
+        assert p["config"]["web_search"] == "live"
+        resumed = m == "thread/resume"
+        if resumed:
+            sid = p["threadId"]
+            if case == "lost":
+                emit(id=req["id"], error=dict(message="no rollout found for thread"))
+                continue
+        result = dict(thread=dict(id=sid), sandbox=dict(type="readOnly"), modelProvider="openai",
+                      approvalPolicy="never", instructionSources=["file"] if case == "source" else [])
+    elif m == "experimentalFeature/list":
+        features = True
+        data = [dict(name=f, enabled=f not in flags) for f in p["names"]]
+        if case == "unknown":
+            data.pop(0)
+        if case == "on":
+            data[0]["enabled"] = True
+        result = dict(data=data)
+    elif m == "mcpServerStatus/list":
+        assert p["threadId"] == sid
+        inventory = True
+        result = dict(data=[dict(name="projelerim", runtimeStatus="connected", tools=dict(list={}))])
+        if case == "server":
+            result["data"].append(dict(name="other"))
+        if case == "page":
+            result["nextCursor"] = "more"
+    elif m == "turn/start":
+        assert features and inventory
+        prompt(p["input"][0]["text"], resumed)
+        emit(id=req["id"], result=dict(turn=dict(id="turn")))
+        emit(method="item/commandExecution/requestApproval", id=100, params={})
+        denied = json.loads(next(sys.stdin))
+        assert denied["id"] == 100 and "error" in denied
+        ids = dict(threadId=sid, turnId="turn")
+        item = dict(id="t", type="commandExecution" if case == "extra" else "mcpToolCall",
+                    server="projelerim", tool="list", status="completed")
+        for action in ("started", "completed"):
+            emit(method="item/"+action, params=dict(**ids, item=item))
+        emit(method="item/agentMessage/delta", params=dict(**ids, itemId="a", delta="answer"))
+        interrupt()
+        emit(method="item/completed", params=dict(**ids, item=dict(type="agentMessage", id="a", text="answer")))
+        emit(method="turn/completed", params=dict(threadId=sid, turn=dict(id="turn", status="completed")))
+        continue
+    else:
+        sys.exit(2)
+    emit(id=req["id"], result=result)

@@ -1,0 +1,392 @@
+use pimp_chat::{Backend::*, *};
+use std::{
+    fs,
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::Duration,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    tmp: TempDir,
+    store: Conversations,
+    id: Uuid,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let tmp = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        let root = tmp.path();
+        for name in ["claude", "codex"] {
+            let script = root.join(name);
+            fs::write(&script, include_bytes!("assistant.py")).unwrap();
+            fs::set_permissions(script, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let work = root.join("work");
+        fs::create_dir(&work).unwrap();
+        fs::set_permissions(&work, fs::Permissions::from_mode(0o700)).unwrap();
+        let store = Conversations::new(
+            root.join("store"),
+            Programs {
+                work,
+                mcp: root.join("mcp"),
+                database: root.join("db"),
+                claude: root.join("claude"),
+                codex: root.join("codex"),
+            },
+        )
+        .unwrap();
+        let id = store.create().unwrap().id;
+        Self { tmp, store, id }
+    }
+    fn case(&self, name: &str) {
+        fs::write(self.tmp.path().join("case"), name).unwrap();
+    }
+    fn path(&self) -> std::path::PathBuf {
+        self.tmp.path().join(format!("store/{}.json", self.id))
+    }
+    fn send(&self, b: Backend, case: &str, text: &str) -> (Conversation, Vec<Event>) {
+        self.case(case);
+        let mut events = vec![];
+        let c = self
+            .store
+            .send(
+                self.id,
+                b,
+                "demo",
+                text,
+                Some("quoted project"),
+                |e| events.push(e),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+        (c, events)
+    }
+    fn child_gone(&self) {
+        let pid = fs::read_to_string(self.tmp.path().join("pid")).unwrap();
+        for _ in 0..100 {
+            if fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .is_none_or(|s| s.contains(") Z "))
+            {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("grandchild survived");
+    }
+}
+
+#[test]
+fn status_without_turn() {
+    let f = Fixture::new();
+    for b in [Codex, Claude] {
+        for (case, expected) in [
+            ("old", Status::TooOld),
+            ("out", Status::NotSignedIn),
+            (
+                "ok",
+                Status::Ready(if b == Claude {
+                    "2.1.358".into()
+                } else {
+                    "0.180.0".into()
+                }),
+            ),
+        ] {
+            f.case(case);
+            assert_eq!(f.store.programs.status(b), Ok(expected));
+        }
+        fs::remove_file(if b == Claude {
+            &f.store.programs.claude
+        } else {
+            &f.store.programs.codex
+        })
+        .unwrap();
+        assert_eq!(f.store.programs.status(b), Ok(Status::NotInstalled));
+    }
+    assert!(!f.tmp.path().join("started").exists());
+}
+
+#[test]
+fn normal_resume_loss_switch_and_cleanup() {
+    for b in [Claude, Codex] {
+        let f = Fixture::new();
+        let (c, events) = f.send(b, "ok", "first fictional");
+        assert!(
+            matches!(
+                &events[..],
+                [
+                    Event::StepStarted(0, _),
+                    Event::StepFinished(0, _),
+                    Event::Text(_),
+                    Event::Done
+                ]
+            ),
+            "{b:?} {events:?}"
+        );
+        assert_eq!(c.title, "first fictional");
+        assert_eq!(c.messages[0].context.as_deref(), Some("quoted project"));
+        assert_eq!(c.messages[1].text, "answer");
+        assert_eq!(c.messages[1].steps[0].state, State::Finished);
+        for (backend, case) in [
+            (b, "resume"),
+            (b, "lost"),
+            (if b == Codex { Claude } else { Codex }, "switch"),
+        ] {
+            let (c, events) = f.send(backend, case, "next fictional");
+            assert_eq!(
+                c.messages.last().unwrap().error,
+                None,
+                "{backend:?} {case} {events:?}"
+            );
+            assert_eq!(
+                events
+                    .iter()
+                    .any(|e| matches!(e, Event::Notice(Notice::SessionLost))),
+                case == "lost"
+            );
+        }
+        assert!(f.store.delete(c.id).unwrap().is_empty());
+        for file in ["purged", "deleted"] {
+            assert!(f.tmp.path().join(file).exists());
+        }
+        assert!(f.store.list().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn failed_cleanup_is_reported() {
+    let f = Fixture::new();
+    f.send(Codex, "ok", "first fictional");
+    f.send(Claude, "ok", "second fictional");
+    f.case("keep");
+    assert_eq!(f.store.delete(f.id).unwrap(), [Claude, Codex]);
+}
+#[test]
+fn long_history() {
+    let f = Fixture::new();
+    f.send(Claude, "ok", &"first fictional".repeat(6000));
+    f.send(Claude, "resume", "second fictional");
+    let (_, events) = f.send(Codex, "truncate", "next fictional");
+    assert!(matches!(
+        events.first(),
+        Some(Event::Notice(Notice::HistoryShortened))
+    ));
+    assert!(matches!(events.last(), Some(Event::Done)), "{events:?}");
+}
+
+#[test]
+fn refuses_before_sending_user_input() {
+    for case in [
+        "config",
+        "instructions",
+        "unknown",
+        "on",
+        "server",
+        "page",
+        "source",
+    ] {
+        let f = Fixture::new();
+        let (_, events) = f.send(Codex, case, "first fictional");
+        assert!(
+            matches!(&events[..], [Event::Failed(Failure::Unsafe)]),
+            "{case} {events:?}"
+        );
+        assert!(!f.tmp.path().join("started").exists());
+    }
+}
+
+#[test]
+fn rejects_unexpected_tools_and_invalid_streams() {
+    for b in [Claude, Codex] {
+        for case in ["server", "extra", "huge", "garbage"] {
+            let f = Fixture::new();
+            let (c, events) = f.send(b, case, "first fictional");
+            let reason = if matches!(case, "huge" | "garbage") {
+                Failure::Protocol
+            } else {
+                Failure::Unsafe
+            };
+            assert!(
+                matches!(&events[..],[Event::Failed(e)] if *e==reason),
+                "{b:?} {case} {events:?}"
+            );
+            assert_eq!(c.messages[1].text, "");
+        }
+        let f = Fixture::new();
+        assert_eq!(
+            f.send(b, "stderr", "first fictional").0.messages[1].error,
+            None
+        );
+    }
+}
+
+#[test]
+fn crash_and_inherited_pipe() {
+    for b in [Claude, Codex] {
+        for case in ["crash", "orphan"] {
+            let f = Fixture::new();
+            let (_, events) = f.send(b, case, "first fictional");
+            let saved = f.store.open(f.id).unwrap();
+            assert_eq!(
+                saved.messages[1].error,
+                Some(Failure::Program),
+                "{events:?}"
+            );
+            assert_eq!(saved.messages[1].text, "answer");
+            if case == "orphan" {
+                f.child_gone();
+            }
+            let (_, events) = f.send(b, "after_crash", "next fictional");
+            assert!(matches!(events.last(), Some(Event::Done)), "{events:?}");
+        }
+    }
+}
+#[test]
+fn cancel_and_unwind_kill_the_group() {
+    for b in [Claude, Codex] {
+        for unwind in [false, true] {
+            let f = Fixture::new();
+            f.case("hang");
+            let cancel = AtomicBool::new(false);
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                f.store
+                    .send(
+                        f.id,
+                        b,
+                        "demo",
+                        "first fictional",
+                        Some("quoted"),
+                        |e| {
+                            if matches!(e, Event::Text(_)) {
+                                if unwind {
+                                    panic!("drop during callback");
+                                }
+                                cancel.store(true, Ordering::Relaxed);
+                            }
+                        },
+                        &cancel,
+                    )
+                    .unwrap();
+            }));
+            assert_eq!(result.is_err(), unwind);
+            let c = f.store.open(f.id).unwrap();
+            assert_eq!(c.messages[1].text, "answer");
+            assert_eq!(
+                c.messages[1].error,
+                Some(if unwind {
+                    Failure::Interrupted
+                } else {
+                    Failure::Cancelled
+                })
+            );
+            f.child_gone();
+        }
+    }
+}
+
+#[test]
+fn private_atomic_sorted_and_damage_isolated() {
+    let f = Fixture::new();
+    let before = fs::File::open(f.path()).unwrap();
+    let other = f.store.create().unwrap();
+    thread::sleep(Duration::from_millis(5));
+    f.send(Claude, "ok", "first fictional");
+    let after = fs::metadata(f.path()).unwrap();
+    assert_eq!(after.mode() & 0o777, 0o600);
+    assert_ne!(after.ino(), before.metadata().unwrap().ino());
+    assert!(matches!(f.store.list().unwrap()[0],Entry::Summary{id,..} if id==f.id));
+    fs::write(f.path(), "damaged").unwrap();
+    assert!(matches!(f.store.list().unwrap()[1], Entry::Damaged { .. }));
+    assert!(f.store.open(other.id).is_ok());
+    assert!(
+        f.store
+            .send(
+                f.id,
+                Claude,
+                "demo",
+                "fictional",
+                None,
+                |_| {},
+                &AtomicBool::new(false)
+            )
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(f.path()).unwrap(), "damaged");
+}
+
+#[test]
+fn refuses_to_overwrite_damage_during_a_turn() {
+    let f = Fixture::new();
+    f.case("ok");
+    let result = f.store.send(
+        f.id,
+        Claude,
+        "demo",
+        "first fictional",
+        Some("quoted"),
+        |e| {
+            if matches!(e, Event::Text(_)) {
+                fs::write(f.path(), "damaged").unwrap();
+            }
+        },
+        &AtomicBool::new(false),
+    );
+    assert!(result.is_err());
+    assert_eq!(fs::read_to_string(f.path()).unwrap(), "damaged");
+}
+
+#[test]
+fn cancellation_does_not_need_a_line_or_a_reader() {
+    for b in [Claude, Codex] {
+        let f = Fixture::new();
+        f.case("silent");
+        let cancel = AtomicBool::new(false);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..500 {
+                    if f.tmp.path().join("pid").exists() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                cancel.store(true, Ordering::Relaxed);
+            });
+            let c = f
+                .store
+                .send(
+                    f.id,
+                    b,
+                    "demo",
+                    &"fictional".repeat(100000),
+                    None,
+                    |_| {},
+                    &cancel,
+                )
+                .unwrap();
+            assert_eq!(c.messages[1].error, Some(Failure::Cancelled));
+            f.child_gone();
+        });
+    }
+}
+
+#[test]
+fn cleanup_refuses_an_unexpected_project() {
+    let f = Fixture::new();
+    f.send(Claude, "ok", "first fictional");
+    let file = f
+        .store
+        .programs
+        .work
+        .join(f.id.to_string())
+        .join("unrelated");
+    fs::write(&file, "fictional").unwrap();
+    assert_eq!(f.store.delete(f.id).unwrap(), [Claude]);
+    assert!(file.exists());
+    assert!(!f.tmp.path().join("purged").exists());
+}

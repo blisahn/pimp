@@ -2501,6 +2501,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pimp-chat"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "pimp-core"
 version = "0.1.0"
 dependencies = [

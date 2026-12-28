@@ -1,0 +1,338 @@
+use super::*;
+use std::os::unix::fs::DirBuilderExt;
+
+const OFF: &[&str] = &[
+    "shell_tool",
+    "apps",
+    "plugins",
+    "hooks",
+    "computer_use",
+    "browser_use",
+    "browser_use_external",
+    "in_app_browser",
+    "image_generation",
+    "view_image",
+    "memories",
+    "code_mode",
+    "multi_agent",
+    "multi_agent_v2",
+    "goals",
+    "skill_mcp_dependency_install",
+];
+
+struct Server<'a> {
+    p: Process<'a>,
+    seq: u64,
+}
+
+impl<'a> Server<'a> {
+    fn connect(programs: &Programs, cwd: &Path, cancel: &'a AtomicBool) -> Result<Self> {
+        let mut cmd = programs.command(Backend::Codex, cwd);
+        // app-server does not accept exec's --ignore-user-config. Override the
+        // whole table, then check the effective configuration before loading a thread.
+        let table = format!(
+            "mcp_servers={{projelerim={{command={},args=[\"--db\",{}],default_tools_approval_mode=\"approve\",required=true}}}}",
+            json!(programs.mcp),
+            json!(programs.database)
+        );
+        cmd.args(["app-server", "--stdio", "--forced-login-method", "chatgpt"]);
+        for flag in OFF {
+            cmd.args(["--disable", flag]);
+        }
+        // Reported as enabled even so. It only selects how the disabled shell_tool would run,
+        // and any command item ends the turn.
+        cmd.args(["--disable", "unified_exec"]);
+        cmd.args(["--enable", "skip_host_skill_discovery"]);
+        for setting in [
+            &table,
+            "project_doc_max_bytes=0",
+            "web_search=\"live\"",
+            "approval_policy=\"never\"",
+            "sandbox_mode=\"read-only\"",
+            "model_provider=\"openai\"",
+            "notify=[]",
+            "history.persistence=\"none\"",
+            &format!("developer_instructions={}", json!(SYSTEM)),
+        ] {
+            cmd.args(["-c", setting]);
+        }
+        let mut s = Self {
+            p: Process::spawn(&mut cmd, cancel)?,
+            seq: 0,
+        };
+        s.call(
+            "initialize",
+            json!({"clientInfo":{"name":"projelerim","version":env!("CARGO_PKG_VERSION")},
+            "capabilities":{"experimentalApi":true}}),
+        )?;
+        s.write(json!({"method":"initialized"}))?;
+        Ok(s)
+    }
+    fn write(&mut self, value: Value) -> Result<()> {
+        let mut line = value.to_string();
+        line.push('\n');
+        self.p.write(line.as_bytes())
+    }
+    fn next(&mut self) -> Result<Value> {
+        loop {
+            let v = self.p.json()?;
+            if !v.is_object() {
+                return Err(Failure::Protocol);
+            }
+            if v.get("method").is_some() && v.get("id").is_some() {
+                self.write(json!({"id":v["id"],"error":{"code":-32601,"message":"Denied"}}))?;
+                continue;
+            }
+            return Ok(v);
+        }
+    }
+    fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.seq += 1;
+        self.write(json!({"method":method,"id":self.seq,"params":params}))?;
+        loop {
+            let mut v = self.next()?;
+            if v["method"].is_string() {
+                continue;
+            }
+            if v["id"] != self.seq {
+                return Err(Failure::Protocol);
+            }
+            if let Some(error) = v.get("error") {
+                if method == "thread/resume" && process::lost(string(&error["message"])?) {
+                    return Err(Failure::LostSession);
+                }
+                return Err(Failure::Program);
+            }
+            if !v["result"].is_object() {
+                return Err(Failure::Protocol);
+            }
+            return Ok(v["result"].take());
+        }
+    }
+    fn preflight(&mut self, programs: &Programs, cwd: &Path) -> Result<()> {
+        let account = self.call("account/read", json!({"refreshToken":false}))?;
+        if account["account"]["type"] != "chatgpt" {
+            return Err(Failure::NotSignedIn);
+        }
+        let result = self.call("config/read", json!({"cwd":cwd,"excludeOrigins":true}))?;
+        let config = &result["config"];
+        let servers = config["mcp_servers"].as_object().ok_or(Failure::Unsafe)?;
+        let mut expected = json!({"command":programs.mcp,"args":["--db",programs.database],
+            "default_tools_approval_mode":"approve","required":true});
+        // Defaults that Codex fills in. Any other setting is refused.
+        let defaults = json!({"environment_id":"local","enabled":true,"tool_timeout_sec":null});
+        for (key, value) in defaults.as_object().unwrap() {
+            if servers["projelerim"].get(key).is_some() {
+                expected[key] = value.clone();
+            }
+        }
+        if servers.len() != 1
+            || servers.get("projelerim") != Some(&expected)
+            || config["developer_instructions"] != SYSTEM
+            || config["project_doc_max_bytes"] != 0
+            || config["web_search"] != "live"
+            || config["model_provider"] != "openai"
+            || config["notify"] != json!([])
+            || [
+                "instructions",
+                "model_instructions_file",
+                "compact_prompt",
+                "experimental_compact_prompt_file",
+                "openai_base_url",
+            ]
+            .iter()
+            .any(|k| !config[k].is_null())
+            || !(config["chatgpt_base_url"].is_null()
+                || config["chatgpt_base_url"] == "https://chatgpt.com/backend-api/")
+            || config["model_providers"].get("openai").is_some()
+        {
+            return Err(Failure::Unsafe);
+        }
+        Ok(())
+    }
+    fn features(&mut self, id: Option<Uuid>) -> Result<()> {
+        let mut names = OFF.to_vec();
+        names.push("skip_host_skill_discovery");
+        let list = self.call(
+            "experimentalFeature/list",
+            json!({"threadId":id,"names":names,"limit":100}),
+        )?;
+        let data = list["data"].as_array().ok_or(Failure::Unsafe)?;
+        if !list["nextCursor"].is_null()
+            || data.len() != names.len()
+            || !names.iter().all(|&name| {
+                data.iter().any(|f| {
+                    f["name"] == name
+                        && f["stage"] != "removed"
+                        && f["enabled"] == (name == "skip_host_skill_discovery")
+                })
+            })
+        {
+            return Err(Failure::Unsafe);
+        }
+        Ok(())
+    }
+    fn inventory(&mut self, id: Uuid) -> Result<()> {
+        let list = self.call(
+            "mcpServerStatus/list",
+            json!({"threadId":id,"detail":"full"}),
+        )?;
+        let data = list["data"].as_array().ok_or(Failure::Unsafe)?;
+        if !list["nextCursor"].is_null()
+            || data.len() != 1
+            || data[0]["name"] != "projelerim"
+            || data[0]["runtimeStatus"] != "connected"
+            || !data[0]["toolsError"].is_null()
+            || !data[0]["tools"]
+                .as_object()
+                .is_some_and(|tools| !tools.is_empty())
+        {
+            return Err(Failure::Unsafe);
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn probe(programs: &Programs) -> Result<()> {
+    let mut s = Server::connect(programs, &programs.work, &NEVER)?;
+    s.preflight(programs, &programs.work)?;
+    s.features(None)
+}
+pub(super) fn delete(programs: &Programs, id: Uuid) -> Result<()> {
+    programs.validate()?;
+    let mut s = Server::connect(programs, &programs.work, &NEVER)?;
+    s.call("thread/delete", json!({"threadId":id}))?;
+    Ok(())
+}
+
+pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result<()> {
+    let programs = turn.programs;
+    let cwd = programs.work.join(format!("codex-{}", turn.c.id));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(&cwd)
+        .map_err(|_| Failure::Unsafe)?;
+    store::private(&cwd).map_err(|_| Failure::Unsafe)?;
+    if std::fs::read_dir(&cwd)
+        .map_err(|_| Failure::Unsafe)?
+        .next()
+        .is_some()
+    {
+        return Err(Failure::Unsafe);
+    }
+    let mut server = Server::connect(programs, &cwd, turn.cancel)?;
+    server.preflight(programs, &cwd)?;
+    let mut params = json!({
+        "cwd": cwd,
+        "sandbox": "read-only",
+        "approvalPolicy": "never",
+        "useSearchMcp": false,
+        "developerInstructions": SYSTEM,
+        "modelProvider": "openai",
+        "config": {"web_search":"live"}
+    });
+    if !turn.model.is_empty() {
+        params["model"] = json!(turn.model);
+    }
+    let result = if let Some(id) = resume {
+        params["threadId"] = json!(id);
+        params["excludeTurns"] = json!(true);
+        server.call("thread/resume", params)?
+    } else {
+        server.call("thread/start", params)?
+    };
+    let id = uuid(&result["thread"]["id"])?;
+    turn.session(id, resume)?;
+    if result["sandbox"]["type"] != "readOnly"
+        || result["sandbox"]
+            .get("networkAccess")
+            .is_some_and(|v| v != false)
+        || result["approvalPolicy"] != "never"
+        || result["modelProvider"] != "openai"
+        || result
+            .get("instructionSources")
+            .is_some_and(|v| v != &json!([]))
+    {
+        return Err(Failure::Unsafe);
+    }
+    server.features(Some(id))?;
+    server.inventory(id)?;
+    let response = server.call(
+        "turn/start",
+        json!({"threadId":id,"input":[{"type":"text","text":prompt}]}),
+    )?;
+    let turn_id = string(&response["turn"]["id"])?;
+    server.p.begin_turn();
+    let mut streamed = HashMap::<String, String>::new();
+    loop {
+        let v = server.next()?;
+        let p = &v["params"];
+        let method = string(&v["method"])?;
+        if p["threadId"] != id.to_string() {
+            continue;
+        }
+        if method == "turn/completed" {
+            if p["turn"]["id"] != turn_id {
+                return Err(Failure::Protocol);
+            }
+            return if p["turn"]["status"] == "completed" {
+                Ok(())
+            } else {
+                Err(Failure::Program)
+            };
+        }
+        if p["turnId"] != turn_id {
+            continue;
+        }
+        match method {
+            "item/agentMessage/delta" => {
+                let text = string(&p["delta"])?;
+                streamed
+                    .entry(string(&p["itemId"])?.into())
+                    .or_default()
+                    .push_str(text);
+                turn.delta(text)?;
+            }
+            "item/started" | "item/completed" => {
+                let item = &p["item"];
+                let key = string(&item["id"])?;
+                let done = method == "item/completed";
+                match string(&item["type"])? {
+                    "agentMessage" => {
+                        if !done {
+                            turn.new_paragraph = true;
+                        } else {
+                            let prefix = streamed.remove(key).unwrap_or_default();
+                            if let Some(tail) = string(&item["text"])?.strip_prefix(&prefix) {
+                                turn.delta(tail)?;
+                            }
+                        }
+                    }
+                    "mcpToolCall" | "webSearch" => {
+                        let name = if item["type"] == "webSearch" {
+                            "WebSearch"
+                        } else {
+                            if item["server"] != "projelerim" {
+                                return Err(Failure::Unsafe);
+                            }
+                            string(&item["tool"])?
+                        };
+                        turn.start(key, name)?;
+                        if done {
+                            turn.finish(
+                                key,
+                                item["status"] == "failed" || item["result"]["isError"] == true,
+                            )?;
+                        }
+                    }
+                    "userMessage" | "reasoning" | "plan" | "contextCompaction" => {}
+                    _ => return Err(Failure::Unsafe),
+                }
+            }
+            "error" if p["willRetry"] == true => (turn.on_event)(Event::Notice(Notice::Retrying)),
+            "error" => return Err(Failure::Program),
+            _ => {}
+        }
+    }
+}
