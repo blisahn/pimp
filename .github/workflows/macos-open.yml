@@ -1,0 +1,52 @@
+# Temporary: opens an already built disk image the way a user does, to find why one Mac refuses it.
+name: macOS open
+on:
+  push:
+    branches: [macos]
+    paths: [.github/workflows/macos-open.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  open:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ["52564411347", "52571435520"]
+        quarantine: [true, false]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pimp-macos-arm64
+          path: dmg
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+      - name: Open
+        run: |
+          exec > >(tee out.txt) 2>&1
+          set +e
+          sw_vers -productVersion
+          [ "${{ matrix.quarantine }}" = true ] && xattr -w com.apple.quarantine "0083;$(printf %x $(date +%s));Safari;$(uuidgen)" dmg/*.dmg
+          hdiutil attach -nobrowse -mountpoint /tmp/pimpdmg dmg/*.dmg | tail -1
+          ditto /tmp/pimpdmg/PIMP.app /Applications/PIMP.app
+          [ "${{ matrix.quarantine }}" = true ] && xattr -w com.apple.quarantine "0083;$(printf %x $(date +%s));Safari;$(uuidgen)" /Applications/PIMP.app
+          xattr -lr /Applications/PIMP.app | head -5
+          ls -la /Applications/PIMP.app/Contents/MacOS
+          codesign -dv --verbose=2 /Applications/PIMP.app 2>&1 | head -12
+          codesign --verify --deep --strict --verbose=2 /Applications/PIMP.app
+          spctl -a -vv /Applications/PIMP.app
+          start=$(date '+%Y-%m-%d %H:%M:%S')
+          open /Applications/PIMP.app & sleep 20
+          echo "running: $(pgrep -fl PIMP.app)"
+          screencapture -x "screen.png"
+          log show --start "$start" --style compact --predicate '(process == "syspolicyd" OR process == "CoreServicesUIAgent" OR process == "lsd" OR process == "launchd" OR process == "open" OR process == "kernel" OR process == "amfid") AND eventMessage CONTAINS[c] "pimp"' 2>/dev/null | cut -c1-260 | head -30
+          ls ~/Library/Logs/DiagnosticReports | grep -i pimp
+          exit 0
+      - if: always()
+        run: |
+          t=$(head -c 3900 out.txt); t=${t//'%'/%25}; t=${t//$'\r'/}; t=${t//$'\n'/%0A}
+          echo "::notice title=${{ matrix.run }} quarantine=${{ matrix.quarantine }}::$t"
+      - uses: actions/upload-artifact@v7
+        with: { name: "open-${{ matrix.run }}-${{ matrix.quarantine }}", path: screen.png }
