@@ -120,7 +120,7 @@ if args[0] == "auth":
     print(json.dumps(dict(loggedIn=case != "out", authMethod="api-key" if case == "key_auth" else "claude.ai"), indent=2))
     sys.exit(case == "out")
 if args[0] == "purge":
-    assert args[1] == "--yes" and Path(args[2]).parent == root / "work"
+    assert args[1] == "--yes" and Path(args[2]).parent == (root / "work").resolve()
     uuid.UUID(Path(args[2]).name)
     (root / "purged").touch()
     sys.exit(case == "keep")

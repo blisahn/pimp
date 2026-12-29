@@ -47,6 +47,8 @@ impl Server {
                 Err(e) => panic!("HTTP accept failed. {e}"),
             }
         };
+        // On macOS an accepted connection inherits the listener's nonblocking mode.
+        stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(8)))
             .unwrap();

@@ -6,7 +6,7 @@ status=${PIPESTATUS[0]}
 if [ "$status" = 0 ]; then
   echo "::notice title=$title::passed"
 else
-  text=$(grep -E -A6 '^error|panicked at|FAIL|failures:' "$RUNNER_TEMP/report.log" | head -c 14000)
+  text=$(grep -vE '\.\.\. (ok|ignored)' "$RUNNER_TEMP/report.log" | grep -E -A4 '^error|panicked at|FAIL' | head -c 3900)
   [ -n "$text" ] || text=$(tail -c 6000 "$RUNNER_TEMP/report.log")
   text=${text//'%'/%25}; text=${text//$'\r'/}; text=${text//$'\n'/%0A}
   echo "::error title=$title::$text"
