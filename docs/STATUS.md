@@ -18,9 +18,10 @@ Read this first in a new session. Update it when a step finishes; keep it under 
 - Claude Code can write in the side pane when Codex has reached its limit (ADR 0028).
 
 ## Now
-1. 0.15.0 (files in chat messages, ADR 0033) is published. 0.15.1 is prepared on the `macos` branch and waits for a try on
-   a real Mac: the macOS beta (ADR 0034), its disk image in releases, first start in the system's language.
-   Then merge `macos` into `main` and tag. Real assistants, files and force quit are untried on macOS.
+1. 0.15.1 (2026-12-29): macOS beta (ADR 0034), its disk image in releases, first start in the system's language.
+   It opens on a real M3 Mac. Chat with real assistants, files and force quit are not confirmed there yet.
+   A disk image sent through WhatsApp gets quarantine mark 0187, and macOS refuses to start the app (error -10810).
+   Browser downloads (0083) start; `xattr -dr com.apple.quarantine` removes the mark.
 2. Memory was measured on 0.14.0 (2026-12-29) and needs no work: about 250 MB idle, of which an empty WebKit window is
    163; 330 with a 200-message chat; under 400 during a reply; no leak in 100 rounds of all pages or 8 hours of
    polling replayed quickly. First paint in about half a second, idle processor use under 0.3% of one core.
