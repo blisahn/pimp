@@ -1,10 +1,9 @@
 use super::*;
+#[cfg(target_os = "linux")]
+use rustix::process::set_parent_process_death_signal;
 use rustix::{
     fs::{OFlags, fcntl_setfl},
-    process::{
-        Pid, Signal, WaitId, WaitIdOptions, kill_process_group, set_parent_process_death_signal,
-        waitid,
-    },
+    process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid},
 };
 use std::{
     collections::VecDeque,
@@ -129,6 +128,7 @@ impl<'a> Process<'a> {
         // Drop cannot run when the app itself is killed, for example at logout. The kernel
         // then ends the program. The signal follows this thread, which outlives the process.
         // SAFETY: between fork and exec this makes one prctl call and allocates nothing.
+        #[cfg(target_os = "linux")]
         unsafe {
             cmd.pre_exec(|| Ok(set_parent_process_death_signal(Some(Signal::KILL))?));
         }
