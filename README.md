@@ -116,9 +116,6 @@ Download the file for your system from the [**latest release**](https://github.c
 2. Open PIMP. macOS stops it the first time, because the beta is not signed with an Apple certificate.
 3. Go to **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. You only do this once per version.
 
-Download the file with your browser from the releases page. A copy sent through a chat app such as WhatsApp may not open:
-macOS then only says that PIMP "can't be opened".
-
 <details>
 <summary><b>Build it yourself</b></summary>
 
