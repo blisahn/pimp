@@ -112,12 +112,14 @@ impl Chat {
 struct Gate {
     state: Mutex<GateState>,
     finished: Condvar,
+    cancel_checks: AtomicBool,
 }
 
 #[derive(Default)]
 struct GateState {
     closing: bool,
     activity: Option<Activity>,
+    checks: usize,
 }
 
 enum Activity {
@@ -129,6 +131,15 @@ enum Activity {
 }
 
 pub(crate) struct Guard(Arc<Gate>);
+
+struct CheckGuard<'a>(&'a Gate);
+
+impl Drop for CheckGuard<'_> {
+    fn drop(&mut self) {
+        self.0.lock().checks -= 1;
+        self.0.finished.notify_all();
+    }
+}
 
 impl Drop for Guard {
     fn drop(&mut self) {
@@ -175,6 +186,15 @@ impl Gate {
         }
     }
 
+    fn check(&self) -> Result<CheckGuard<'_>, ChatError> {
+        let mut state = self.lock();
+        if state.closing {
+            return Err(Failure::Cancelled.into());
+        }
+        state.checks += 1;
+        Ok(CheckGuard(self))
+    }
+
     fn status(&self) -> TurnStatus {
         match &self.lock().activity {
             Some(Activity::Turn { id, .. }) => TurnStatus::Running { id: *id },
@@ -196,8 +216,9 @@ impl Gate {
         let mut state = self.lock();
         state.closing = true;
         Self::cancel_turn(&state);
+        self.cancel_checks.store(true, Ordering::Relaxed);
         let _ = self.finished.wait_timeout_while(state, timeout, |state| {
-            matches!(state.activity, Some(Activity::Turn { .. }))
+            state.checks != 0 || matches!(state.activity, Some(Activity::Turn { .. }))
         });
     }
 }
@@ -218,7 +239,14 @@ pub(crate) async fn chat_status(
     backend: Backend,
 ) -> Result<Status, ChatError> {
     let chat = chat.inner().clone();
-    blocking(move || Ok(chat.conversations()?.programs.status(backend)?)).await
+    blocking(move || {
+        let _check = chat.gate.check()?;
+        Ok(chat
+            .conversations()?
+            .programs
+            .status_until(backend, &chat.gate.cancel_checks)?)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -244,7 +272,14 @@ pub(crate) async fn chat_model_choices(
     backend: Backend,
 ) -> Result<Vec<Choice>, ChatError> {
     let chat = chat.inner().clone();
-    blocking(move || Ok(chat.conversations()?.programs.choices(backend)?)).await
+    blocking(move || {
+        let _check = chat.gate.check()?;
+        Ok(chat
+            .conversations()?
+            .programs
+            .choices_until(backend, &chat.gate.cancel_checks)?)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -432,6 +467,27 @@ mod tests {
             gate.shutdown(Duration::from_secs(2));
             assert_eq!(gate.status(), TurnStatus::Idle);
             busy(gate.start(None).err().unwrap());
+        });
+    }
+
+    #[test]
+    fn shutdown_waits_for_checks_that_do_not_hold_the_turn_gate() {
+        let gate = Arc::new(Gate::default());
+        let check = gate.check().unwrap();
+        drop(gate.start(None).unwrap());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let until = std::time::Instant::now() + Duration::from_secs(1);
+                while !gate.cancel_checks.load(Ordering::Relaxed) {
+                    assert!(std::time::Instant::now() < until);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+                drop(check);
+            });
+            gate.shutdown(Duration::from_secs(2));
+            assert_eq!(gate.lock().checks, 0);
+            assert!(gate.check().is_err());
         });
     }
 

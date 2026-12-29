@@ -106,16 +106,20 @@ impl<'a> Server<'a> {
                 return Err(Failure::Protocol);
             }
             if let Some(error) = v.get("error") {
-                if method == "thread/resume" && process::lost(string(&error["message"])?) {
-                    return Err(Failure::LostSession);
-                }
                 let turning = matches!(method, "thread/start" | "thread/resume" | "turn/start");
-                if turning
-                    && error["message"]
-                        .as_str()
-                        .is_some_and(process::refused_model)
-                {
-                    return Err(Failure::ModelUnavailable);
+                if turning {
+                    let detail = &error["data"];
+                    if let Some(known) = coded_failure(detail).or_else(|| coded_failure(error)) {
+                        return Err(known);
+                    }
+                    if let Some(message) = error["message"].as_str() {
+                        if method == "thread/resume" && process::lost(message) {
+                            return Err(Failure::LostSession);
+                        }
+                        if process::refused_model(message) {
+                            return Err(Failure::ModelUnavailable);
+                        }
+                    }
                 }
                 return Err(Failure::Program);
             }
@@ -232,14 +236,14 @@ impl<'a> Server<'a> {
     }
 }
 
-pub(super) fn probe(programs: &Programs) -> Result<()> {
-    let mut s = Server::connect(programs, &programs.work, &NEVER, None)?;
+pub(super) fn probe(programs: &Programs, cancel: &AtomicBool) -> Result<()> {
+    let mut s = Server::connect(programs, &programs.work, cancel, None)?;
     s.preflight(programs, &programs.work, None)?;
     s.features(None)
 }
-pub(super) fn choices(programs: &Programs) -> Result<Vec<Choice>> {
+pub(super) fn choices(programs: &Programs, cancel: &AtomicBool) -> Result<Vec<Choice>> {
     programs.validate()?;
-    let mut s = Server::connect(programs, &programs.work, &NEVER, None)?;
+    let mut s = Server::connect(programs, &programs.work, cancel, None)?;
     s.preflight(programs, &programs.work, None)?;
     s.models()?
         .iter()
@@ -259,22 +263,29 @@ pub(super) fn delete(programs: &Programs, id: Uuid) -> Result<()> {
     Ok(())
 }
 
+fn coded_failure(error: &Value) -> Option<Failure> {
+    Some(match error["codexErrorInfo"].as_str()? {
+        "usageLimitExceeded" => Failure::UsageLimit,
+        "rateLimitExceeded" => Failure::RateLimited,
+        "serverOverloaded" => Failure::ProviderOverloaded,
+        "contextWindowExceeded" => Failure::ContextWindowExceeded,
+        "unauthorized" => Failure::NotSignedIn,
+        "modelNotFound" => Failure::ModelUnavailable,
+        _ => return None,
+    })
+}
+
 fn failure(error: &Value) -> Failure {
-    match error["codexErrorInfo"].as_str() {
-        Some("usageLimitExceeded") => Failure::UsageLimit,
-        Some("rateLimitExceeded") => Failure::RateLimited,
-        Some("serverOverloaded") => Failure::ProviderOverloaded,
-        Some("contextWindowExceeded") => Failure::ContextWindowExceeded,
-        Some("unauthorized") => Failure::NotSignedIn,
-        Some("modelNotFound") => Failure::ModelUnavailable,
-        _ if error["message"]
+    coded_failure(error).unwrap_or_else(|| {
+        if error["message"]
             .as_str()
-            .is_some_and(process::refused_model) =>
+            .is_some_and(process::refused_model)
         {
             Failure::ModelUnavailable
+        } else {
+            Failure::Program
         }
-        _ => Failure::Program,
-    }
+    })
 }
 
 pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result<()> {
@@ -299,13 +310,14 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
     if model.is_empty() && turn.reset_model && resume.is_some() {
         // A resumed thread may keep its earlier model, so name the default.
         model = match configured {
-            Some(model) => model,
-            None => server
+            Some(model) if !model.is_empty() => model,
+            _ => server
                 .models()?
                 .iter()
                 .find(|model| model["isDefault"] == true)
                 .and_then(|model| model["model"].as_str())
-                .unwrap_or_default()
+                .filter(|model| !model.is_empty())
+                .ok_or(Failure::LostSession)?
                 .into(),
         };
     }
@@ -345,6 +357,17 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
     }
     server.features(Some(id))?;
     server.inventory(id)?;
+    let result = run_turn(turn, &mut server, id, prompt);
+    if resume.is_none() && result == Err(Failure::ModelUnavailable) {
+        server.p.timeout(Duration::from_secs(1));
+        if server.call("thread/delete", json!({"threadId":id})).is_ok() {
+            turn.c.sessions.pop();
+        }
+    }
+    result
+}
+
+fn run_turn(turn: &mut Turn, server: &mut Server, id: Uuid, prompt: &str) -> Result<()> {
     let response = server.call(
         "turn/start",
         json!({"threadId":id,"input":[{"type":"text","text":prompt}]}),

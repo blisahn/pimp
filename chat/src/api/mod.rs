@@ -233,17 +233,20 @@ impl Session {
     }
 }
 
-pub(super) fn status(provider: Provider) -> Result<Status> {
+pub(super) fn status(provider: Provider, cancel: &AtomicBool) -> Result<Status> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Failure::Cancelled);
+    }
     let http = match Http::new(provider) {
         Err(Failure::NoKey) => return Ok(Status::NoKey),
         other => other?,
     };
     for attempt in 0.. {
-        match http.open(None, &NEVER) {
+        match http.open(None, cancel) {
             Ok(_) => return Ok(Status::ApiReady),
             Err(e) if e.failure == Failure::KeyRejected => return Ok(Status::KeyRejected),
             Err(e) => match e.retry {
-                Some(delay) if attempt < 2 => http.delay(backoff(delay, attempt), &NEVER)?,
+                Some(delay) if attempt < 2 => http.delay(backoff(delay, attempt), cancel)?,
                 _ => return Err(e.failure),
             },
         }

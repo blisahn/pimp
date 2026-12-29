@@ -105,6 +105,7 @@ pub enum Failure {
     Interrupted,
     Cancelled,
     Missing,
+    TooOld,
     Timeout,
     Protocol,
     Unsafe,
@@ -247,20 +248,26 @@ impl Programs {
     }
     /// The models an installed program offers besides its own default.
     pub fn choices(&self, backend: Backend) -> Result<Vec<Choice>> {
+        self.choices_until(backend, &NEVER)
+    }
+    pub fn choices_until(&self, backend: Backend, cancel: &AtomicBool) -> Result<Vec<Choice>> {
         match backend {
-            Backend::Codex => codex::choices(self),
+            Backend::Codex => codex::choices(self, cancel),
             Backend::Claude => Ok(claude::choices()),
             // API models come with prices from `models`.
             Backend::OpenAiApi | Backend::AnthropicApi => Ok(vec![]),
         }
     }
     pub fn status(&self, backend: Backend) -> Result<Status> {
+        self.status_until(backend, &NEVER)
+    }
+    pub fn status_until(&self, backend: Backend, cancel: &AtomicBool) -> Result<Status> {
         if let Some(provider) = api::Provider::from_backend(backend) {
-            return api::status(provider);
+            return api::status(provider, cancel);
         }
         self.validate()?;
         let mut cmd = self.command(backend, &self.work);
-        let mut p = match Process::spawn(cmd.arg("--version"), &NEVER) {
+        let mut p = match Process::spawn(cmd.arg("--version"), cancel) {
             Ok(p) => p,
             Err(Failure::Missing) => return Ok(Status::NotInstalled),
             Err(e) => return Err(e),
@@ -283,8 +290,8 @@ impl Programs {
             return Ok(Status::TooOld);
         }
         let auth = match backend {
-            Backend::Claude => claude::signed_in(self),
-            Backend::Codex => codex::probe(self),
+            Backend::Claude => claude::signed_in(self, cancel),
+            Backend::Codex => codex::probe(self, cancel),
             _ => unreachable!(),
         };
         match auth {
@@ -455,9 +462,13 @@ impl Conversations {
             text_saved: None,
             restored,
         };
+        let sessions = turn.c.sessions.len();
+        let mut resumed = resume.is_some();
         let mut result = turn.run(resume);
         if resume.is_some() && result == Err(Failure::LostSession) {
+            turn.answer().notices.push(Notice::SessionLost);
             (turn.on_event)(Event::Notice(Notice::SessionLost));
+            resumed = false;
             result = turn.run(None);
         }
         if result.is_ok()
@@ -467,13 +478,23 @@ impl Conversations {
         {
             result = Err(Failure::EmptyAnswer);
         }
-        if result.is_ok() && api::Provider::from_backend(backend).is_none() {
+        if (result.is_ok() || (resumed && result == Err(Failure::ModelUnavailable)))
+            && api::Provider::from_backend(backend).is_none()
+        {
             let seen = turn.c.messages.len();
             let session = turn.c.sessions.last_mut().unwrap();
             session.seen = seen;
-            session.model = model.into();
+            // A rejected reset does not confirm that the program switched to its default.
+            if result.is_ok() || !model.is_empty() {
+                session.model = model.into();
+            }
         }
         if result == Err(Failure::ModelUnavailable) {
+            // Claude's saved directory is sufficient for cleanup. Codex keeps
+            // an unresumable entry if deletion of the rejected thread failed.
+            if !resumed && backend == Backend::Claude {
+                turn.c.sessions.truncate(sessions);
+            }
             // Nothing answered, whatever the program reported when it started.
             turn.answer().model = None;
         }

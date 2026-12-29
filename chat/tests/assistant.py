@@ -45,6 +45,8 @@ def prompt(text, resumed):
         assert not resumed and '"questions":[' in text and 'Season' in text and 'Winter' in text
     if case == "resume":
         assert resumed and "Quoted history" not in text
+    if case == "no_default":
+        assert not resumed and "Quoted history" in text and "first fictional" in text
     if case == "restored":
         assert not resumed and "Quoted history" in text
         assert "The data was replaced by a backup, so IDs from earlier messages are no longer valid and you must read the data before writing." in text
@@ -146,13 +148,17 @@ if claude:
         emit(type="result", subtype="success", is_error=False, result="")
         sys.exit()
     if case in ("refused", "refused_text"):
+        detail = "Request rejected." if case == "refused" else refusal
         emit(type="assistant", error="model_not_found" if case == "refused" else "invalid_request",
-             message=dict(model="<synthetic>", content=[dict(type="text", text=refusal)]))
-        emit(type="result", subtype="success", is_error=True, result=refusal)
+             message=dict(model="<synthetic>", content=[dict(type="text", text=detail)]))
+        emit(type="result", subtype="success", is_error=True, result=detail)
         sys.exit(1)
-    if case == "limit":
-        emit(type="assistant", error="rate_limit", message=dict(content=[dict(type="text", text="Limit reached")]))
-        emit(type="result", subtype="success", is_error=True, result="Limit reached")
+    if case in ("limit", "limit_wording", "project_missing"):
+        detail = {"limit": "Limit reached", "limit_wording": refusal,
+                  "project_missing": "The project does not exist or you do not have access."}[case]
+        emit(type="assistant", error="invalid_request" if case == "project_missing" else "rate_limit",
+             message=dict(content=[dict(type="text", text=detail)]))
+        emit(type="result", subtype="success", is_error=True, result=detail)
         sys.exit(1)
     if case in ("questions", "stream_questions"):
         tool = dict(type="tool_use", id="q", name="mcp__pimp__ask_user", input={})
@@ -228,13 +234,17 @@ for line in sys.stdin:
                       approvalPolicy="never", instructionSources=["file"] if case == "source" else [],
                       model=p.get("model") or "fictional-default")
     elif m == "model/list":
+        if case == "list_hang":
+            child = subprocess.Popen(["sleep", "60"])
+            (root / "pid").write_text(str(child.pid))
+            time.sleep(60)
         if p["cursor"] is None:
             result = dict(data=[dict(model="fictional-hidden", displayName="Hidden", hidden=True,
                                      isDefault=False)], nextCursor="next")
         else:
             result = dict(data=[
                 dict(model="fictional-default", displayName="Fictional Default", hidden=False,
-                     isDefault=True),
+                                     isDefault=case != "no_default"),
                 dict(model="fictional-other", displayName="Fictional Other", hidden=False,
                      isDefault=False)])
     elif m == "experimentalFeature/list":
@@ -260,14 +270,17 @@ for line in sys.stdin:
         if case == "empty":
             emit(method="turn/completed", params=dict(threadId=sid, turn=dict(id="turn", status="completed")))
             continue
-        if case == "limit":
+        if case in ("limit", "limit_wording", "project_missing"):
+            detail = {"limit": "Limit reached", "limit_wording": unsupported,
+                      "project_missing": "The project does not exist or you do not have access."}[case]
             emit(method="error", params=dict(threadId=sid, turnId="turn", willRetry=False,
-                 error=dict(message="Limit reached", codexErrorInfo="usageLimitExceeded")))
+                 error=dict(message=detail, codexErrorInfo="badRequest" if case == "project_missing" else "usageLimitExceeded")))
             continue
         if case in ("refused", "refused_text"):
             info = "modelNotFound" if case == "refused" else "badRequest"
+            detail = "Request rejected." if case == "refused" else "The model demo does not exist or you do not have access."
             emit(method="error", params=dict(threadId=sid, turnId="turn", willRetry=False,
-                 error=dict(message=unsupported, codexErrorInfo=info)))
+                 error=dict(message=detail, codexErrorInfo=info)))
             continue
         if case == "rerouted":
             emit(method="model/rerouted", params=dict(threadId=sid, turnId="turn", fromModel="demo",

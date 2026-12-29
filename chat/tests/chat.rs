@@ -223,6 +223,120 @@ fn a_refused_model_is_reported_as_such() {
             "{b:?} {case} {events:?}"
         );
         assert_eq!(c.messages[1].model, None, "{b:?} {case}");
+        let disk: serde_json::Value = serde_json::from_slice(&fs::read(f.path()).unwrap()).unwrap();
+        assert_eq!(disk["sessions"], serde_json::json!([]), "{b:?} {case}");
+    }
+}
+
+#[test]
+fn a_refusal_keeps_the_resumed_session_and_requires_an_explicit_default() {
+    for b in [Claude, Codex] {
+        let f = Fixture::new();
+        let choice = f.tmp.path().join("model");
+        let send = |case, chosen, passed| {
+            f.case(case);
+            fs::write(&choice, passed).unwrap();
+            f.store
+                .send(
+                    f.id,
+                    b,
+                    chosen,
+                    "fictional turn",
+                    Some("quoted"),
+                    |_| {},
+                    &AtomicBool::new(false),
+                )
+                .unwrap()
+        };
+        assert_eq!(send("ok", "", "").messages[1].error, None);
+        assert_eq!(
+            send("refused", "demo", "demo").messages[3].error,
+            Some(Failure::ModelUnavailable)
+        );
+        let default = if b == Claude {
+            "default"
+        } else {
+            "fictional-default"
+        };
+        assert_eq!(send("resume", "", default).messages[5].error, None);
+    }
+}
+
+#[test]
+fn codex_without_a_known_default_starts_a_new_thread_with_history() {
+    let f = Fixture::new();
+    assert_eq!(
+        f.send(Codex, "ok", "first fictional").0.messages[1].error,
+        None
+    );
+    f.case("no_default");
+    fs::write(f.tmp.path().join("model"), "").unwrap();
+    let mut events = vec![];
+    let c = f
+        .store
+        .send(
+            f.id,
+            Codex,
+            "",
+            "second fictional",
+            Some("quoted"),
+            |event| events.push(event),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+    assert_eq!(c.messages[3].error, None, "{events:?}");
+    assert!(matches!(
+        c.messages[3].notices.as_slice(),
+        [Notice::SessionLost]
+    ));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Notice(Notice::SessionLost)))
+    );
+}
+
+#[test]
+fn refusal_wording_cannot_override_a_known_failure_or_match_a_missing_project() {
+    for backend in [Claude, Codex] {
+        for (case, expected) in [
+            ("limit_wording", Failure::UsageLimit),
+            ("project_missing", Failure::Program),
+        ] {
+            let f = Fixture::new();
+            assert_eq!(
+                f.send(backend, case, "fictional request").0.messages[1].error,
+                Some(expected)
+            );
+        }
+    }
+}
+
+#[test]
+fn cancelling_checks_kills_their_process_groups() {
+    for (case, listing) in [("silent", false), ("list_hang", true)] {
+        let f = Fixture::new();
+        f.case(case);
+        let cancel = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let result = scope.spawn(|| {
+                if listing {
+                    f.store.programs.choices_until(Codex, &cancel).map(|_| ())
+                } else {
+                    f.store.programs.status_until(Codex, &cancel).map(|_| ())
+                }
+            });
+            let pid = f.tmp.path().join("pid");
+            for _ in 0..200 {
+                if fs::read_to_string(&pid).is_ok_and(|s| !s.is_empty()) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            cancel.store(true, Ordering::Relaxed);
+            assert_eq!(result.join().unwrap(), Err(Failure::Cancelled));
+        });
+        f.child_gone();
     }
 }
 

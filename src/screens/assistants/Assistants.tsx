@@ -1,5 +1,5 @@
 import { useI18n } from "@/lib/i18n";
-import { ChatRunning } from "@/chat/options";
+import { ChatActivity, useChatUndo } from "@/chat/options";
 import { useWords } from "@/chat/words";
 import { useContext, useCallback, useEffect, useRef, useState } from "react";
 import { Bot, ChevronRight } from "lucide-react";
@@ -41,7 +41,8 @@ export function ChangeRow({ change, open, undoing, onUndo, ambiguous, compact = 
 }) {
   const { t, dates } = useI18n();
   const { snapshot, loading } = useApp();
-  const running = useContext(ChatRunning);
+  const activity = useContext(ChatActivity);
+  const running = activity?.running;
   const w = useWords();
   const [expanded, setExpanded] = useState(false);
   const projectId = targetProjectId(change, snapshot);
@@ -74,7 +75,7 @@ export function ChangeRow({ change, open, undoing, onUndo, ambiguous, compact = 
         ) : !change.can_undo ? (
           <span className="history-status">{t.changedSinceNote}</span>
         ) : (
-          <Button variant="outline" size="sm" disabled={loading || undoing || running} className="disabled:pointer-events-auto"
+          <Button variant="outline" size="sm" disabled={loading || undoing || running || activity?.undoing} className="disabled:pointer-events-auto"
             title={running ? w("Yanıtın bitmesini bekle", "Wait for the reply to finish") : undefined} onClick={() => onUndo(change)}>
             {t.undo}
           </Button>
@@ -161,7 +162,8 @@ export function Assistants({ open, active }: { open: (id: Id) => void; active: b
     }
   }
 
-  async function handleUndo(change: Change) {
+  const { run: runUndo } = useChatUndo();
+  const handleUndo = (change: Change) => runUndo(async signal => {
     const { id, created } = change;
     setUndoingId(id);
     let changedSince = false;
@@ -170,11 +172,11 @@ export function Assistants({ open, active }: { open: (id: Id) => void; active: b
         undoingCreation: created,
         onError: error => { changedSince = error?.code === "changed_since"; },
       });
-      if (res !== undefined || changedSince) await loadHistory();
+      if (!signal.aborted && (res !== undefined || changedSince)) await loadHistory();
     } finally {
       setUndoingId(null);
     }
-  }
+  });
 
   const today = snapshot.local_date;
   const yesterday = shift(today, -1);

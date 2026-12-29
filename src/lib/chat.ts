@@ -11,7 +11,7 @@ export type ChatFailure =
   | "key_rejected" | "no_credit" | "rate_limited" | "usage_limit" | "provider_unreachable"
   | "provider_overloaded" | "refused" | "answer_cut_off" | "context_window_exceeded"
   | "unknown_stop_reason" | "too_many_steps" | "keyring_unavailable" | "invalid_key"
-  | "encrypted_reasoning_rejected" | "empty_answer" | "model_unavailable";
+  | "encrypted_reasoning_rejected" | "empty_answer" | "model_unavailable" | "too_old";
 
 /** A model of an installed program: what to pass to it and what to show. */
 export interface ModelChoice { id: string; name: string }

@@ -8,6 +8,7 @@ export const failures: Record<ChatFailure, Pair> = {
   interrupted: ["Yanıt kesildi. Tekrar denemeden önce değişiklikleri kontrol et.", "Interrupted. Check changes before retrying."],
   cancelled: ["Yanıt durduruldu. Yapılan değişiklikleri kontrol et.", "Stopped. Check any changes already made."],
   missing: ["Program bulunamadı. Kurulumu kontrol et.", "Program missing. Check the installation."],
+  too_old: ["Sürüm eski. Güncelle.", "Version too old. Update it."],
   timeout: ["Yanıt gecikti. Tekrar dene.", "Timed out. Try again."],
   protocol: ["Yanıt okunamadı. Güncellemeleri kontrol et.", "Unreadable response. Check for updates."],
   unsafe: ["Program güvenli başlatılamadı. Ayarlarını kontrol et.", "Could not start safely. Check program settings."],

@@ -1535,6 +1535,25 @@ test("the page title chooses the area, remembers it and falls back when it is go
   expect(screen.queryByRole("menuitemradio", { name: /^Tüm alanlar/ })).toBeNull();
 });
 
+test.each([
+  { area: 2, accepted: true, expected: undefined },
+  { area: 2, accepted: false, expected: 2 },
+  { area: "all", accepted: true, expected: "all" },
+])("restore only forgets a missing area after success ($area, $accepted)", async ({ area, accepted, expected }) => {
+  const second = { id: 2, name: "İkinci alan", fields: [], stages: [] };
+  snapshot.mockResolvedValueOnce({ ...demo, areas: [...demo.areas, second] });
+  backupStatus.mockResolvedValue({ backups: sampleBackups, last_failure: false });
+  localStorage.setItem("pimp.settings", JSON.stringify({ area }));
+  if (!accepted) restoreBackup.mockRejectedValueOnce({ code: "backup" });
+  const user = await projectPage();
+  await restoreFirstBackup(user);
+  const notification = accepted ? "Yedek geri yüklendi." : "Yedekleme işlemi tamamlanamadı.";
+  await screen.findAllByText(notification);
+  expect(restoreBackup).toHaveBeenCalledTimes(1);
+  expect(snapshot).toHaveBeenCalledTimes(accepted ? 2 : 1);
+  expect(JSON.parse(localStorage.getItem("pimp.settings")!).area).toBe(expected);
+});
+
 test("overdue dates carry the late color in all task views and nearest deadline follows health", async () => {
   snapshot.mockResolvedValue({ ...demo, tasks: demo.tasks.map(t => t.id === 1 ? { ...t, due: "2027-01-01", overdue: true } : t) });
   const user = await home();

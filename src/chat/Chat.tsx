@@ -67,7 +67,7 @@ export function Chat({ options, project, open, page, covered }: {
   const context = picked ? snapshot.projects.find(p => String(p.id) === choice) : page || removed ? undefined : project;
   const area = snapshot.areas.find(a => a.id === context?.area_id);
   const readOnly = running && !following;
-  const busy = !!readError || running || loading || restoring;
+  const busy = !!readError || running || loading || restoring || options.undoing;
   const changingKey = backend && options.saving[backend];
   const checking = backends.some(b => !status[b]);
   const configure = () => options.configure(backend);
@@ -112,16 +112,14 @@ export function Chat({ options, project, open, page, covered }: {
     if (!away && !(id && positions.current.has(id))) end();
   }, [messages, partial, away, id]);
 
-  function submit(text: string, name = context?.name ?? null, source?: "draft" | "card") {
+  function submit(text: string, name = context?.name ?? null, source?: "draft" | "card" | "retry" | "retry-refusal") {
     if (busy || changingKey || !text.trim()) return;
     // An unfinished check must not hold back a known choice; the turn reports a problem itself.
     if (!backend && checking) return;
     if (!backend || (status[backend] && !ready(status[backend]))) return configure();
-    // A retry also takes its own text out of the box, where a refused model put it back.
-    setDraft(current => source === "draft" || current === text ? "" : current);
     if (id) positions.current.delete(id);
     setAway(false);
-    void send(text, name, () => { if (source !== "card") setDraft(current => current ? text + "\n" + current : text); });
+    void send(text, name, source);
     input.current?.focus();
   }
 
@@ -141,7 +139,8 @@ export function Chat({ options, project, open, page, covered }: {
       initial={saved?.index === index ? saved.values : undefined}
       remember={id && item.questions.length ? values => answers.current.set(id, { index, values }) : undefined}
       send={!busy && !changingKey && index === messages.length - 1 ? text => submit(text, context?.name ?? null, "card") : undefined}
-      retry={!busy && !changingKey && previous ? () => submit(previous.text, previous.context) : undefined}/>;
+      retry={!busy && !changingKey && previous ? () => submit(previous.text, previous.context,
+        item.error === "model_unavailable" ? "retry-refusal" : "retry") : undefined}/>;
   }), [messages, busy, changingKey, options, open, freshFrom, context, id, answers]);
 
   const suggestions = context ? [

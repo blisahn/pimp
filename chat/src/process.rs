@@ -309,10 +309,16 @@ pub(crate) fn refused_model(s: &str) -> bool {
         "model is not supported",
         "model_not_found",
         "issue with the selected model",
-        "does not exist or you do not have access",
     ]
     .iter()
     .any(|v| s.contains(v))
+        || s.split_once("does not exist or you do not have access")
+            .is_some_and(|(subject, _)| mentions_model(subject))
+}
+
+pub(crate) fn mentions_model(s: &str) -> bool {
+    s.split(|c: char| !c.is_alphanumeric())
+        .any(|word| word.eq_ignore_ascii_case("model"))
 }
 
 #[cfg(test)]

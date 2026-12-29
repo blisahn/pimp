@@ -771,7 +771,7 @@ fn real_providers_reject_a_wrong_key() {
         CONNECTION.with(|value| {
             *value.borrow_mut() = Some((provider.base().into(), Some("made-up-key".into())));
         });
-        assert_eq!(api::status(provider), Ok(Status::KeyRejected));
+        assert_eq!(api::status(provider, &NEVER), Ok(Status::KeyRejected));
     }
 }
 

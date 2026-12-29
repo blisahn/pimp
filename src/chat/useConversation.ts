@@ -6,6 +6,13 @@ import { useApp, reportError } from "@/lib/state";
 import { failureOf, installed, type Options } from "./options";
 import { failures, sendFailures } from "./words";
 
+type SendSource = "draft" | "card" | "retry" | "retry-refusal";
+type Draft = { text: string; restored?: string };
+
+function hasRestoredText(text: string, restored: string) {
+  return text === restored || text.startsWith(restored + "\n");
+}
+
 function message(role: ChatMessage["role"], text: string): ChatMessage {
   return { role, text, context: null, backend: null, model: null, steps: [], notes: [], questions: [], notices: [], error: null, change_ids: [] };
 }
@@ -37,8 +44,8 @@ function receive(reply: ChatMessage, event: ChatEvent): ChatMessage {
 
 export function useConversation(options: Options, visible: boolean, page: boolean) {
   const { client, restoreRevision, restoring, chatWrites } = useApp();
-  const [draft, setDraft] = useState("");
-  const drafts = useRef(new Map<string | undefined, string>());
+  const [draft, showDraft] = useState("");
+  const drafts = useRef(new Map<string | undefined, Draft>());
   const [choice, setChoice] = useState<string>();
   const answers = useRef(new Map<string, { index: number; values: Answers }>());
   const [readError, setReadError] = useState<"missing" | "failed">();
@@ -60,11 +67,19 @@ export function useConversation(options: Options, visible: boolean, page: boolea
   const selection = useRef(0);
   // One in-flight turn owns the streaming reply even while another chat is open.
   const prior = useRef<{ messages: ChatMessage[] } | null>(null);
+  const recovery = useRef<{ turn?: string } | null>(null);
   const following = running && (!activeId || id === activeId);
-  useLayoutEffect(() => {
-    if (draft) drafts.current.set(id, draft);
-    else drafts.current.delete(id);
-  }, [draft, id]);
+
+  function saveDraft(owner: string | undefined, value: Draft) {
+    if (value.text) drafts.current.set(owner, value);
+    else drafts.current.delete(owner);
+    if (current.current === owner) showDraft(value.text);
+  }
+
+  function setDraft(text: string) {
+    const restored = drafts.current.get(current.current)?.restored;
+    saveDraft(current.current, { text, restored: restored && hasRestoredText(text, restored) ? restored : undefined });
+  }
   useLayoutEffect(() => {
     shown.current = visible && !loading;
     chatWrites.current.pending = shown.current && following;
@@ -80,6 +95,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
 
   function finish(turn: string | undefined, result?: Conversation) {
     const last = result?.messages.at(-1);
+    if (last?.backend) options.staleAfterFailure(last.backend, last.error);
     const selected = current.current === turn;
     if (selected && result) {
       choose(result.id);
@@ -95,6 +111,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     prior.current = null;
     setPartial(undefined);
     setActiveId(undefined);
+    recovery.current = null;
     setRunning(false);
   }
 
@@ -103,21 +120,22 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     let disposed = false;
     let timer: number;
     const request = selection.current;
-    let turn = current.current;
-    let recovering = false;
-    let active = false;
+    let turn = recovery.current ? recovery.current.turn : current.current;
+    let opened = false;
+    let active = recovery.current !== null;
     async function resume() {
       try {
         const status = await client.chatStatusTurn();
         if (disposed) return;
         active = status.type === "running";
         if (status.type === "running") {
-          if (!recovering || !turn) {
+          if (!opened || !turn) {
             turn = status.id ?? undefined;
             setActiveId(turn);
             choose(turn);
             setRunning(true);
-            recovering = true;
+            recovery.current = { turn };
+            opened = true;
             if (turn) {
               const data = await client.chatOpen(turn);
               if (disposed) return;
@@ -132,7 +150,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
         const conversation = turn ? await client.chatOpen(turn) : undefined;
         if (disposed) return;
         if (current.current === turn) setReadError(undefined);
-        if (recovering) finish(turn, conversation);
+        if (recovery.current) finish(turn, conversation);
         else setMessages(conversation?.messages ?? []);
       } catch (error) {
         if (disposed) return;
@@ -168,7 +186,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
         if (request !== selection.current) return;
         setReadError(undefined);
         setMessages(data?.messages ?? []);
-        setDraft(drafts.current.get(next) ?? "");
+        showDraft(drafts.current.get(next)?.text ?? "");
         setFreshFrom(undefined);
         setThread(request);
         choose(next);
@@ -191,11 +209,10 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     if (current.current === removed) void select();
   }, [select]);
 
-  async function send(text: string, context: string | null, restoreDraft: () => void) {
+  async function send(text: string, context: string | null, source?: SendSource) {
     const { backend } = options;
-    if (readError || !backend || !text.trim() || prior.current || running || loading || restoring) return;
+    if (readError || !backend || !text.trim() || prior.current || running || loading || restoring || !options.beginTurn()) return;
     chatWrites.current.pending = shown.current;
-    setRunning(true);
     announce("");
     setSendError(undefined);
     const model = options.model(backend) ?? null;
@@ -204,6 +221,25 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     let accepting = true;
     let started = false;
     let turn = id;
+    const before = drafts.current.get(id);
+    const retryRestored = source === "retry-refusal" && before?.restored === text;
+    if (retryRestored) {
+      saveDraft(id, { text: before.text.slice(text.length + 1) });
+    } else if (source === "draft" || (source !== "retry-refusal" && before?.text === text)) {
+      saveDraft(id, { text: "" });
+    }
+    function moveDraft(next: string) {
+      if (next === turn) return;
+      const kept = drafts.current.get(turn);
+      drafts.current.delete(turn);
+      if (kept) drafts.current.set(next, kept);
+      turn = next;
+    }
+    function restoreDraft() {
+      if (source === "retry-refusal" && !retryRestored) return;
+      const kept = drafts.current.get(turn)?.text;
+      saveDraft(turn, { text: kept ? text + "\n" + kept : text, restored: text });
+    }
     // An installed program says which model answers; the choice may be an alias.
     let reply: ChatMessage = { ...message("assistant", ""), backend, model: installed(backend) ? null : model };
     setFreshFrom(messages.length);
@@ -214,10 +250,9 @@ export function useConversation(options: Options, visible: boolean, page: boolea
         if (!accepting) return;
         if (event.type === "started") {
           started = true;
-          turn = event.data;
+          moveDraft(event.data);
           setActiveId(turn);
           if (!id) {
-            drafts.current.delete(undefined);
             setChoice(undefined);
           } else answers.current.delete(id);
           choose(turn);
@@ -226,18 +261,18 @@ export function useConversation(options: Options, visible: boolean, page: boolea
           setPartial(reply);
         }
       });
-      if (!id && !started) setChoice(undefined);
+      if (!started && current.current === turn) {
+        moveDraft(conversation.id);
+        choose(turn);
+        if (!id) setChoice(undefined);
+      }
       if (conversation.messages.at(-1)?.error === "model_unavailable") {
         if (installed(backend)) options.reloadChoices(backend);
-        // The message goes back to the draft of the chat it was written in.
-        if (current.current === turn) restoreDraft();
-        else {
-          const kept = drafts.current.get(turn);
-          drafts.current.set(turn, kept ? text + "\n" + kept : text);
-        }
+        restoreDraft();
       }
       finish(turn, conversation);
     } catch (error) {
+      options.staleAfterFailure(backend, failureOf(error));
       if (started) {
         reply = { ...reply, error: failureOf(error) };
         if (current.current === turn) setMessages([...history, reply]);
@@ -246,7 +281,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
         const code = (error as ChatError | null)?.code;
         setSendError((code && sendFailures[code]) || failures[failureOf(error)]);
         setMessages(messages);
-        restoreDraft();
+        if (source !== "card") restoreDraft();
       }
       finish(turn);
     } finally {
@@ -254,8 +289,8 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     }
   }
   function copyToNew() {
-    const existing = drafts.current.get(undefined);
-    drafts.current.set(undefined, existing ? existing + "\n" + draft : draft);
+    const existing = drafts.current.get(undefined)?.text;
+    drafts.current.set(undefined, { text: existing ? existing + "\n" + draft : draft });
     void select();
   }
 

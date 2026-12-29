@@ -143,7 +143,12 @@ impl Http {
             bytes.extend_from_slice(&chunk);
         }
         let error: Value = serde_json::from_slice(&bytes).unwrap_or_default();
-        Err(classify(status, &error["error"], retry_after))
+        Err(classify(
+            self.provider,
+            status,
+            &error["error"],
+            retry_after,
+        ))
     }
 
     pub fn receive(
@@ -191,7 +196,7 @@ impl Http {
                         } else {
                             &value["response"]["error"]
                         };
-                        let mut error = classify(0, detail, None);
+                        let mut error = classify(self.provider, 0, detail, None);
                         if received {
                             error.retry = None;
                             if error.failure == Failure::EncryptedReasoningRejected {
@@ -241,11 +246,23 @@ fn retry_after(response: &Response) -> Option<Duration> {
     Some(Duration::from_secs(seconds.min(30)))
 }
 
-fn classify(status: u16, error: &Value, delay: Option<Duration>) -> RequestError {
+fn classify(
+    provider: Provider,
+    status: u16,
+    error: &Value,
+    delay: Option<Duration>,
+) -> RequestError {
     let kind = error["type"].as_str().unwrap_or_default();
     let code = error["code"].as_str().unwrap_or_default();
     let message = error["message"].as_str().unwrap_or_default();
     let failure = match (status, code, kind) {
+        (_, "model_not_found", _) => Failure::ModelUnavailable,
+        (404, _, "not_found_error")
+            if provider == Provider::Anthropic && process::mentions_model(message) =>
+        {
+            Failure::ModelUnavailable
+        }
+        (404, _, _) => Failure::Protocol,
         (_, "invalid_encrypted_content", _) => Failure::EncryptedReasoningRejected,
         (401 | 403, _, _) | (_, _, "authentication_error" | "permission_error") => {
             Failure::KeyRejected
@@ -274,5 +291,44 @@ fn classify(status: u16, error: &Value, delay: Option<Duration>) -> RequestError
         failure,
         retry,
         rejected_history: status == 400 && failure == Failure::Protocol,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_refusals_never_retry_or_reject_history() {
+        for status in [0, 400, 403, 404, 429, 503] {
+            let error = classify(
+                Provider::OpenAi,
+                status,
+                &json!({"code":"model_not_found"}),
+                Some(Duration::ZERO),
+            );
+            assert_eq!(error.failure, Failure::ModelUnavailable);
+            assert_eq!(error.retry, None);
+            assert!(!error.rejected_history);
+        }
+        for (provider, message, expected) in [
+            (
+                Provider::Anthropic,
+                "model: fictional",
+                Failure::ModelUnavailable,
+            ),
+            (Provider::Anthropic, "resource not found", Failure::Protocol),
+            (Provider::OpenAi, "model: fictional", Failure::Protocol),
+        ] {
+            let error = classify(
+                provider,
+                404,
+                &json!({"type":"not_found_error","message":message}),
+                None,
+            );
+            assert_eq!(error.failure, expected);
+            assert_eq!(error.retry, None);
+            assert!(!error.rejected_history);
+        }
     }
 }

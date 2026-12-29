@@ -397,6 +397,119 @@ test("a refused model keeps the draft and reads the list again", async () => {
   await waitFor(() => expect((input as HTMLTextAreaElement).value).toBe(""));
 });
 
+test("only the latest model list can update choices after a refusal", async () => {
+  localStorage.setItem("pimp.settings", JSON.stringify({ backend: "codex", codex: "retired" }));
+  const lists: ((list: { id: string; name: string }[]) => void)[] = [];
+  api.chatModelChoices = vi.fn<Api["chatModelChoices"]>(() => new Promise(resolve => lists.push(resolve)));
+  api.chatSend = vi.fn(async () => {
+    saved.messages[1]!.error = "model_unavailable";
+    return saved;
+  });
+  const input = await start();
+  await waitFor(() => expect(lists).toHaveLength(1));
+  fireEvent.change(input, { target: { value: "Question" } });
+  click("Gönder");
+  await waitFor(() => expect(lists).toHaveLength(2));
+  await act(async () => lists[1]!([{ id: "available", name: "Available" }]));
+  await act(async () => lists[0]!([{ id: "retired", name: "Retired" }]));
+  expect(screen.getByLabelText("Model").textContent).toBe("Varsayılan");
+  expect(screen.getByText(/Kayıtlı model artık yok/)).toBeTruthy();
+});
+
+test("a question answer refused by the model returns to the existing draft", async () => {
+  saved.messages[1]!.questions = [{ title: "When?", options: ["May", "June"], multiple: true }];
+  vi.spyOn(api, "chatOpen").mockResolvedValueOnce(saved);
+  api.chatSend = vi.fn<Api["chatSend"]>(async (request, emit) => {
+    emit({ type: "started", data: saved.id });
+    return { ...saved, messages: [...saved.messages,
+      { ...saved.messages[0]!, text: request.text },
+      { ...saved.messages[1]!, questions: [], error: "model_unavailable" },
+    ] };
+  });
+  await earlier();
+  const input = screen.getByPlaceholderText("Sor ya da yaptır");
+  fireEvent.change(input, { target: { value: "Next topic" } });
+  fireEvent.change(screen.getByPlaceholderText("Başka bir şey yaz"), { target: { value: "July" } });
+  fireEvent.click(within(screen.getByRole("log")).getByRole("button", { name: "Gönder" }));
+  await screen.findByText(failures.model_unavailable[0]);
+  expect(input).toHaveProperty("value", "> When?\nJuly\nNext topic");
+});
+
+test("retry removes only the restored text even after switching chats", async () => {
+  let finish!: (result: Conversation) => void;
+  api.chatSend = vi.fn<Api["chatSend"]>((request, emit) => {
+    emit({ type: "started", data: request.id ?? saved.id });
+    return new Promise(resolve => { finish = resolve; });
+  });
+  const refused = { ...saved, messages: [
+    { ...saved.messages[0]!, text: "First" },
+    { ...saved.messages[1]!, error: "model_unavailable" as const },
+  ] };
+  const open = api.chatOpen;
+  api.chatOpen = id => id === saved.id ? Promise.resolve(refused) : open(id);
+  const input = await start();
+  fireEvent.change(input, { target: { value: "First" } });
+  click("Gönder");
+  fireEvent.change(input, { target: { value: "Next topic" } });
+  click("Sohbet");
+  fireEvent.click(await screen.findByText("Ders içerikleri"));
+  await screen.findByText("Hangi dersleri eklemeliyim?");
+  await act(async () => finish(refused));
+  fireEvent.click(screen.getByText(saved.title));
+  await waitFor(() => expect(input).toHaveProperty("value", "First\nNext topic"));
+  click("Tekrar dene");
+  expect(input).toHaveProperty("value", "Next topic");
+  await act(async () => finish(refused));
+  expect(input).toHaveProperty("value", "First\nNext topic");
+  fireEvent.change(input, { target: { value: "Edited first\nNext topic" } });
+  click("Tekrar dene");
+  await act(async () => finish(refused));
+  expect(input).toHaveProperty("value", "Edited first\nNext topic");
+  expect(api.chatSend).toHaveBeenCalledTimes(3);
+});
+
+test("reopening chat checks only failed or expired statuses while Settings checks all", async () => {
+  let now = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const status = vi.fn<Api["chatStatus"]>(async b => b === "codex" ? { type: "ready", data: "test" }
+    : b === "open_ai_api" ? { type: "api_ready" } : { type: "not_installed" });
+  api.chatStatus = status;
+  await start();
+  await waitFor(() => expect(screen.getByLabelText("Asistan").textContent).toBe("Codex"));
+  expect(status).toHaveBeenCalledTimes(4);
+  click("Sohbeti daralt");
+  now += 299_999;
+  click("Sohbeti aç");
+  expect(status.mock.calls.slice(4).map(([b]) => b)).toEqual(["claude", "anthropic_api"]);
+  click("Sohbeti daralt");
+  now++;
+  click("Sohbeti aç");
+  expect(status).toHaveBeenCalledTimes(10);
+  fireEvent.click(document.querySelector(".settings-trigger")!);
+  expect(status).toHaveBeenCalledTimes(14);
+});
+
+test.each(["not_signed_in", "missing", "too_old", "key_rejected"] as const)(
+  "a turn failure (%s) makes only its assistant status stale",
+  async failure => {
+    const status = vi.spyOn(api, "chatStatus").mockImplementation(async b =>
+      b.endsWith("_api") ? { type: "api_ready" } : { type: "ready", data: "test" });
+    localStorage.setItem("pimp.settings", JSON.stringify({ backend: failure === "key_rejected" ? "open_ai_api" : "codex" }));
+    api.chatSend = async () => {
+      Object.assign(saved.messages[1]!, { backend: stored().backend, error: failure });
+      return saved;
+    };
+    const input = await start();
+    await act(async () => {});
+    fireEvent.change(input, { target: { value: "Question" } });
+    click("Gönder");
+    await screen.findByText(failures[failure][0]);
+    click("Sohbeti daralt");
+    click("Sohbeti aç");
+    expect(status.mock.calls.slice(4)).toEqual([[stored().backend]]);
+  },
+);
+
 test.each(["save", "remove"])("blocks sending and automatic Settings while a key is pending (%s)", async operation => {
   localStorage.setItem("pimp.settings", JSON.stringify({ backend: "open_ai_api" }));
   api.chatStatus = async () => ({ type: "api_ready" });
@@ -968,6 +1081,83 @@ test("a failed final read keeps the draft bound to the running chat until retry"
   await within(screen.getByRole("log")).findByText("Geri al");
   expect(input).toHaveProperty("value", "Private draft");
   expect(api.chatOpen).toHaveBeenLastCalledWith(saved.id);
+});
+
+test("retry of a recovery read closes a turn that has since finished", async () => {
+  let running = true;
+  api.chatStatusTurn = async () => running ? { type: "running", id: saved.id } : { type: "idle" };
+  vi.spyOn(api, "chatOpen").mockRejectedValueOnce({ code: "chat_storage" }).mockResolvedValueOnce(saved);
+  localStorage.setItem("pimp.settings", '{"chatOpen":true}');
+  render(<App/>);
+  await screen.findByText("Sohbet okunamadı.");
+  running = false;
+  click("Tekrar dene");
+  await screen.findByText(saved.messages[0]!.text);
+  expect(screen.queryByRole("button", { name: "Durdur" })).toBeNull();
+});
+
+test.each(["Tümünü geri al", "Geri al"])("a pending %s blocks composer, question and retry sends and keeps the draft", async undo => {
+  saved.messages[1]!.change_ids = [3, 4];
+  saved.messages[1]!.error = "program";
+  saved.messages[1]!.questions = [{ title: "When?", options: ["May", "June"], multiple: true }];
+  vi.spyOn(api, "chatOpen").mockResolvedValueOnce(saved);
+  let fail!: (reason: unknown) => void;
+  api.apply = vi.fn<Api["apply"]>(() => new Promise((_, reject) => { fail = reject; }));
+  api.chatSend = vi.fn(async () => saved);
+  await earlier();
+  const input = screen.getByPlaceholderText("Sor ya da yaptır");
+  const log = within(screen.getByRole("log"));
+  fireEvent.change(input, { target: { value: "Keep me" } });
+  const target = log.getAllByRole("button", { name: undo })[0]!;
+  const skip = log.getByRole("button", { name: "Atla" });
+  const retry = log.getByRole("button", { name: "Tekrar dene" });
+  act(() => {
+    fireEvent.click(target);
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.click(skip);
+    fireEvent.click(retry);
+  });
+  expect(api.apply).toHaveBeenCalledTimes(1);
+  expect(api.chatSend).not.toHaveBeenCalled();
+  expect(input).toHaveProperty("value", "Keep me");
+  await act(async () => fail({ code: "changed_since" }));
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(api.chatSend).toHaveBeenCalledWith(expect.objectContaining({ text: "Keep me" }), expect.anything());
+});
+
+test("unmounting the undo card releases the guard and stops the batch", async () => {
+  saved.messages[1]!.change_ids = [3, 4];
+  vi.spyOn(api, "chatOpen").mockResolvedValueOnce(saved);
+  let finish!: (result: null) => void;
+  api.apply = vi.fn<Api["apply"]>(() => new Promise(resolve => { finish = resolve; }));
+  api.chatSend = vi.fn(async () => saved);
+  await earlier();
+  click("Tümünü geri al");
+  click("Sohbet");
+  fireEvent.click(await screen.findByText("Ders içerikleri"));
+  await screen.findByText("Hangi dersleri eklemeliyim?");
+  const input = screen.getByPlaceholderText("Sor ya da yaptır");
+  fireEvent.change(input, { target: { value: "Other chat" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(api.chatSend).toHaveBeenCalled();
+  await act(async () => finish(null));
+  expect(api.apply).toHaveBeenCalledTimes(1);
+});
+
+test("send acquires the undo guard before the buttons update", async () => {
+  vi.spyOn(api, "chatOpen").mockResolvedValueOnce(saved);
+  vi.spyOn(api, "apply");
+  api.chatSend = vi.fn<Api["chatSend"]>(() => new Promise(() => {}));
+  await earlier();
+  const input = screen.getByPlaceholderText("Sor ya da yaptır");
+  const undo = within(screen.getByRole("log")).getByRole("button", { name: "Geri al" });
+  fireEvent.change(input, { target: { value: "Start" } });
+  act(() => {
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.click(undo);
+  });
+  expect(api.chatSend).toHaveBeenCalledTimes(1);
+  expect(api.apply).not.toHaveBeenCalled();
 });
 
 test("a failed read after restore can retry without losing the draft", async () => {

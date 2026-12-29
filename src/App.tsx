@@ -6,7 +6,7 @@ import { motion, MotionConfig, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { chatTransition } from "./chat/transition";
 import { Chat } from "./chat/Chat";
-import { ChatRunning, useChatOptions } from "./chat/options";
+import { ChatActivity, useChatOptions } from "./chat/options";
 import { RailHint } from "@/components/RailHint";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Bot, CalendarDays, Files, Folders, MessageCircle, PanelLeft, Plus, SearchIcon } from "lucide-react";
@@ -55,6 +55,12 @@ function Shell() {
   const areaOf = (choice?: Id | "all") => areas.length > 1 && choice === "all" ? undefined
     : areas.find(a => a.id === choice) ?? areas[0];
   const area = areaOf(everyArea ? "all" : settings.area);
+  const checkedRestore = useRef(0);
+  useEffect(() => {
+    if (restoring || checkedRestore.current === restoreRevision) return;
+    checkedRestore.current = restoreRevision;
+    if (typeof settings.area === "number" && !areas.some(a => a.id === settings.area)) update({ area: undefined });
+  }, [areas, restoreRevision, restoring, settings.area, update]);
   const [id, setId] = useState<Id>();
   const project = projects.find(p => p.id === id);
   const [creating, setCreating] = useState<{ areaId: Id; stageId?: Id; revision: number }>();
@@ -152,7 +158,7 @@ function Shell() {
   }, [overlay]);
 
   const add = (selected?: Id) => <Button size="lg" onClick={() => create(selected ?? areas[0]?.id)}><Plus/>{t.newProject}</Button>;
-  return <ChatRunning value={options.running}><div className="shell" data-chat={chatPage ? "page" : chatOpen ? "open" : "strip"} onFocusCapture={e => {
+  return <ChatActivity value={options}><div className="shell" data-chat={chatPage ? "page" : chatOpen ? "open" : "strip"} onFocusCapture={e => {
     if (e.currentTarget.contains(e.target) && !panel.current?.contains(e.target)) lastFocus.current = e.target;
   }}>
     <aside className="rail" inert={covered} data-collapsed={collapsed}>
@@ -239,7 +245,7 @@ function Shell() {
     {editor?.type === "deadline" && <DeadlineForm {...editor} close={closeEditor}/>}
     {editor?.type === "link" && <LinkForm {...editor} close={closeEditor}/>}
     {search && <Search open={open} navigate={navigate} close={() => showSearch(false)}/>}
-  </div></ChatRunning>;
+  </div></ChatActivity>;
 }
 
 function Interface() {

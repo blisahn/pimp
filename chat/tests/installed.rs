@@ -84,7 +84,8 @@ fn installed(backend: Backend) {
     }
 }
 
-/// A chosen model, then another one, then the default again, in one session.
+/// A chosen model, then another one, then the default again, then a refused model and
+/// the default once more, in one session.
 fn switching(backend: Backend) {
     let database = PathBuf::from(env::var_os("PIMP_CHAT_TEST_DB").expect("Set PIMP_CHAT_TEST_DB"))
         .canonicalize()
@@ -112,7 +113,7 @@ fn switching(backend: Backend) {
     assert!(choices.len() > 2, "{choices:?}");
     let id = store.create().unwrap().id;
     let mut replies = vec![];
-    for model in ["", &choices[1].id, &choices[2].id, "", "no-such-model"] {
+    for model in ["", &choices[1].id, &choices[2].id, "", "no-such-model", ""] {
         let conversation = store
             .send_turn(
                 Some(id),
@@ -133,6 +134,7 @@ fn switching(backend: Backend) {
     assert_ne!(replies[1].0, replies[2].0);
     assert_eq!(replies[0].0, replies[3].0, "Default was not restored");
     assert_eq!(replies[4], (None, Some(Failure::ModelUnavailable)));
+    assert_eq!(replies[5], replies[0], "A refusal ended the session");
 }
 
 #[test]

@@ -1,9 +1,9 @@
 use super::*;
 use std::{fs, os::unix::fs::DirBuilderExt};
 
-pub(super) fn signed_in(programs: &Programs) -> Result<()> {
+pub(super) fn signed_in(programs: &Programs, cancel: &AtomicBool) -> Result<()> {
     let mut cmd = programs.command(Backend::Claude, &programs.work);
-    let mut p = Process::spawn(cmd.args(["auth", "status", "--json"]), &NEVER)?;
+    let mut p = Process::spawn(cmd.args(["auth", "status", "--json"]), cancel)?;
     p.close_input();
     let mut bytes = vec![];
     while let Some(line) = p.line()? {
@@ -80,6 +80,16 @@ fn refused(result: &Value) -> bool {
     ["result", "errors"]
         .iter()
         .any(|key| process::refused_model(&result[*key].to_string()))
+}
+
+fn coded_failure(error: &Value) -> Option<Failure> {
+    Some(match error.as_str()? {
+        "rate_limit" | "billing_error" => Failure::UsageLimit,
+        "overloaded" | "server_error" => Failure::ProviderOverloaded,
+        "authentication_failed" => Failure::NotSignedIn,
+        "model_not_found" => Failure::ModelUnavailable,
+        _ => return None,
+    })
 }
 
 fn validate(init: &Value) -> Result<()> {
@@ -168,25 +178,31 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
         cmd.arg("--resume").arg(id.to_string());
     }
     let mut p = Process::spawn(&mut cmd, turn.cancel)?;
-    p.write(prompt.as_bytes())?;
+    match p.write(prompt.as_bytes()) {
+        Err(Failure::Program) if p.refused_model() => return Err(Failure::ModelUnavailable),
+        result => result?,
+    }
     p.close_input();
     let init = match p.json() {
         Err(Failure::Program) if resume.is_some() && p.missing_session() => {
             return Err(Failure::LostSession);
         }
-        Ok(v)
-            if resume.is_some()
-                && v["type"] == "result"
-                && v["is_error"] == true
-                && (process::lost(&v["result"].to_string())
-                    || process::lost(&v["errors"].to_string())) =>
-        {
-            return Err(Failure::LostSession);
-        }
         // The program may turn the model down before it starts the session.
         Err(Failure::Program) if p.refused_model() => return Err(Failure::ModelUnavailable),
-        Ok(v) if v["type"] == "result" && v["is_error"] == true && refused(&v) => {
-            return Err(Failure::ModelUnavailable);
+        Ok(v) if v["type"] == "result" && v["is_error"] == true => {
+            if let Some(failure) = coded_failure(&v["error"]) {
+                return Err(failure);
+            }
+            if resume.is_some()
+                && (process::lost(&v["result"].to_string())
+                    || process::lost(&v["errors"].to_string()))
+            {
+                return Err(Failure::LostSession);
+            }
+            if refused(&v) {
+                return Err(Failure::ModelUnavailable);
+            }
+            return Err(Failure::Unsafe);
         }
         value => value?,
     };
@@ -199,7 +215,11 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
     let mut inputs = HashMap::<u64, (String, String)>::new();
     let mut failure = Failure::Program;
     loop {
-        let v = p.json()?;
+        let v = match p.json() {
+            Err(Failure::Program) if failure != Failure::Program => return Err(failure),
+            Err(Failure::Program) if p.refused_model() => return Err(Failure::ModelUnavailable),
+            value => value?,
+        };
         match string(&v["type"])? {
             "system" if v["subtype"] == "init" => return Err(Failure::Unsafe),
             "stream_event" => {
@@ -251,16 +271,15 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
                 if v["error"].is_null() {
                     turn.answered_by(&v["message"]["model"]);
                 }
-                failure = match v["error"].as_str() {
-                    Some("rate_limit" | "billing_error") => Failure::UsageLimit,
-                    Some("overloaded" | "server_error") => Failure::ProviderOverloaded,
-                    Some("authentication_failed") => Failure::NotSignedIn,
-                    Some("model_not_found") => Failure::ModelUnavailable,
-                    Some(_) if process::refused_model(&v["message"]["content"].to_string()) => {
+                failure = coded_failure(&v["error"]).unwrap_or_else(|| {
+                    if v["error"].is_string()
+                        && process::refused_model(&v["message"]["content"].to_string())
+                    {
                         Failure::ModelUnavailable
+                    } else {
+                        Failure::Program
                     }
-                    _ => Failure::Program,
-                };
+                });
                 let mut full = String::new();
                 for block in v["message"]["content"]
                     .as_array()
@@ -287,7 +306,10 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
             }
             "result" => {
                 if v["is_error"] == true || v["subtype"] != "success" {
-                    if refused(&v) {
+                    if let Some(known) = coded_failure(&v["error"]) {
+                        return Err(known);
+                    }
+                    if failure == Failure::Program && refused(&v) {
                         return Err(Failure::ModelUnavailable);
                     }
                     return Err(failure);
