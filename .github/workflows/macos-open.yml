@@ -7,10 +7,17 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: macos-open
+  cancel-in-progress: true
 jobs:
   open:
     runs-on: macos-latest
-    timeout-minutes: 12
+    timeout-minutes: 4
+    strategy:
+      fail-fast: false
+      matrix:
+        mark: ["0083", "0183", "0187", "0187-removed"]
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -19,28 +26,27 @@ jobs:
           run-id: "52564411347"
           github-token: ${{ github.token }}
       - name: Open
+        timeout-minutes: 2
+        env:
+          MARK: ${{ matrix.mark }}
         run: |
-          exec > >(tee out.txt) 2>&1
           set +e
           A=/Applications/PIMP.app
-          hdiutil attach -nobrowse -mountpoint /tmp/pimpdmg dmg/*.dmg | tail -1
-          try() {
-            sleep 1; start=$(date '+%Y-%m-%d %H:%M:%S')
-            open $A; echo "$1: open exit $?"; sleep 8
-            echo "$1: running [$(pgrep -f PIMP.app/Contents/MacOS/pimp)]"
-            log show --start "$start" --style compact --predicate '(process == "syspolicyd" OR process == "launchd" OR process == "kernel" OR process == "amfid") AND (eventMessage CONTAINS[c] "pimp" OR eventMessage CONTAINS[c] "quarantine")' 2>/dev/null | grep -iE 'quarantine|denied|deny|not permitted|spawn' | cut -c1-230 | head -5
-            pkill -f PIMP.app/Contents/MacOS/pimp; sleep 2
-          }
-          for mark in "0083;6b3401db;Safari;" "0181;6b3401db;Safari;" "0183;6b3401db;WhatsApp;" "0187;6b3401db;WhatsApp;"; do
-            rm -rf $A; ditto /tmp/pimpdmg/PIMP.app $A
-            xattr -wr com.apple.quarantine "$mark" $A
-            echo "== $mark now $(xattr -p com.apple.quarantine $A/Contents/MacOS/pimp)"
-            try "marked"
-          done
-          xattr -dr com.apple.quarantine $A
-          try "0187 mark removed"
+          {
+            hdiutil attach -nobrowse -mountpoint /tmp/pimpdmg dmg/*.dmg | tail -1
+            ditto /tmp/pimpdmg/PIMP.app $A
+            xattr -wr com.apple.quarantine "${MARK%-removed};6b3401db;WhatsApp;" $A
+            [ "$MARK" = 0187-removed ] && xattr -dr com.apple.quarantine $A
+            echo "mark now: $(xattr -p com.apple.quarantine $A/Contents/MacOS/pimp 2>&1)"
+          } > out.txt 2>&1
+          (open $A > open.txt 2>&1; echo "open exit $?" >> open.txt) &
+          sleep 15
+          { cat open.txt; echo "running: [$(pgrep -f PIMP.app/Contents/MacOS/pimp)]"; } >> out.txt
+          (log show --last 1m --style compact --predicate '(process == "syspolicyd" OR process == "launchd" OR process == "kernel" OR process == "amfid") AND (eventMessage CONTAINS[c] "pimp" OR eventMessage CONTAINS[c] "quarantine")' 2>/dev/null | grep -iE 'quarantine|denied|deny|not permitted|spawn' | cut -c1-230 | head -8 > log.txt) &
+          sleep 25
+          cat log.txt >> out.txt; cat out.txt
           exit 0
       - if: always()
         run: |
           t=$(head -c 3900 out.txt); t=${t//'%'/%25}; t=${t//$'\r'/}; t=${t//$'\n'/%0A}
-          echo "::notice title=open::$t"
+          echo "::notice title=${{ matrix.mark }}::$t"
