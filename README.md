@@ -100,18 +100,33 @@ Light, dark and true black. Five accent colors for light and dark. English and T
 
 ## Get started
 
-PIMP runs on Linux and is packaged as an RPM for Fedora. Build it with Rust, Node.js and the
-[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/):
+Download the package for your system from the [**latest release**](https://github.com/blisahn/pimp/releases/latest),
+then install it from the folder you saved it in:
+
+| | |
+|---|---|
+| **Fedora** | `sudo dnf install ./PIMP-*.x86_64.rpm` |
+| **Ubuntu 24.04** or newer | `sudo apt install ./PIMP_*_amd64.deb` |
+
+<details>
+<summary><b>Build it yourself</b></summary>
+
+<br>
+
+You need Rust, Node.js and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```bash
 git clone https://github.com/blisahn/pimp.git && cd pimp
 npm ci
-npx tauri build --bundles rpm
-sudo dnf install ./target/release/bundle/rpm/PIMP-*.rpm
+npx tauri build --bundles rpm   # or deb
 ```
 
+The package is in `target/release/bundle/`.
+
+</details>
+
 > [!TIP]
-> **Just curious?** `npm ci && npm run dev` opens a read-only demo with sample data in your browser.
+> **Just curious?** In a clone of this repository, `npm ci && npm run dev` opens a read-only demo with sample data in your browser.
 
 <details>
 <summary><b>Living in the terminal?</b> Give your assistant the same tools there</summary>
@@ -150,7 +165,7 @@ No. Everything except the chat works without it.
 <details>
 <summary><b>Mac or Windows?</b></summary>
 <br>
-Not yet.
+Not yet, but they are planned: macOS first, then Windows.
 </details>
 
 <details>

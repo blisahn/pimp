@@ -1,0 +1,84 @@
+# A pushed version tag builds the Linux packages and prepares a draft release (ADR 0032).
+# The notes come from the tag's message. A person reviews and publishes the draft.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TAURI_PACKAGES: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file rpm
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: sudo apt-get update && sudo apt-get install -y $TAURI_PACKAGES
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: npm ci && npm run build
+      - run: cargo test --workspace --locked
+
+  interface:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag matches the app version
+        run: test "$GITHUB_REF_NAME" = "v$(jq -r .version src-tauri/tauri.conf.json)"
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: sudo apt-get update && sudo apt-get install -y $TAURI_PACKAGES
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: npm ci
+      - run: npx tauri build --bundles rpm,deb -- --locked
+      - run: |
+          mkdir packages
+          cp target/release/bundle/rpm/*.rpm target/release/bundle/deb/*.deb packages/
+          cd packages && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: Both packages install and their MCP server answers
+        run: |
+          cat > check.sh <<'SH'
+          set -e
+          test -x /usr/bin/pimp
+          if ldd /usr/bin/pimp | grep 'not found'; then exit 1; fi
+          export XDG_DATA_HOME=$(mktemp -d)
+          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}' | pimp-mcp | grep -q '"serverInfo"'
+          SH
+          docker run --rm -v "$PWD:/w:ro" fedora:latest bash -c 'dnf install -y /w/packages/*.rpm >/dev/null && bash /w/check.sh'
+          docker run --rm -v "$PWD:/w:ro" ubuntu:24.04 bash -c 'apt-get update >/dev/null && apt-get install -y /w/packages/*.deb >/dev/null && bash /w/check.sh'
+      - uses: actions/upload-artifact@v7
+        with: { name: packages, path: packages, if-no-files-found: error }
+
+  draft:
+    needs: [rust, interface, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ github.ref }}" }
+      - uses: actions/download-artifact@v8
+        with: { name: packages, path: packages }
+      - run: |
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > notes.md
+          gh release create "$GITHUB_REF_NAME" packages/* --draft --verify-tag --title "PIMP ${GITHUB_REF_NAME#v}" --notes-file notes.md

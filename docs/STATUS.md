@@ -23,14 +23,15 @@ Read this first in a new session. Update it when a step finishes; keep it under 
 2. Memory was measured on 0.14.0 (2026-12-29) and needs no work: about 250 MB idle, of which an empty WebKit window is
    163; 330 with a 200-message chat; under 400 during a reply; no leak in 100 rounds of all pages or 8 hours of
    polling replayed quickly. First paint in about half a second, idle processor use under 0.3% of one core.
-3. Proposed, not agreed: deadline notifications 7, 3 and 1 days before and on the day, also with the app closed, not for
+3. Releases (ADR 0032): a `vX.Y.Z` tag builds a draft on GitHub. Linux only; planned order: macOS, then Windows.
+4. Proposed, not agreed: deadline notifications 7, 3 and 1 days before and on the day, also with the app closed, not for
    finished projects, with a switch in Settings.
-4. Unanswered: a chat rule to save every used source in the project instead of listing sources in the answer.
-5. One real API answer. It needs a key in Settings and is billed.
+5. Unanswered: a chat rule to save every used source in the project instead of listing sources in the answer.
+6. One real API answer. It needs a key in Settings and is billed.
 
 ## Open
 - The "Task completed" notice covers the chat composer for a few seconds when the panel is open. Seen while recording.
-- Not agreed: row spacing, warning for "done" projects with open tasks, notifications, Mac package, ChatGPT tunnel.
+- Not agreed: row spacing, warning for "done" projects with open tasks, notifications, ChatGPT tunnel.
 
 ## Lessons
 - Codex's sandbox cannot open sockets: tests with a local server run only here, so run them before trusting its report.
