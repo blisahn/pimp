@@ -1,4 +1,4 @@
-# Temporary: opens an already built disk image the way a user does, to find why one Mac refuses it.
+# Temporary: compares the quarantine marks of a browser and of WhatsApp on the same disk image.
 name: macOS open
 on:
   push:
@@ -11,42 +11,36 @@ jobs:
   open:
     runs-on: macos-latest
     timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        run: ["52564411347", "52571435520"]
-        quarantine: [true, false]
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: pimp-macos-arm64
           path: dmg
-          run-id: ${{ matrix.run }}
+          run-id: "52564411347"
           github-token: ${{ github.token }}
       - name: Open
         run: |
           exec > >(tee out.txt) 2>&1
           set +e
-          sw_vers -productVersion
-          [ "${{ matrix.quarantine }}" = true ] && xattr -w com.apple.quarantine "0083;$(printf %x $(date +%s));Safari;$(uuidgen)" dmg/*.dmg
+          A=/Applications/PIMP.app
           hdiutil attach -nobrowse -mountpoint /tmp/pimpdmg dmg/*.dmg | tail -1
-          ditto /tmp/pimpdmg/PIMP.app /Applications/PIMP.app
-          [ "${{ matrix.quarantine }}" = true ] && xattr -w com.apple.quarantine "0083;$(printf %x $(date +%s));Safari;$(uuidgen)" /Applications/PIMP.app
-          xattr -lr /Applications/PIMP.app | head -5
-          ls -la /Applications/PIMP.app/Contents/MacOS
-          codesign -dv --verbose=2 /Applications/PIMP.app 2>&1 | head -12
-          codesign --verify --deep --strict --verbose=2 /Applications/PIMP.app
-          spctl -a -vv /Applications/PIMP.app
-          start=$(date '+%Y-%m-%d %H:%M:%S')
-          open /Applications/PIMP.app & sleep 20
-          echo "running: $(pgrep -fl PIMP.app)"
-          screencapture -x "screen.png"
-          log show --start "$start" --style compact --predicate '(process == "syspolicyd" OR process == "CoreServicesUIAgent" OR process == "lsd" OR process == "launchd" OR process == "open" OR process == "kernel" OR process == "amfid") AND eventMessage CONTAINS[c] "pimp"' 2>/dev/null | cut -c1-260 | head -30
-          ls ~/Library/Logs/DiagnosticReports | grep -i pimp
+          try() {
+            sleep 1; start=$(date '+%Y-%m-%d %H:%M:%S')
+            open $A; echo "$1: open exit $?"; sleep 8
+            echo "$1: running [$(pgrep -f PIMP.app/Contents/MacOS/pimp)]"
+            log show --start "$start" --style compact --predicate '(process == "syspolicyd" OR process == "launchd" OR process == "kernel" OR process == "amfid") AND (eventMessage CONTAINS[c] "pimp" OR eventMessage CONTAINS[c] "quarantine")' 2>/dev/null | grep -iE 'quarantine|denied|deny|not permitted|spawn' | cut -c1-230 | head -5
+            pkill -f PIMP.app/Contents/MacOS/pimp; sleep 2
+          }
+          for mark in "0083;6b3401db;Safari;" "0181;6b3401db;Safari;" "0183;6b3401db;WhatsApp;" "0187;6b3401db;WhatsApp;"; do
+            rm -rf $A; ditto /tmp/pimpdmg/PIMP.app $A
+            xattr -wr com.apple.quarantine "$mark" $A
+            echo "== $mark now $(xattr -p com.apple.quarantine $A/Contents/MacOS/pimp)"
+            try "marked"
+          done
+          xattr -dr com.apple.quarantine $A
+          try "0187 mark removed"
           exit 0
       - if: always()
         run: |
           t=$(head -c 3900 out.txt); t=${t//'%'/%25}; t=${t//$'\r'/}; t=${t//$'\n'/%0A}
-          echo "::notice title=${{ matrix.run }} quarantine=${{ matrix.quarantine }}::$t"
-      - uses: actions/upload-artifact@v7
-        with: { name: "open-${{ matrix.run }}-${{ matrix.quarantine }}", path: screen.png }
+          echo "::notice title=open::$t"
