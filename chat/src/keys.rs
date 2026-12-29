@@ -5,7 +5,7 @@ use zeroize::Zeroizing;
 const SERVICE: &str = "com.pimp.chat";
 
 impl Backend {
-    /// Save a direct API credential in the desktop Secret Service.
+    /// Save a direct API credential in the system credential store.
     pub fn set_key(self, key: &str) -> Result<()> {
         let provider = api::Provider::from_backend(self).ok_or(Failure::Unsafe)?;
         if key.is_empty() || !key.bytes().all(|b| b.is_ascii_graphic()) {
@@ -46,11 +46,12 @@ pub(super) fn read(provider: api::Provider) -> Result<Option<Zeroizing<String>>>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process::with_process_spawn_lock;
     use std::process::Command;
 
     #[test]
-    #[ignore = "requires an unlocked desktop Secret Service"]
-    fn secret_service_across_processes() {
+    #[ignore = "requires an unlocked system credential store"]
+    fn credential_store_across_processes() {
         const MARKER: &str = "PIMP_CHAT_KEYRING_TEST_SERVICE";
         const FIXTURE: &str = "fictional-cross-process-credential";
         if let Ok(service) = std::env::var(MARKER) {
@@ -68,14 +69,17 @@ mod tests {
         item.set_password(FIXTURE)
             .map_err(|_| Failure::KeyringUnavailable)
             .unwrap();
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                "keys::tests::secret_service_across_processes",
-            ])
-            .env(MARKER, service)
-            .status();
+        let child = with_process_spawn_lock(|| {
+            Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "keys::tests::credential_store_across_processes",
+                ])
+                .env(MARKER, service)
+                .spawn()
+        })
+        .and_then(|mut child| child.wait());
         let cleanup = item.delete_credential();
         assert!(child.unwrap().success());
         assert!(cleanup.is_ok());

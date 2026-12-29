@@ -1,7 +1,7 @@
 import { useI18n } from "@/lib/i18n";
 import { useState, type ReactNode } from "react";
 import { X, CalendarDays, ExternalLink, ListChecks, Link2, MessageCircle, Pencil, Plus, Trash2 } from "lucide-react";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openExternal } from "@/lib/openExternal";
 import { notifyError, notifyDeletion } from "@/lib/i18n/notifications";
 import { ColorLabel, CompletionRing, TaskDate, TaskStar, DeadlineText, Progress, Status, Tick, useCelebration } from "@/components/common";
 import { StageMenu } from "../board/ProjectList";
@@ -134,7 +134,7 @@ function DatesAndLinks({ project: p, edit }: { project: Project; edit: Edit }) {
       {p.links.map(l => <Row key={l.id} name={l.title} edit={() => edit({ type: "link", projectId: p.id, link: l })}
         action={{ type: "delete_link", id: l.id }} description={t.deleteLinkHelp}>
         <button className="external" title={l.url} onClick={() => {
-          openUrl(l.url).catch(() => notifyError(t => t.linkFailed));
+          openExternal(l.url).catch(() => notifyError(t => t.linkFailed));
         }}>{l.title} <ExternalLink size={15}/></button>
       </Row>)}
     </section>

@@ -2,6 +2,7 @@ import { useSettings } from "@/lib/settings";
 import type { ChatFailure, ChatNotice, ChatStep } from "@/lib/chat";
 import { tr } from "@/lib/i18n/tr";
 import { en } from "@/lib/i18n/en";
+import { isMac } from "@/lib/platform";
 
 export { backendNames as names } from "@/lib/chat";
 
@@ -30,7 +31,9 @@ export const failures: Record<ChatFailure, Pair> = {
   context_window_exceeded: ["Sohbet çok uzun. Yeni sohbet başlat.", "Conversation too long. Start a new chat."],
   unknown_stop_reason: ["Yanıt beklenmedik şekilde durdu. Tekrar dene.", "Answer stopped unexpectedly. Try again."],
   too_many_steps: ["Adım sınırına ulaşıldı. İşi küçük parçalara böl.", "Step limit reached. Split the request."],
-  keyring_unavailable: ["Sistem anahtarlığını açıp tekrar dene.", "Unlock the system keyring and retry."],
+  keyring_unavailable: isMac()
+    ? ["Oturum açma anahtar zincirinin kilidini açıp tekrar dene.", "Unlock the login Keychain and retry."]
+    : ["Sistem anahtarlığını açıp tekrar dene.", "Unlock the system keyring and retry."],
   invalid_key: ["Anahtar geçersiz. Doğru kopyalandığını kontrol et.", "Invalid key. Check the pasted value."],
   encrypted_reasoning_rejected: ["Önceki oturum kabul edilmedi. Yeni sohbet başlat.", "Previous session rejected. Start a new chat."],
   empty_answer: ["Yanıt boş geldi. Tekrar dene.", "Empty answer. Try again."],

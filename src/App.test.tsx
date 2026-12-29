@@ -2565,6 +2565,20 @@ test("below 840px the chat covers the project until collapsed and respects dialo
   expect(document.activeElement).toBe(screen.getByText("Paneli kapat"));
 });
 
+test("macOS shows Command shortcuts and exposes the Meta modifier to assistive technology", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  await home();
+  const menu = screen.getByRole("button", { name: "Menüyü daralt" });
+  expect(menu.getAttribute("title")).toContain("⌘B");
+  expect(menu.getAttribute("aria-keyshortcuts")).toBe("Meta+b");
+  const search = screen.getByRole("button", { name: "Ara" });
+  expect(within(search).getByText("⌘K")).toBeTruthy();
+  expect(search.getAttribute("aria-keyshortcuts")).toBe("Meta+k");
+  const chat = screen.getByRole("button", { name: "Sohbeti aç" });
+  expect(chat.getAttribute("title")).toContain("⌘J");
+  expect(chat.getAttribute("aria-keyshortcuts")).toBe("Meta+j");
+});
+
 test.each([0, 2, 30])("icon menu keeps navigation, focus and distinct area shortcuts with %i areas", async size => {
   const areas = Array.from({ length: size }, (_, i) => ({ ...demo.areas[0]!, id: i + 1, name: "Alan " + (i + 1) }));
   snapshot.mockResolvedValue(size ? { ...demo, areas } : { ...demo, areas, tasks: [], projects: [], today: emptyGroups });

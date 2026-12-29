@@ -38,6 +38,9 @@ A stage can be marked closed (Submitted, Decided). Project health, first match w
 
 ## Version 1
 
+The macOS beta supports Apple Silicon on macOS 13 or later (ADR 0034).
+On macOS, the menu, search and chat shortcuts use Command in place of Ctrl.
+
 The left menu toggles between full labels and a 52 px icon strip with Ctrl+B or
 the button beside the brand. Remember the width locally. Icons show names and
 available counts on hover and focus. Area tiles distinguish repeated initials.

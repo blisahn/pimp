@@ -439,14 +439,16 @@ fn crash_between_two_tool_results() {
         let id = conversations.create().unwrap().id;
         fs::write(root.path().join("fixture/stall-write"), "").unwrap();
         let server = Server::new();
-        let mut process = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "api::tests::crash_between_two_tool_results"])
-            .env(
-                CHILD,
-                json!([root.path(), server.base, id, provider]).to_string(),
-            )
-            .spawn()
-            .unwrap();
+        let mut process = crate::process::with_process_spawn_lock(|| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "api::tests::crash_between_two_tool_results"])
+                .env(
+                    CHILD,
+                    json!([root.path(), server.base, id, provider]).to_string(),
+                )
+                .spawn()
+        })
+        .unwrap();
         let (stream, _) = server.accept(provider, provider.endpoint());
         response(
             stream,

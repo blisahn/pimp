@@ -1,4 +1,4 @@
-# Finds out what the macOS port needs. Runs only for the macos branch and releases nothing.
+# Build and smoke-test the Apple Silicon beta without publishing a release.
 name: macOS
 
 on:
@@ -12,31 +12,132 @@ jobs:
   mac:
     runs-on: macos-latest
     timeout-minutes: 40
+    env:
+      APP_BUNDLE: target/release/bundle/macos/PIMP.app
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - id: checkout
+        uses: actions/checkout@v7
+        continue-on-error: true
+      - id: node
+        uses: actions/setup-node@v7
+        continue-on-error: true
         with:
           node-version: 22
           cache: npm
       - name: System
-        run: |
-          sw_vers; uname -m; rustc -V
-          echo "::notice title=System::$(sw_vers -productVersion) $(uname -m) $(rustc -V)"
-      - run: npm ci
-      - run: npm run build
-      # Each step reports the end of its log as an annotation and lets the next one run.
+        id: system
+        continue-on-error: true
+        run: .github/report.sh System bash -ec 'sw_vers; uname -m; rustc -V; test "$(uname -m)" = arm64'
+      - name: Install interface dependencies
+        id: npm
+        continue-on-error: true
+        run: .github/report.sh "Install interface dependencies" npm ci
+      - name: Build interface
+        id: frontend
+        continue-on-error: true
+        run: .github/report.sh "Build interface" npm run build
       - name: Compile
+        id: compile
         continue-on-error: true
         run: .github/report.sh Compile cargo check --workspace --all-targets --locked --keep-going
       - name: Core and MCP tests
+        id: core_mcp
         continue-on-error: true
         run: .github/report.sh "Core and MCP tests" cargo test -p pimp-core -p pimp-mcp --locked --no-fail-fast
       - name: Chat tests
+        id: chat
         continue-on-error: true
         run: .github/report.sh "Chat tests" cargo test -p pimp-chat --locked --no-fail-fast
+      - name: Login Keychain across processes
+        id: keychain
+        continue-on-error: true
+        timeout-minutes: 2
+        run: .github/report.sh "Login Keychain across processes" cargo test -p pimp-chat --locked --lib keys::tests::credential_store_across_processes -- --ignored --exact
       - name: Interface tests
+        id: interface
         continue-on-error: true
         run: .github/report.sh "Interface tests" npm test
-      - name: App
+      - name: Bundle app and disk image
+        id: bundle
         continue-on-error: true
-        run: .github/report.sh App npx tauri build --bundles app -- --locked
+        run: .github/report.sh "Bundle app and disk image" npx tauri build --bundles app,dmg -- --locked
+      - name: Verify bundle signatures
+        id: signatures
+        continue-on-error: true
+        run: |
+          .github/report.sh "Verify bundle signatures" bash -ec '
+            codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
+            codesign --verify --strict --verbose=2 "$APP_BUNDLE/Contents/MacOS/pimp-mcp"
+          '
+      - name: Initialize bundled MCP server
+        id: bundled_mcp
+        continue-on-error: true
+        run: |
+          .github/report.sh "Initialize bundled MCP server" bash -euo pipefail <<'BASH'
+          HOME=$(mktemp -d "$RUNNER_TEMP/pimp-mcp-home.XXXXXX")
+          export HOME
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}' |
+            "$APP_BUNDLE/Contents/MacOS/pimp-mcp" |
+            jq -e '.id == 1 and (.result.serverInfo.name | type == "string")'
+          BASH
+      - name: Launch bundled app and capture the screen
+        id: launch
+        continue-on-error: true
+        run: |
+          .github/report.sh "Launch bundled app" bash -euo pipefail <<'BASH'
+          HOME=$(mktemp -d "$RUNNER_TEMP/pimp-app-home.XXXXXX")
+          export HOME
+          executable=$(/usr/libexec/PlistBuddy -c "Print CFBundleExecutable" "$APP_BUNDLE/Contents/Info.plist")
+          log="$RUNNER_TEMP/pimp-app.log"
+          "$APP_BUNDLE/Contents/MacOS/$executable" > "$log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
+          sleep 15
+          status=0
+          if ! ps -o stat= -p "$pid" | grep -q '^[[:blank:]]*[^[:blank:]Z]'; then
+            echo "The app exited during startup."
+            status=1
+          fi
+          if [[ ! -s "$HOME/Library/Application Support/dev.amos.pimp/pimp.db" ]]; then
+            echo "The app did not create its database under the temporary HOME."
+            status=1
+          fi
+          cat "$log"
+          picture="$GITHUB_WORKSPACE/pimp-macos.png"
+          if screencapture -x "$picture" && [[ -s "$picture" ]]; then
+            echo "captured=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Screen capture::saved"
+          else
+            echo "::warning title=Screen capture::screencapture failed"
+          fi
+          exit "$status"
+          BASH
+      - name: Upload disk image
+        id: dmg
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: pimp-macos-arm64
+          path: target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+      - name: Upload screen capture
+        id: screenshot
+        if: ${{ steps.launch.outputs.captured == 'true' }}
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: pimp-macos-screenshot
+          path: pimp-macos.png
+          if-no-files-found: error
+      - name: Check all outcomes
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          .github/report.sh "Check all outcomes" jq -er '
+            to_entries | map(select(
+              .value.outcome != "success" and (.key != "screenshot" or .value.outcome != "skipped")
+            ) | .key)
+            | if length == 0 then "All required steps passed"
+              else error("Failed steps: " + join(", ")) end
+          ' <<< "$STEPS"

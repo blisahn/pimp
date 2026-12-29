@@ -2,7 +2,9 @@ use pimp_chat::{Backend::*, *};
 use std::{
     fs,
     os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::process::ExitStatusExt,
     panic::{AssertUnwindSafe, catch_unwind},
+    process::Command,
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::Duration,
@@ -24,8 +26,12 @@ impl Fixture {
         let root = tmp.path();
         for name in ["claude", "codex"] {
             let script = root.join(name);
-            fs::write(&script, include_bytes!("assistant.py")).unwrap();
-            fs::set_permissions(script, fs::Permissions::from_mode(0o700)).unwrap();
+            // A link, since a script being written while another test forks cannot run.
+            std::os::unix::fs::symlink(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assistant.py"),
+                script,
+            )
+            .unwrap();
         }
         let work = root.join("work");
         fs::create_dir(&work).unwrap();
@@ -70,17 +76,99 @@ impl Fixture {
     }
     fn child_gone(&self) {
         let pid = fs::read_to_string(self.tmp.path().join("pid")).unwrap();
-        for _ in 0..100 {
-            if fs::read_to_string(format!("/proc/{pid}/stat"))
-                .ok()
-                .is_none_or(|s| s.contains(") Z "))
-            {
-                return;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        panic!("grandchild survived");
+        wait_until_ended(pid.trim());
     }
+}
+
+fn ended(pid: &str) -> bool {
+    let output = Command::new("/bin/ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    let state = String::from_utf8(output.stdout).unwrap();
+    state.trim().is_empty() || state.trim_start().starts_with('Z')
+}
+
+fn wait_until_ended(pid: &str) {
+    for _ in 0..100 {
+        if ended(pid) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("process {pid} survived");
+}
+
+#[test]
+fn sigkill_of_the_app_parent_ends_the_assistant() {
+    const CHILD: &str = "PIMP_CHAT_PARENT_TEST";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = std::path::PathBuf::from(root);
+        let program = root.join("claude");
+        fs::write(
+            &program,
+            r#"#!/bin/sh
+if [ "$1" = auth ]; then
+    printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai"}'
+    exit 0
+fi
+IFS= read -r request || exit 1
+printf '%s\n' "$$" > "${0%/*}/pid"
+exec /bin/sleep 30
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut programs =
+            Programs::desktop(&root.join("chat"), root.join("db"), &program).unwrap();
+        programs.claude = program;
+        let store = Conversations::new(root.join("store"), programs).unwrap();
+        let id = store.create().unwrap().id;
+        let reply = store
+            .send(
+                id,
+                Claude,
+                "demo",
+                "fictional request",
+                None,
+                &[],
+                |_| {},
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+        panic!(
+            "the turn ended before the parent was killed: {:?}",
+            reply.messages.last().unwrap().error
+        );
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let mut parent = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "sigkill_of_the_app_parent_ends_the_assistant"])
+        .env(CHILD, root.path())
+        .spawn()
+        .unwrap();
+    let pid_file = root.path().join("pid");
+    let mut assistant = None;
+    for _ in 0..500 {
+        if let Ok(pid) = fs::read_to_string(&pid_file)
+            && pid.ends_with('\n')
+        {
+            assistant = Some(pid.trim().to_owned());
+            break;
+        }
+        assert!(
+            parent.try_wait().unwrap().is_none(),
+            "the chat parent exited"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    let running = assistant.as_deref().is_some_and(|pid| !ended(pid));
+    parent.kill().unwrap();
+    assert_eq!(parent.wait().unwrap().signal(), Some(9));
+    assert!(running, "the assistant should be running before SIGKILL");
+    wait_until_ended(&assistant.unwrap());
 }
 
 #[test]

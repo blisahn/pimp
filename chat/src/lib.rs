@@ -1,4 +1,4 @@
-//! Blocking Linux chat adapter. Run send on a worker and set cancel from another thread.
+//! Blocking desktop chat adapter. Run send on a worker and set cancel from another thread.
 mod api;
 mod attachments;
 mod claude;
@@ -14,6 +14,8 @@ pub use models::{ApiModels, Choice, Model, Pricing, models};
 pub use pimp_core::questions::Question;
 use pimp_core::{agent::AgentStore, model::Id};
 use process::Process;
+#[cfg(target_os = "macos")]
+pub use process::with_process_spawn_lock;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{

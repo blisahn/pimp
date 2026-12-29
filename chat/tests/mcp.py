@@ -13,29 +13,28 @@ if len(sys.argv) > 3:
 calls = 0
 for line in sys.stdin:
     request = json.loads(line)
-    match request["method"]:
-        case "initialize":
-            result = {"capabilities": {"tools": {}}}
-        case "notifications/initialized":
-            continue
-        case "tools/list":
-            schema = {"type": "object"}
-            result = {"tools": [
-                {"name": "write", "description": "Apply a fictional edit", "inputSchema": schema},
-                {"name": "read", "description": (directory / "description").read_text(), "inputSchema": schema}
-            ]}
-            if len(sys.argv) > 3:
-                result["tools"].append({"name": "ask_user", "inputSchema": schema})
-        case "tools/call":
-            name = request["params"]["name"]
-            calls += 1
-            with (directory / "calls").open("a") as log:
-                log.write(name + "\n")
-            if name == "write" and (directory / "stall-write").exists():
-                select.select([sys.stdin], [], [], 8)
-                break
-            result = {"isError": name == "write" and calls != 2, "structuredContent": {"calls": calls},
-                      "content": [{"type": "text", "text": "fictional data"}]}
-        case _:
-            raise ValueError(request)
+    if request["method"] == "initialize":
+        result = {"capabilities": {"tools": {}}}
+    elif request["method"] == "notifications/initialized":
+        continue
+    elif request["method"] == "tools/list":
+        schema = {"type": "object"}
+        result = {"tools": [
+            {"name": "write", "description": "Apply a fictional edit", "inputSchema": schema},
+            {"name": "read", "description": (directory / "description").read_text(), "inputSchema": schema}
+        ]}
+        if len(sys.argv) > 3:
+            result["tools"].append({"name": "ask_user", "inputSchema": schema})
+    elif request["method"] == "tools/call":
+        name = request["params"]["name"]
+        calls += 1
+        with (directory / "calls").open("a") as log:
+            log.write(name + "\n")
+        if name == "write" and (directory / "stall-write").exists():
+            select.select([sys.stdin], [], [], 8)
+            break
+        result = {"isError": name == "write" and calls != 2, "structuredContent": {"calls": calls},
+                  "content": [{"type": "text", "text": "fictional data"}]}
+    else:
+        raise ValueError(request)
     print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)

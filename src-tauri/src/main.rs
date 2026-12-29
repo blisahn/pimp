@@ -113,16 +113,32 @@ fn data_version(db: State<'_, Db>) -> Result<i64, Error> {
     db.with(|state, path| state.open(&db.folder, path)?.data_version())
 }
 
+#[cfg(target_os = "macos")]
+#[tauri::command(async)]
+fn open_external_url(url: String) -> Result<(), String> {
+    let parsed = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
+    if !matches!(parsed.scheme(), "https" | "http" | "mailto") {
+        return Err("Unsupported URL scheme".into());
+    }
+    pimp_chat::with_process_spawn_lock(|| {
+        tauri_plugin_opener::open_url(parsed.as_str(), None::<&str>)
+    })
+    .map_err(|e| e.to_string())
+}
+
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // Two windows could overwrite each other's edits. This plugin must come first.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
-        }))
-        .plugin(tauri_plugin_opener::init())
+        }));
+    // On macOS, open links through the command that serializes subprocess launches.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_opener::init());
+    builder
         .setup(|app| {
             let folder = app.path().app_data_dir()?;
             let db = Db {
@@ -138,6 +154,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            open_external_url,
             snapshot,
             apply,
             backup_status,

@@ -815,6 +815,7 @@ fn turkish_search_matches_across_item_types() {
     assert!(client.close_and_wait().success());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn uses_xdg_data_home_and_exits_cleanly_on_immediate_eof() {
     let dir = tempfile::tempdir().unwrap();
@@ -832,6 +833,23 @@ fn uses_xdg_data_home_and_exits_cleanly_on_immediate_eof() {
     // Closing stdin before initialize also exits cleanly with no stray stdout.
     let eof_client = McpClient::spawn(Some(&db_path), dir.path());
     assert!(eof_client.close_and_wait().success());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn uses_application_support_under_home() {
+    let f = Fixture::new();
+    let app_dir = f
+        .dir
+        .path()
+        .join("Library/Application Support/dev.amos.pimp");
+    std::fs::create_dir_all(&app_dir).unwrap();
+    std::fs::rename(&f.db_path, app_dir.join("pimp.db")).unwrap();
+    let mut client = McpClient::spawn(None, f.dir.path());
+    client.initialize("tester", None);
+    let output = client.call_ok("overview", json!({}));
+    assert_eq!(output["projects"].as_array().unwrap().len(), 2);
+    assert!(client.close_and_wait().success());
 }
 
 #[test]
@@ -999,6 +1017,7 @@ fn a_failed_daily_backup_does_not_block_mcp() {
     assert!(client.close_and_wait().success());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_relative_xdg_data_home_is_ignored() {
     let f = Fixture::new();

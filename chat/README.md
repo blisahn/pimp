@@ -1,6 +1,6 @@
 # pimp-chat
 
-Linux, blocking. Supply a stable, private (0700) working root outside repositories,
+Blocking. Supply a stable, private (0700) working root outside repositories,
 a separate storage directory, absolute paths to the database and `pimp-mcp`, and
 assistant executable names or absolute paths in `Programs`. The root must be
 reserved for chat. See ADR 0021 for why its paths matter for deletion.
@@ -67,7 +67,7 @@ files that were left out.
 
 Use `Backend::OpenAiApi` or `Backend::AnthropicApi` with the same calls. Set,
 clear, or check a credential with the backend's `set_key`, `clear_key`, and
-`key_exists` methods. These use the Linux desktop Secret Service. API status
+`key_exists` methods. These use Secret Service on Linux and the login Keychain on macOS. API status
 checks the provider's model list and distinguishes absent and rejected credentials
 from an unavailable keyring. A successful list call verifies access to that
 endpoint. It does not establish that a specific model or billable request is
@@ -99,9 +99,9 @@ with the file names.
 Ordinary tests use Python 3.11+ fixtures and local fake HTTP servers on loopback.
 The ignored `real_openai` and `real_anthropic` tests send billable requests with
 credentials already provisioned in the desktop keyring. Run either explicitly
-after authorization. The ignored `secret_service_across_processes` test writes
+after authorization. The ignored `credential_store_across_processes` test writes
 a fictional credential under a unique test service, reads it in a second process
-and removes it. It requires an unlocked desktop Secret Service.
+and removes it. It requires an unlocked system credential store.
 
 Only the ignored tests in `installed` use real programs.
 Each sends up to two turns, including an MCP overview read, and attempts cleanup.

@@ -1,4 +1,5 @@
 import { useI18n } from "@/lib/i18n";
+import { shortcut } from "@/lib/platform";
 import { SettingsProvider, useSettings } from "@/lib/settings";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { Search, pageIds, type Page } from "@/components/Search";
@@ -39,6 +40,8 @@ const pageIcons = { today: CalendarDays, projects: Folders, documents: Files, as
 
 function Shell() {
   const { t } = useI18n();
+  const menuShortcut = shortcut("b");
+  const searchShortcut = shortcut("k");
   const { snapshot: { areas, projects, tasks, today }, onShowAssistants, restoreRevision, restoring } = useApp();
   const { settings, update } = useSettings();
   const collapsed = !!settings.menuCollapsed;
@@ -167,15 +170,15 @@ function Shell() {
         <div className="brand">
           <span className="brand-mark"/><b>{t.brand}</b>
           <button ref={toggleMenu} aria-label={collapsed ? t.expandMenu : t.collapseMenu}
-            title={(collapsed ? t.expandMenu : t.collapseMenu) + " · Ctrl B"}
-            aria-expanded={!collapsed} aria-keyshortcuts="Control+b"
+            title={(collapsed ? t.expandMenu : t.collapseMenu) + " · " + menuShortcut.label}
+            aria-expanded={!collapsed} aria-keyshortcuts={menuShortcut.aria}
             onClick={e => { e.currentTarget.focus(); update({ menuCollapsed: !collapsed }); }}>
             <PanelLeft size={18}/>
           </button>
         </div>
-        <RailHint label={t.search + " · Ctrl K"}>
-          <button aria-label={t.search} aria-keyshortcuts="Control+k" onClick={() => showSearch(true)}>
-            <SearchIcon size={18}/><span>{t.search}</span><kbd>Ctrl K</kbd>
+        <RailHint label={t.search + " · " + searchShortcut.label}>
+          <button aria-label={t.search} aria-keyshortcuts={searchShortcut.aria} onClick={() => showSearch(true)}>
+            <SearchIcon size={18}/><span>{t.search}</span><kbd>{searchShortcut.label}</kbd>
           </button>
         </RailHint>
         <nav aria-label={t.mainMenu}>

@@ -7,6 +7,7 @@ import type { Attachment, ChatMessage } from "@/lib/chat";
 import type { Id, Project } from "@/lib/model";
 import { projectFieldValues } from "@/lib/fields";
 import { useI18n } from "@/lib/i18n";
+import { shortcut } from "@/lib/platform";
 import { useSettings } from "@/lib/settings";
 import { useApp, reportError } from "@/lib/state";
 import { Activity, Answer } from "./Answer";
@@ -41,6 +42,7 @@ export function Chat({ options, project, open, page, covered }: {
   const { client, snapshot, restoring, restoreRevision } = useApp();
   const { settings: { chatOpen }, update } = useSettings();
   const { t } = useI18n();
+  const chatShortcut = shortcut("j");
   const w = useWords();
   const { backend, status } = options;
   const [earlier, showEarlier] = useState(false);
@@ -224,7 +226,7 @@ export function Chat({ options, project, open, page, covered }: {
           onClick={() => showEarlier(!earlier)}><History/></Button>
       </>}
       <Button size="icon" className="chat-toggle" variant="ghost" aria-expanded={!!chatOpen}
-        aria-keyshortcuts="Control+j" title={toggleName + " · Ctrl J"} aria-label={toggleName}
+        aria-keyshortcuts={chatShortcut.aria} title={toggleName + " · " + chatShortcut.label} aria-label={toggleName}
         onClick={e => { e.currentTarget.focus(); update({ chatOpen: !chatOpen }); }}><PanelRight/></Button>
       <Button size="icon" variant="ghost" title={w("Yeni sohbet", "New chat")} aria-label={w("Yeni sohbet", "New chat")}
         disabled={!canSelect || loading} onClick={() => {

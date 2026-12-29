@@ -1,7 +1,7 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import gfm from "remark-gfm";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openExternal } from "@/lib/openExternal";
 import { Check, CircleX, LoaderCircle } from "lucide-react";
 import { notifyError } from "@/lib/i18n/notifications";
 import { useI18n } from "@/lib/i18n";
@@ -20,7 +20,7 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
   if (!href) return <>{children}</>;
   return <a href={href} title={href} onClick={e => {
     e.preventDefault();
-    openUrl(href).catch(() => notifyError(t => t.linkFailed));
+    openExternal(href).catch(() => notifyError(t => t.linkFailed));
   }} onAuxClick={e => e.preventDefault()}>{children}<bdi>{href}</bdi></a>;
 }
 
