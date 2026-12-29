@@ -10,9 +10,9 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "title": "PIMP", "width": 1280, "height": 820, "minWidth": 900, "minHeight": 600 }],
+    "windows": [{ "title": "PIMP", "width": 1280, "height": 820, "minWidth": 900, "minHeight": 600, "dragDropEnabled": false }],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
   "bundle": {

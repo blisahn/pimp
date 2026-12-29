@@ -96,7 +96,14 @@ impl<'a> Server<'a> {
     }
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {
         self.seq += 1;
-        self.write(json!({"method":method,"id":self.seq,"params":params}))?;
+        let request = json!({"method":method,"id":self.seq,"params":params});
+        if method == "turn/start" {
+            let mut line = request.to_string();
+            line.push('\n');
+            self.p.write_turn_input(line.as_bytes(), true)?;
+        } else {
+            self.write(request)?;
+        }
         loop {
             let mut v = self.next()?;
             if v["method"].is_string() {
@@ -264,6 +271,15 @@ pub(super) fn delete(programs: &Programs, id: Uuid) -> Result<()> {
 }
 
 fn coded_failure(error: &Value) -> Option<Failure> {
+    let info = &error["codexErrorInfo"];
+    if attachments::file_error(error)
+        || attachments::file_error(info)
+        || info
+            .as_object()
+            .is_some_and(|fields| fields.values().any(attachments::file_error))
+    {
+        return Some(Failure::FileRejected);
+    }
     Some(match error["codexErrorInfo"].as_str()? {
         "usageLimitExceeded" => Failure::UsageLimit,
         "rateLimitExceeded" => Failure::RateLimited,
@@ -288,7 +304,7 @@ fn failure(error: &Value) -> Failure {
     })
 }
 
-pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result<()> {
+pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, input: Vec<Value>) -> Result<()> {
     let programs = turn.programs;
     let cwd = programs.work.join(format!("codex-{}", turn.c.id));
     std::fs::DirBuilder::new()
@@ -357,7 +373,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
     }
     server.features(Some(id))?;
     server.inventory(id)?;
-    let result = run_turn(turn, &mut server, id, prompt);
+    let result = run_turn(turn, &mut server, id, input);
     if resume.is_none() && result == Err(Failure::ModelUnavailable) {
         server.p.timeout(Duration::from_secs(1));
         if server.call("thread/delete", json!({"threadId":id})).is_ok() {
@@ -367,11 +383,8 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
     result
 }
 
-fn run_turn(turn: &mut Turn, server: &mut Server, id: Uuid, prompt: &str) -> Result<()> {
-    let response = server.call(
-        "turn/start",
-        json!({"threadId":id,"input":[{"type":"text","text":prompt}]}),
-    )?;
+fn run_turn(turn: &mut Turn, server: &mut Server, id: Uuid, input: Vec<Value>) -> Result<()> {
+    let response = server.call("turn/start", json!({"threadId":id,"input":input}))?;
     let turn_id = string(&response["turn"]["id"])?;
     server.p.begin_turn(INSTALLED_IDLE);
     let mut message_start = 0;

@@ -7,6 +7,7 @@ use rustix::{
     },
 };
 use std::{
+    collections::VecDeque,
     ffi::OsStr,
     io::{BufRead, BufReader, Read, Write},
     os::unix::fs::{DirBuilderExt, PermissionsExt},
@@ -23,6 +24,8 @@ const STDERR_LIMIT: usize = 8192;
 pub(crate) struct Process<'a> {
     child: Child,
     stdout: BufReader<ChildStdout>,
+    pending: VecDeque<u8>,
+    extra_line: u64,
     stderr: Vec<u8>,
     cancel: &'a AtomicBool,
     deadline: Option<Instant>,
@@ -146,6 +149,8 @@ impl<'a> Process<'a> {
         let p = Self {
             child,
             stdout,
+            pending: VecDeque::new(),
+            extra_line: 0,
             stderr: vec![],
             cancel,
             deadline: Some(Instant::now() + Duration::from_secs(30)),
@@ -193,13 +198,45 @@ impl<'a> Process<'a> {
         refused_model(&String::from_utf8_lossy(&self.stderr))
     }
 
-    pub fn write(&mut self, mut input: &[u8]) -> Result<()> {
+    pub fn write(&mut self, input: &[u8]) -> Result<()> {
+        self.write_until(input, false)
+    }
+
+    pub fn write_turn_input(&mut self, input: &[u8], echoes_input: bool) -> Result<()> {
+        if echoes_input {
+            self.extra_line = input.len() as u64;
+        }
+        self.timeout(Duration::from_secs(30));
+        self.write_until(input, true)
+    }
+
+    fn write_until(&mut self, mut input: &[u8], reset_on_progress: bool) -> Result<()> {
         while !input.is_empty() {
             self.check()?;
             match self.child.stdin.as_mut().unwrap().write(input) {
                 Ok(0) => return Err(Failure::Program),
-                Ok(n) => input = &input[n..],
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => self.pause()?,
+                Ok(n) => {
+                    input = &input[n..];
+                    if reset_on_progress {
+                        self.timeout(Duration::from_secs(30));
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    // Some programs write startup output while reading their input.
+                    // Drain the pipe without losing any events needed by the reader.
+                    let mut buf = [0; 8192];
+                    match self.stdout.read(&mut buf) {
+                        Ok(n) if n > 0 => {
+                            if self.pending.len() as u64 + n as u64 > LINE_LIMIT + self.extra_line {
+                                return Err(Failure::Protocol);
+                            }
+                            self.pending.extend(&buf[..n]);
+                        }
+                        Ok(_) => self.pause()?,
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => self.pause()?,
+                        Err(_) => return Err(Failure::Program),
+                    }
+                }
                 Err(_) => return Err(Failure::Program),
             }
         }
@@ -231,15 +268,29 @@ impl<'a> Process<'a> {
     pub fn line(&mut self) -> Result<Option<Vec<u8>>> {
         let mut data = vec![];
         let mut exited = false;
+        let limit = LINE_LIMIT + self.extra_line;
+        Read::by_ref(&mut self.pending)
+            .take(limit + 1)
+            .read_until(b'\n', &mut data)
+            .map_err(|_| Failure::Program)?;
         loop {
             self.check()?;
-            let remaining = LINE_LIMIT + 1 - data.len() as u64;
+            if data.len() as u64 > limit {
+                return Err(Failure::Protocol);
+            }
+            if data.ends_with(b"\n") {
+                if let Some(idle) = self.idle {
+                    self.timeout(idle);
+                }
+                return Ok(Some(data));
+            }
+            let remaining = limit + 1 - data.len() as u64;
             let read = self
                 .stdout
                 .by_ref()
                 .take(remaining)
                 .read_until(b'\n', &mut data);
-            if data.len() as u64 > LINE_LIMIT {
+            if data.len() as u64 > limit {
                 return Err(Failure::Protocol);
             }
             match read {

@@ -1,12 +1,16 @@
 import type { Answers } from "./Questions";
 import { chatTransition } from "./transition";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ChatError, ChatEvent, ChatMessage, Conversation } from "@/lib/chat";
+import type { Attachment, ChatError, ChatEvent, ChatMessage, Conversation } from "@/lib/chat";
 import { useApp, reportError } from "@/lib/state";
 import { failureOf, installed, type Options } from "./options";
 import { failures, sendFailures } from "./words";
+import { useAttachmentDrafts, draftLimit, type DraftFile } from "./useAttachmentDrafts";
+import { attachmentReason } from "@/lib/attachmentFrame";
+import { tr } from "@/lib/i18n/tr";
+import { en } from "@/lib/i18n/en";
 
-type SendSource = "draft" | "card" | "retry" | "retry-refusal";
+export type SendSource = "draft" | "card" | "retry" | "retry-refusal";
 type Draft = { text: string; restored?: string };
 
 function hasRestoredText(text: string, restored: string) {
@@ -44,6 +48,7 @@ function receive(reply: ChatMessage, event: ChatEvent): ChatMessage {
 
 export function useConversation(options: Options, visible: boolean, page: boolean) {
   const { client, restoreRevision, restoring, chatWrites } = useApp();
+  const files = useAttachmentDrafts(client);
   const [draft, showDraft] = useState("");
   const drafts = useRef(new Map<string | undefined, Draft>());
   const [choice, setChoice] = useState<string>();
@@ -204,23 +209,37 @@ export function useConversation(options: Options, visible: boolean, page: boolea
 
   const deleted = useCallback((removed: string) => {
     drafts.current.delete(removed);
+    files.discardDraft(removed);
     answers.current.delete(removed);
     setUnread(prev => { const next = new Set(prev); next.delete(removed); return next; });
     if (current.current === removed) void select();
-  }, [select]);
+  }, [select, files]);
 
-  async function send(text: string, context: string | null, source?: SendSource) {
+  function filesForSend(source?: SendSource, priorFiles: Attachment[] = []) {
+    const ready = files.cards(current.current).flatMap(card => card.attachment ? [card.attachment] : []);
+    if (source === "retry") return priorFiles;
+    // Removing a rejected file from the draft also removes it from Retry.
+    if (source === "retry-refusal") return ready.filter(file => priorFiles.some(previous => previous.id === file.id));
+    if (source === "card") return [];
+    return ready;
+  }
+
+  async function send(text: string, context: string | null, source?: SendSource, priorFiles?: Attachment[]) {
     const { backend } = options;
-    if (readError || !backend || !text.trim() || prior.current || running || loading || restoring || !options.beginTurn()) return;
+    const cards = files.cards(current.current);
+    const attachments = filesForSend(source, priorFiles);
+    if (readError || !backend || (!text.trim() && !attachments.length) || prior.current || running || loading || restoring
+      || cards.some(card => !card.attachment) || draftLimit(cards) || !options.beginTurn()) return;
     chatWrites.current.pending = shown.current;
     announce("");
     setSendError(undefined);
     const model = options.model(backend) ?? null;
-    const history = [...messages, { ...message("user", text), context }];
+    const history = [...messages, { ...message("user", text), context, attachments }];
     prior.current = { messages: history };
     let accepting = true;
     let started = false;
     let turn = id;
+    if (attachments.length) files.consume(turn, attachments);
     const before = drafts.current.get(id);
     const retryRestored = source === "retry-refusal" && before?.restored === text;
     if (retryRestored) {
@@ -233,6 +252,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
       const kept = drafts.current.get(turn);
       drafts.current.delete(turn);
       if (kept) drafts.current.set(next, kept);
+      files.move(turn, next);
       turn = next;
     }
     function restoreDraft() {
@@ -246,7 +266,10 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     setMessages(history);
     setPartial(reply);
     try {
-      const conversation = await client.chatSend({ id, text, context, backend, model }, event => {
+      const request = { id, text, context, backend, model,
+        ...(attachments.length ? { attachments: attachments.map(file => file.id) } : {}),
+      };
+      const conversation = await client.chatSend(request, event => {
         if (!accepting) return;
         if (event.type === "started") {
           started = true;
@@ -266,8 +289,10 @@ export function useConversation(options: Options, visible: boolean, page: boolea
         choose(turn);
         if (!id) setChoice(undefined);
       }
-      if (conversation.messages.at(-1)?.error === "model_unavailable") {
-        if (installed(backend)) options.reloadChoices(backend);
+      const failure = conversation.messages.at(-1)?.error;
+      if (failure === "model_unavailable" || failure === "file_rejected") {
+        if (failure === "model_unavailable" && installed(backend)) options.reloadChoices(backend);
+        files.restore(turn, attachments);
         restoreDraft();
       }
       finish(turn, conversation);
@@ -279,8 +304,11 @@ export function useConversation(options: Options, visible: boolean, page: boolea
         else reportError(error);
       } else {
         const code = (error as ChatError | null)?.code;
-        setSendError((code && sendFailures[code]) || failures[failureOf(error)]);
+        const reason = attachmentReason(error);
+        setSendError(reason ? [tr.chatFiles.errors[reason], en.chatFiles.errors[reason]]
+          : (code && sendFailures[code]) || failures[failureOf(error)]);
         setMessages(messages);
+        files.restore(turn, attachments);
         if (source !== "card") restoreDraft();
       }
       finish(turn);
@@ -289,13 +317,18 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     }
   }
   function copyToNew() {
+    if (!canSelect) return;
     const existing = drafts.current.get(undefined)?.text;
-    drafts.current.set(undefined, { text: existing ? existing + "\n" + draft : draft });
+    const copied = [existing, draft].filter(Boolean).join("\n");
+    if (copied) drafts.current.set(undefined, { text: copied });
+    files.move(current.current, undefined);
     void select();
   }
 
   return { draft, setDraft, choice, setChoice, answers, readError, retryRead: () => retry(n => n + 1),
-    copyToNew, hasNewDraft: drafts.current.has(undefined), id, activeId, unread, following, partial: following ? partial : undefined,
+    fileCards: files.cards(id), addFiles: (selected: File[]) => files.add(current.current, selected),
+    removeFile: (card: DraftFile) => files.remove(current.current, card), filesForSend,
+    copyToNew, hasNewDraft: drafts.current.has(undefined) || files.cards(undefined).length > 0, id, activeId, unread, following, partial: following ? partial : undefined,
     thread, freshFrom, messages: (page || !loading) && revision === restoreRevision ? messages : [], loading, running, canSelect, select,
     send, deleted, announcement, sendError };
 }

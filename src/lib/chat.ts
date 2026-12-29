@@ -11,13 +11,29 @@ export type ChatFailure =
   | "key_rejected" | "no_credit" | "rate_limited" | "usage_limit" | "provider_unreachable"
   | "provider_overloaded" | "refused" | "answer_cut_off" | "context_window_exceeded"
   | "unknown_stop_reason" | "too_many_steps" | "keyring_unavailable" | "invalid_key"
-  | "encrypted_reasoning_rejected" | "empty_answer" | "model_unavailable" | "too_old";
+  | "encrypted_reasoning_rejected" | "empty_answer" | "model_unavailable" | "too_old" | "file_rejected";
+
+export type AttachmentKind = "image" | "pdf" | "document" | "text";
+export interface Attachment {
+  id: string;
+  name: string;
+  kind: AttachmentKind;
+  media_type: string;
+  size: number;
+  pages: number | null;
+}
+
+export type AttachmentReason =
+  | "invalid_frame" | "unsupported_type" | "invalid_document" | "too_large"
+  | "too_many_files" | "too_many_pages" | "missing" | "not_staged" | "no_preview" | "empty_message";
+export type ChatAttachmentError = { code: "chat_attachment"; reason: AttachmentReason };
 
 /** A model of an installed program: what to pass to it and what to show. */
 export interface ModelChoice { id: string; name: string }
 
 export type ChatError =
   | ApiError
+  | ChatAttachmentError
   | { code: "chat_busy" | "chat_storage" | "chat_damaged" | "chat_not_found" | "chat_worker" }
   | { code: "chat_failure"; failure: ChatFailure };
 
@@ -49,7 +65,8 @@ export interface ChatStep {
   state: "running" | "finished" | "failed";
 }
 
-export type ChatNotice = "history_shortened" | "session_lost" | "retrying" | "compacted" | "api_session_restarted";
+export type ChatNotice = "history_shortened" | "session_lost" | "retrying" | "compacted" | "api_session_restarted"
+  | "pdf_pictures_omitted";
 
 export interface Question {
   title: string;
@@ -62,6 +79,7 @@ export interface ChatMessage {
   role: "user" | "assistant";
   text: string;
   context: string | null;
+  attachments?: Attachment[];
   steps: ChatStep[];
   notes: ChatNote[];
   error: ChatFailure | null;
@@ -105,9 +123,13 @@ export interface ChatSendRequest {
   model?: string | null;
   text: string;
   context?: string | null;
+  attachments?: string[];
 }
 
 export interface ChatApi {
+  chatAttach(frame: Uint8Array): Promise<Attachment>;
+  chatAttachment(id: string): Promise<ArrayBuffer>;
+  chatDiscard(id: string): Promise<void>;
   chatStatus(backend: ChatBackend): Promise<ChatStatus>;
   chatSetKey(backend: ApiBackend, key: string): Promise<void>;
   chatClearKey(backend: ApiBackend): Promise<void>;

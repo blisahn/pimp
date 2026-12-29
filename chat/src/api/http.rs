@@ -257,6 +257,8 @@ fn classify(
     let message = error["message"].as_str().unwrap_or_default();
     let failure = match (status, code, kind) {
         (_, "model_not_found", _) => Failure::ModelUnavailable,
+        (413, _, _) => Failure::FileRejected,
+        (_, _, _) if attachments::file_error(error) => Failure::FileRejected,
         (404, _, "not_found_error")
             if provider == Provider::Anthropic && process::mentions_model(message) =>
         {
@@ -297,6 +299,29 @@ fn classify(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_rejections_need_a_code_or_status_and_do_not_restart_history() {
+        for (status, error, failure) in [
+            (413, json!({}), Failure::FileRejected),
+            (400, json!({"code":"invalid_image"}), Failure::FileRejected),
+            (
+                400,
+                json!({"type":"request_too_large"}),
+                Failure::FileRejected,
+            ),
+            (
+                400,
+                json!({"message":"This image was invalid"}),
+                Failure::Protocol,
+            ),
+        ] {
+            let error = classify(Provider::Anthropic, status, &error, Some(Duration::ZERO));
+            assert_eq!(error.failure, failure);
+            assert_eq!(error.retry, None);
+            assert_eq!(error.rejected_history, failure == Failure::Protocol);
+        }
+    }
 
     #[test]
     fn model_refusals_never_retry_or_reject_history() {

@@ -37,6 +37,9 @@ const native: Api = {
   chatRename: (id, title) => invoke("chat_rename", { id, title }),
   chatOpen: id => invoke("chat_open", { id }),
   chatDelete: id => invoke("chat_delete", { id }),
+  chatAttach: frame => invoke("chat_attach", frame),
+  chatAttachment: id => invoke("chat_attachment", { id }),
+  chatDiscard: id => invoke("chat_discard", { id }),
   chatSend: (request, onEvent) => {
     const channel = new Channel<ChatEvent>(onEvent);
     return invoke("chat_send", { request, channel });

@@ -1,9 +1,11 @@
 import { matcher } from "./text";
 import catalog from "../../chat/model-catalog.json";
 import type { Api } from "./api";
-import type { ApiBackend, ApiModels, ChatMessage, Conversation, InstalledBackend } from "./chat";
+import type { ApiBackend, ApiModels, Attachment, ChatMessage, Conversation, InstalledBackend } from "./chat";
 import { demoHistory } from "./demo";
 import type { Change } from "./model";
+import { attachmentError, attachmentLimits as limits, attachmentName, attachmentType, checkText, unpackAttachment } from "./attachmentFrame";
+import { currentMessages } from "./i18n/messages";
 
 const models = catalog as ApiModels[];
 const fragments = [
@@ -57,9 +59,47 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
   const history = new Map(demoHistory.map(change => [change.id, { ...change }]));
   let nextChange = Math.max(...history.keys()) + 1;
   const keys = new Set<ApiBackend>();
+  const files = new Map<string, { file: Attachment; preview?: Uint8Array<ArrayBuffer> }>();
+  const referenced = (id: string) => [...conversations.values()].some(chat =>
+    chat.messages.some(message => message.attachments?.some(file => file.id === id)));
   let active: { id: string; cancelled: boolean } | undefined;
 
   return {
+    chatAttach: async frame => {
+      const { header, data, pictures } = unpackAttachment(frame);
+      const type = attachmentType(data);
+      const sizeLimit = type.kind === "image" ? limits.imageBytes : type.kind === "text" ? limits.textBytes : limits.documentBytes;
+      if (data.byteLength > sizeLimit) throw attachmentError("too_large");
+      if (type.kind === "text") checkText(data);
+      if (type.kind === "pdf") {
+        const count = header.page_count ?? 0;
+        if (!Number.isInteger(count) || count < 1 || count > limits.pdfPages || pictures.length > count) {
+          throw attachmentError("too_many_pages");
+        }
+        for (const picture of pictures) {
+          if (picture.byteLength > limits.pictureBytes) throw attachmentError("too_large");
+          if (attachmentType(picture).media_type !== "image/jpeg") throw attachmentError("unsupported_type");
+        }
+      } else if (header.page_count != null || header.text != null || pictures.length) {
+        throw attachmentError("invalid_frame");
+      }
+      const file: Attachment = {
+        id: crypto.randomUUID(), name: attachmentName(header.name) || currentMessages().chatFiles.unnamed,
+        ...type, size: data.byteLength, pages: header.page_count ?? null,
+      };
+      files.set(file.id, { file, preview: (type.kind === "image" ? data : pictures[0])?.slice() });
+      return file;
+    },
+    chatAttachment: async id => {
+      const entry = files.get(id);
+      if (!entry) throw attachmentError("missing");
+      if (!entry.preview) throw attachmentError("no_preview");
+      return entry.preview.slice().buffer;
+    },
+    chatDiscard: async id => {
+      if (referenced(id)) throw attachmentError("not_staged");
+      files.delete(id);
+    },
     chatModels: async () => structuredClone(models),
     chatModelChoices: async backend => backend === "claude"
       ? ["Fable", "Opus", "Sonnet", "Haiku"].map(name => ({ id: name.toLowerCase(), name }))
@@ -84,7 +124,8 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
       return [
         ...[...conversations.values()]
           .filter(c => matches(c.title) || c.messages.some(m => matches(m.text)
-            || m.questions.some(q => matches(q.title) || q.options.some(matches))))
+            || m.questions.some(q => matches(q.title) || q.options.some(matches))
+            || m.attachments?.some(file => matches(file.name))))
           .sort((a, b) => b.updated - a.updated)
           .map(({ id, title, created, updated, messages }) => ({ type: "summary" as const, id, title, created, updated,
             project: messages[0]?.context ?? null, unanswered: !!messages.at(-1)?.questions.length })),
@@ -98,17 +139,29 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
     },
     chatDelete: async id => {
       if (active) throw { code: "chat_busy" };
+      const attachments = conversations.get(id)?.messages.flatMap(message => message.attachments ?? []) ?? [];
       if (!conversations.delete(id)) throw { code: "chat_not_found" };
+      for (const file of attachments) if (!referenced(file.id)) files.delete(file.id);
       return { remaining_programs: options.remaining ?? [] };
     },
     chatSend: async (request, onEvent) => {
       if (active) throw { code: "chat_busy" };
       const prior = request.id ? conversations.get(request.id) : undefined;
       if (request.id && !prior) throw { code: "chat_not_found" };
+      const ids = request.attachments ?? [];
+      if (ids.length > limits.files) throw attachmentError("too_many_files");
+      const attachments = [...new Set(ids)].map(id => {
+        const entry = files.get(id);
+        if (!entry) throw attachmentError("missing");
+        return entry.file;
+      });
+      if (attachments.reduce((sum, file) => sum + file.size, 0) > limits.messageBytes) throw attachmentError("too_large");
+      if (attachments.reduce((sum, file) => sum + (file.pages ?? 0), 0) > limits.messagePages) throw attachmentError("too_many_pages");
+      if (!attachments.length && !request.text.trim()) throw attachmentError("empty_message");
       const now = Date.now();
       const conversation: Conversation = prior ?? {
         id: crypto.randomUUID(),
-        title: request.text.trim().slice(0, 64),
+        title: request.text.trim().slice(0, 64) || attachments[0]!.name,
         created: now,
         updated: now,
         messages: [],
@@ -123,7 +176,9 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
         error: "interrupted",
       };
       const continuing = conversation.messages.at(-1)?.questions.length;
-      conversation.messages.push(message("user", request.text, request.context ?? null), answer);
+      const user = message("user", request.text, request.context ?? null);
+      if (attachments.length) user.attachments = attachments;
+      conversation.messages.push(user, answer);
       conversation.updated = now;
       conversations.set(conversation.id, conversation);
       const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));

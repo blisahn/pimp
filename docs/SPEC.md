@@ -81,6 +81,11 @@ Search, area management and settings remain available at either width (ADR 0029)
    first, or one of its models. An API shares this choice with Settings. A change applies to the next
    message of the same conversation and waits while a reply runs. A refused model returns the message
    to the draft, and a model that is gone falls back to the default with a note (ADR 0031).
+   Pick, drop or paste images, PDFs, Word documents and plain text into a message. A message can contain
+   files alone. Images are redrawn to remove camera metadata. Word files are shared as text, and Codex
+   receives PDF text and pictures of the first pages. File names are searchable. Files stay privately
+   with the conversation until it is deleted. Rejected files return to the draft with the message.
+   An API bills for files again when they are replayed (ADR 0033).
    Ctrl+J toggles the panel and Escape collapses it to a strip with new chat and reply indicators.
    The app remembers the panel state. Collapse preserves drafts, choices and scroll position.
    Below 840 px the expanded panel covers the page (ADR 0026).

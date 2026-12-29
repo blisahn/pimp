@@ -1,5 +1,7 @@
 import { useSettings } from "@/lib/settings";
 import type { ChatFailure, ChatNotice, ChatStep } from "@/lib/chat";
+import { tr } from "@/lib/i18n/tr";
+import { en } from "@/lib/i18n/en";
 
 export { backendNames as names } from "@/lib/chat";
 
@@ -33,6 +35,7 @@ export const failures: Record<ChatFailure, Pair> = {
   encrypted_reasoning_rejected: ["Önceki oturum kabul edilmedi. Yeni sohbet başlat.", "Previous session rejected. Start a new chat."],
   empty_answer: ["Yanıt boş geldi. Tekrar dene.", "Empty answer. Try again."],
   model_unavailable: ["Bu model kullanılamıyor. Başka bir model seç.", "This model is not available. Choose another one."],
+  file_rejected: [tr.chatFiles.rejected, en.chatFiles.rejected],
 };
 export const sendFailures: Partial<Record<string, Pair>> = {
   chat_busy: ["Başka bir yanıt bekleniyor.", "Another reply is pending."],
@@ -46,6 +49,7 @@ export const notices: Record<ChatNotice, Pair> = {
   retrying: ["Tekrar deniyor.", "Retrying."],
   compacted: ["Eski mesajlar özetlendi.", "Older messages summarized."],
   api_session_restarted: ["API oturumu yeniden başladı.", "API session restarted."],
+  pdf_pictures_omitted: [tr.chatFiles.omitted, en.chatFiles.omitted],
 };
 
 type Labels = [Pair, Pair, Pair];

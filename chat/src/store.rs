@@ -108,6 +108,7 @@ struct CachedSummary {
 pub struct Conversations {
     pub(crate) folder: PathBuf,
     pub programs: Programs,
+    pub(crate) files: attachments::Files,
 }
 
 fn now() -> u64 {
@@ -128,7 +129,7 @@ pub(crate) fn private(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) struct Lock(File);
+pub(crate) struct Lock(pub(crate) File);
 
 impl Drop for Lock {
     fn drop(&mut self) {
@@ -144,9 +145,17 @@ impl Conversations {
             .mode(0o700)
             .create(&folder)?;
         private(folder.as_ref())?;
+        let folder = folder.as_ref().canonicalize()?;
+        let files = attachments::Files::new(
+            folder
+                .parent()
+                .ok_or(io::ErrorKind::InvalidInput)?
+                .join("files"),
+        )?;
         Ok(Self {
-            folder: folder.as_ref().canonicalize()?,
+            folder,
             programs,
+            files,
         })
     }
 
@@ -213,7 +222,15 @@ impl Conversations {
         if !fs::symlink_metadata(&path)?.is_file() {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let file = File::open(&path)?;
+        let file = File::options()
+            .read(true)
+            .custom_flags(
+                (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32,
+            )
+            .open(&path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         let snapshot = Snapshot::new(path, Some(&file.metadata()?));
         let mut json = serde_json::Deserializer::from_reader(BufReader::new(file));
         let mut c =
@@ -279,6 +296,7 @@ impl Conversations {
                     || m.questions
                         .iter()
                         .any(|q| matches(&q.title) || q.options.iter().any(|o| matches(o)))
+                    || m.attachments.iter().any(|file| matches(&file.name))
             })
         {
             return Ok(None);
@@ -350,6 +368,35 @@ impl Conversations {
         Ok(entries)
     }
 
+    // Hold the file lock while deciding whether a file can be removed.
+    // A damaged snapshot might contain a reference we cannot read.
+    pub(crate) fn referenced(&self) -> io::Result<Option<HashSet<Uuid>>> {
+        let mut used = HashSet::new();
+        for item in fs::read_dir(&self.folder)? {
+            let path = item?.path();
+            if path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            let Some(id) = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .filter(|&id| self.path(id) == path)
+            else {
+                return Ok(None);
+            };
+            let Ok((c, _)) = self.load(id) else {
+                return Ok(None);
+            };
+            used.extend(
+                c.messages
+                    .into_iter()
+                    .flat_map(|m| m.attachments.into_iter().map(|file| file.id)),
+            );
+        }
+        Ok(Some(used))
+    }
+
     /// Returns backends whose local session cleanup could not be confirmed.
     pub fn delete(&self, id: Uuid) -> io::Result<Vec<Backend>> {
         let _lock = self.lock()?;
@@ -364,6 +411,7 @@ impl Conversations {
                 left.push(Backend::Codex);
             }
         }
+        let _files = self.files.lock()?;
         let _summaries = self.lock_summaries()?;
         snapshot.check()?;
         if let Err(error) = fs::remove_file(self.path(id).with_extension("summary"))
@@ -372,6 +420,18 @@ impl Conversations {
             return Err(error);
         }
         fs::remove_file(self.path(id))?;
+        let files: HashSet<_> = c
+            .messages
+            .into_iter()
+            .flat_map(|m| m.attachments.into_iter().map(|file| file.id))
+            .collect();
+        if !files.is_empty()
+            && let Some(used) = self.referenced()?
+        {
+            for file in files.difference(&used) {
+                self.files.remove(*file)?;
+            }
+        }
         Ok(left)
     }
 }

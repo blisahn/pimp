@@ -1,9 +1,9 @@
 import { useCallback, useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Folder, History, LoaderCircle, PanelRight, Plus, Square, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Folder, History, LoaderCircle, PanelRight, Paperclip, Plus, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { labelColor } from "@/components/common";
-import type { ChatMessage } from "@/lib/chat";
+import type { Attachment, ChatMessage } from "@/lib/chat";
 import type { Id, Project } from "@/lib/model";
 import { projectFieldValues } from "@/lib/fields";
 import { useI18n } from "@/lib/i18n";
@@ -16,7 +16,10 @@ import { Earlier } from "./Earlier";
 import { ModelSelect } from "./ModelSelect";
 import { names, useWords } from "./words";
 import { backends, ready, type Options } from "./options";
-import { useConversation } from "./useConversation";
+import { useConversation, type SendSource } from "./useConversation";
+import { DraftAttachments, SentAttachments } from "./AttachmentCards";
+import { draftLimit } from "./useAttachmentDrafts";
+import { carriesFiles } from "@/lib/attachmentFrame";
 import "./chat.css";
 
 function Reply({ item, active, fresh, configure, retry, open, latest = false, send, initial, remember }: {
@@ -44,7 +47,8 @@ export function Chat({ options, project, open, page, covered }: {
   const visible = page || !!chatOpen;
   const history = earlier && !page;
   const { draft, setDraft, thread, freshFrom, messages, partial, id, running, following, activeId, unread, loading,
-    choice, setChoice, answers, readError, retryRead, copyToNew, hasNewDraft, canSelect, send, select, deleted, announcement, sendError } = useConversation(options, visible && !history && !covered, page);
+    choice, setChoice, answers, readError, retryRead, copyToNew, hasNewDraft, canSelect, send, select, deleted, announcement, sendError,
+    fileCards, addFiles, removeFile, filesForSend } = useConversation(options, visible && !history && !covered, page);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     if (!loading) { setSlow(false); return; }
@@ -52,6 +56,9 @@ export function Chat({ options, project, open, page, covered }: {
     return () => clearTimeout(timer);
   }, [loading]);
   const input = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const dragDepth = useRef(0);
+  const [dropHint, showDropHint] = useState(false);
   const choose = useCallback((next?: string) => {
     void select(next);
     showEarlier(false);
@@ -68,6 +75,12 @@ export function Chat({ options, project, open, page, covered }: {
   const area = snapshot.areas.find(a => a.id === context?.area_id);
   const readOnly = running && !following;
   const busy = !!readError || running || loading || restoring || options.undoing;
+  const editableFiles = visible && !history && !covered && !loading && !restoring && !readOnly && !readError;
+  const fileLimit = draftLimit(fileCards);
+  const filesWaiting = !!fileLimit || fileCards.some(card => !card.attachment);
+  const busySending = busy || filesWaiting;
+  const hasFiles = fileCards.some(card => card.attachment);
+  const hasStoredFiles = messages.some(message => !!message.attachments?.length);
   const changingKey = backend && options.saving[backend];
   const checking = backends.some(b => !status[b]);
   const configure = () => options.configure(backend);
@@ -76,6 +89,20 @@ export function Chat({ options, project, open, page, covered }: {
   };
 
   useEffect(() => { if (page) showEarlier(false); }, [page]);
+  useEffect(() => {
+    const reset = () => { dragDepth.current = 0; showDropHint(false); };
+    window.addEventListener("drop", reset, true);
+    window.addEventListener("dragend", reset);
+    window.addEventListener("blur", reset);
+    return () => {
+      window.removeEventListener("drop", reset, true);
+      window.removeEventListener("dragend", reset);
+      window.removeEventListener("blur", reset);
+    };
+  }, []);
+  useEffect(() => {
+    if (!editableFiles) { dragDepth.current = 0; showDropHint(false); }
+  }, [editableFiles]);
   useEffect(() => remove(false), [project?.id, restoreRevision]);
   useLayoutEffect(() => {
     if (!visible) return;
@@ -112,14 +139,14 @@ export function Chat({ options, project, open, page, covered }: {
     if (!away && !(id && positions.current.has(id))) end();
   }, [messages, partial, away, id]);
 
-  function submit(text: string, name = context?.name ?? null, source?: "draft" | "card" | "retry" | "retry-refusal") {
-    if (busy || changingKey || !text.trim()) return;
+  function submit(text: string, name = context?.name ?? null, source?: SendSource, priorFiles?: Attachment[]) {
+    if (busySending || changingKey || (!text.trim() && !filesForSend(source, priorFiles).length)) return;
     // An unfinished check must not hold back a known choice; the turn reports a problem itself.
     if (!backend && checking) return;
     if (!backend || (status[backend] && !ready(status[backend]))) return configure();
     if (id) positions.current.delete(id);
     setAway(false);
-    void send(text, name, source);
+    void send(text, name, source, priorFiles);
     input.current?.focus();
   }
 
@@ -129,19 +156,21 @@ export function Chat({ options, project, open, page, covered }: {
     const key = index;
     const saved = id && item.questions.length ? answers.current.get(id) : undefined;
     const fresh = freshFrom !== undefined && index >= freshFrom;
+    const retrySource = item.error === "model_unavailable" || item.error === "file_rejected" ? "retry-refusal" : "retry";
     return item.role === "user" ? <div key={key} data-fresh={fresh} className="max-w-[88%] justify-self-end">
       {item.context && <small className="mb-1 block text-right">{item.context}</small>}
-      <p className="rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap">{previous?.questions.length && item.text.startsWith("> ")
+      {!!item.attachments?.length && <SentAttachments files={item.attachments} visible={visible && !history && !covered}/>}
+      {item.text && <p className="rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap">{previous?.questions.length && item.text.startsWith("> ")
         ? item.text.split("\n").map((line, i) => <span key={i} className={line.startsWith("> ") ? "chat-question-quote text-muted-foreground" : undefined}>{i > 0 && "\n"}{line}</span>)
-        : item.text}</p>
+        : item.text}</p>}
     </div> : <Reply key={key} fresh={fresh} item={item} active={false} configure={() => options.configure(item.backend ?? backend)} open={open}
       latest={index === messages.length - 1}
       initial={saved?.index === index ? saved.values : undefined}
       remember={id && item.questions.length ? values => answers.current.set(id, { index, values }) : undefined}
-      send={!busy && !changingKey && index === messages.length - 1 ? text => submit(text, context?.name ?? null, "card") : undefined}
-      retry={!busy && !changingKey && previous ? () => submit(previous.text, previous.context,
-        item.error === "model_unavailable" ? "retry-refusal" : "retry") : undefined}/>;
-  }), [messages, busy, changingKey, options, open, freshFrom, context, id, answers]);
+      send={!busySending && !changingKey && index === messages.length - 1 ? text => submit(text, context?.name ?? null, "card") : undefined}
+      retry={!busySending && !changingKey && previous && (previous.text.trim() || filesForSend(retrySource, previous.attachments).length)
+        ? () => submit(previous.text, previous.context, retrySource, previous.attachments) : undefined}/>;
+  }), [messages, busySending, changingKey, options, open, freshFrom, context, id, answers, fileCards, visible, history, covered]);
 
   const suggestions = context ? [
     w("Son tarihi resmi sayfadan kontrol et", "Check the deadline on the official page"),
@@ -159,7 +188,34 @@ export function Chat({ options, project, open, page, covered }: {
   const dot = running ? w("Yanıtlıyor", "Answering") : unread.size ? w("Yeni yanıt", "New answer") : undefined;
 
   return <section className={page ? "chat chat-page" : "chat chat-panel"} role={page ? "main" : "complementary"}
-    aria-label={title} inert={covered}>
+    aria-label={title} inert={covered}
+    onDragEnter={event => {
+      if (!editableFiles || !carriesFiles(event.dataTransfer)) return;
+      dragDepth.current++;
+      showDropHint(true);
+    }}
+    onDragLeave={() => {
+      if (dragDepth.current > 0 && --dragDepth.current === 0) showDropHint(false);
+    }}
+    onDragOver={event => {
+      if (editableFiles && carriesFiles(event.dataTransfer)) event.dataTransfer.dropEffect = "copy";
+    }}
+    onDrop={event => {
+      if (!editableFiles || !carriesFiles(event.dataTransfer)) return;
+      addFiles(Array.from(event.dataTransfer.files));
+    }}
+    onPaste={event => {
+      if (!editableFiles) return;
+      let files = Array.from(event.clipboardData.files ?? []).filter(file => file.type.startsWith("image/"));
+      if (!files.length) files = Array.from(event.clipboardData.items ?? []).flatMap(item => {
+        const file = item.kind === "file" && item.type.startsWith("image/") ? item.getAsFile() : null;
+        return file ? [file] : [];
+      });
+      if (!files.length) return;
+      event.preventDefault();
+      addFiles(files);
+    }}>
+    {editableFiles && dropHint && <div className="chat-file-drop" role="status">{t.chatFiles.drop}</div>}
     {!page && <header className="chat-header">
       {chatOpen && <>
         <strong className="mr-auto truncate">{history ? past : title}</strong>
@@ -214,7 +270,7 @@ export function Chat({ options, project, open, page, covered }: {
           {readError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
             <span>{readError === "missing" ? w("Sohbet bulunamadı.", "Chat not found.") : w("Sohbet okunamadı.", "Could not read chat.")}</span>
             <Button size="sm" variant="outline" disabled={loading || restoring} onClick={retryRead}>{t.retry}</Button>
-            {readError === "missing" && draft.trim() && <Button size="sm" variant="outline" disabled={loading || restoring || running}
+            {readError === "missing" && (draft.trim() || fileCards.length > 0) && <Button size="sm" variant="outline" disabled={loading || restoring || running}
               onClick={copyToNew}>{hasNewDraft ? w("Yeni sohbet taslağına ekle", "Append to new chat draft")
                 : w("Taslağı yeni sohbete kopyala", "Copy draft to new chat")}</Button>}
           </div>}
@@ -239,6 +295,17 @@ export function Chat({ options, project, open, page, covered }: {
             <i className="size-2 shrink-0 rounded-full" style={{ background: labelColor(area && projectFieldValues(area, context).colorLabel) }}/>
             <span className="truncate">{context.name}</span><X size={14}/>
           </button>}
+          {!!fileCards.length && <DraftAttachments cards={fileCards} visible={visible && !history && !covered}
+            remove={card => { removeFile(card); input.current?.focus({ preventScroll: true }); }}/>}
+          {fileLimit && <small role="alert">{t.chatFiles.errors[fileLimit]}</small>}
+          {backend?.endsWith("_api") && (hasFiles || hasStoredFiles) && <small>{t.chatFiles.apiBilling}</small>}
+          {backend === "codex" && fileCards.reduce((count, card) => count + (card.attachment?.pages ?? 0), 0) > 20
+            && <small>{t.chatFiles.codexPages}</small>}
+          <input type="file" ref={picker} multiple hidden aria-label={t.chatFiles.add}
+            onChange={event => {
+              if (editableFiles) addFiles(Array.from(event.currentTarget.files ?? []));
+              event.currentTarget.value = "";
+            }}/>
           <textarea ref={input} readOnly={readOnly || loading} aria-label={prompt} placeholder={prompt} rows={1} value={draft}
             className="max-h-28 min-h-6 w-full resize-none" onChange={e => setDraft(e.target.value)}
             onKeyDown={e => {
@@ -248,6 +315,8 @@ export function Chat({ options, project, open, page, covered }: {
               }
             }}/>
           <div className="flex items-center gap-2">
+            <Button type="button" size="icon-sm" variant="ghost" disabled={!editableFiles} aria-label={t.chatFiles.add}
+              title={t.chatFiles.add} onClick={() => picker.current?.click()}><Paperclip/></Button>
             {/* Long names move the model list to its own line instead of cutting both. */}
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
               <Select value={backend ?? ""} onValueChange={value => {
@@ -270,7 +339,7 @@ export function Chat({ options, project, open, page, covered }: {
               {changingKey || (checking && !(backend && ready(status[backend]))) ? <small>{w("Kontrol ediliyor…", "Checking…")}</small> :
                 (!backend || !ready(status[backend])) && <Button size="sm" variant="ghost" onClick={configure}>{t.settings}</Button>}
             </div>
-            <Button size="icon" className="rounded-full" disabled={!following && (busy || changingKey || !draft.trim())}
+            <Button size="icon" className="rounded-full" disabled={!following && (busySending || changingKey || (!draft.trim() && !hasFiles))}
               aria-label={following ? w("Durdur", "Stop") : w("Gönder", "Send")}
               onClick={() => following ? client.chatCancel().catch(reportError) : submit(draft, context?.name ?? null, "draft")}>
               {following ? <Square fill="currentColor"/> : <ArrowUp/>}

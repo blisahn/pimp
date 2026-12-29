@@ -33,6 +33,36 @@ not measure the model's token window. Installed programs do not retry a turn
 after it starts. Each backend receives the local date and open project as part of
 the current user message.
 
+## Attachments
+
+Stage each file with `Conversations::attach` before sending. The binary frame
+contains a 4-byte little-endian JSON header length, the UTF-8 header, the file
+bytes, then the JPEG page pictures. The header has `name`, `size`, optional
+`page_count` and `text`, and `pages` with each picture's byte length. The
+web view supplies redrawn images and PDF text, page count and pictures. Rust
+recognizes the file content and bounds the claimed PDF data without parsing the PDF.
+Word extraction reads only `word/document.xml` and rejects DTDs.
+
+Pass the staged IDs to `send` or `send_turn`. Each message may contain 10 files,
+20 MB and 100 PDF pages. An image can be up to 3.5 MB, a PDF up to 10 MB and 50 pages,
+a Word document up to 10 MB and a UTF-8 text file up to 1 MB. A PDF can carry up to
+20 JPEGs of 1 MB each. Extracted text has a limit of 200,000 characters.
+The staged IDs become part of the saved user message before a provider starts.
+A provider rejection returns a saved reply with `FileRejected`. The same IDs are
+available for a retry.
+
+The UUID directories live under `files` beside `conversations`. They are
+outside database backups. A separate store lock protects attachment ownership
+while allowing staging during a reply. Startup removes unreferenced copies older
+than 24 hours. A damaged conversation prevents automatic attachment deletion.
+Discard removes staged files. Deleting a conversation removes its files when
+no other conversation refers to them.
+
+Installed Claude Code takes images and PDFs through stream JSON. Codex takes
+images as data URLs. It gets PDF text and up to 20 page pictures across the whole
+message. Quoted history can include earlier files within the limits and names
+files that were left out.
+
 ## Direct API backends
 
 Use `Backend::OpenAiApi` or `Backend::AnthropicApi` with the same calls. Set,
@@ -58,6 +88,11 @@ and [Anthropic data retention](https://platform.claude.com/docs/en/manage-claude
 
 Both providers use raw JSON over HTTP, so that one loop serves both and blocks are
 sent back exactly as received, including unfamiliar types.
+Attachment references in user messages are expanded only when building a request.
+When replay would exceed 30 MB of files or 100 PDF pages, the session starts over
+from quoted history. It includes the new files and uses at most half the remaining
+byte and page budgets for earlier files, newest first. Missing copies become notes
+with the file names.
 
 ## Tests
 

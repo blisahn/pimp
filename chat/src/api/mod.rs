@@ -13,6 +13,7 @@ use stream::{Call, Next, Reply, Stream};
 const REQUEST_LIMIT: usize = 30;
 const JSON_DEPTH: usize = 64;
 const INTERRUPTED: &str = "interrupted, outcome unknown, read the data again";
+const ATTACHMENT_REF: &str = "pimp_attachment";
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Provider {
@@ -21,6 +22,13 @@ pub(super) enum Provider {
 }
 
 impl Provider {
+    fn wire(self) -> Wire {
+        match self {
+            Self::OpenAi => Wire::OpenAi,
+            Self::Anthropic => Wire::Anthropic,
+        }
+    }
+
     pub fn from_backend(backend: Backend) -> Option<Self> {
         match backend {
             Backend::OpenAiApi => Some(Self::OpenAi),
@@ -111,6 +119,13 @@ impl Session {
                         .get(index)
                         .is_some_and(|item| item["content"].is_array())
             })
+            && Self::referenced_files(&self.items).all(|reference| {
+                uuid(&reference["id"]).is_ok_and(|id| {
+                    messages
+                        .iter()
+                        .any(|message| message.attachments.iter().any(|file| file.id == id))
+                })
+            })
     }
 
     fn request(&self) -> Value {
@@ -139,6 +154,63 @@ impl Session {
                 "context_management": {"edits":[{"type":"compact_20260112"}]}
             }),
         }
+    }
+
+    fn referenced_files(items: &[Value]) -> impl Iterator<Item = &Value> {
+        items
+            .iter()
+            .filter(|item| item["role"] == "user")
+            .filter_map(|item| item["content"].as_array())
+            .flatten()
+            .filter(|item| item["type"] == ATTACHMENT_REF)
+    }
+
+    fn file_budget(&self, files: &HashMap<Uuid, &Attachment>) -> Result<Budget> {
+        let mut budget = Budget::API;
+        for reference in Self::referenced_files(&self.items) {
+            let file = files
+                .get(&uuid(&reference["id"])?)
+                .ok_or(Failure::Protocol)?;
+            budget.take(file).map_err(|_| Failure::FileRejected)?;
+        }
+        Ok(budget)
+    }
+
+    fn request_with_files(&self, turn: &Turn<'_>) -> Result<Value> {
+        let files = attachment_index(turn.c);
+        self.file_budget(&files)?;
+        let mut body = self.request();
+        let field = if self.provider == Provider::OpenAi {
+            "input"
+        } else {
+            "messages"
+        };
+        let wire = self.provider.wire();
+        for item in body[field].as_array_mut().unwrap() {
+            if item["role"] != "user" {
+                continue;
+            }
+            let Some(content) = item["content"].as_array_mut() else {
+                continue;
+            };
+            if !content.iter().any(|block| block["type"] == ATTACHMENT_REF) {
+                continue;
+            }
+            let mut expanded = vec![];
+            for block in std::mem::take(content) {
+                if turn.cancel.load(Ordering::Relaxed) {
+                    return Err(Failure::Cancelled);
+                }
+                if block["type"] == ATTACHMENT_REF {
+                    let file = files.get(&uuid(&block["id"])?).ok_or(Failure::Protocol)?;
+                    expanded.extend(turn.files.blocks(file, wire, &mut 0));
+                } else {
+                    expanded.push(block);
+                }
+            }
+            *content = expanded;
+        }
+        Ok(body)
     }
 
     fn add_result(&mut self, value: Value) {
@@ -233,6 +305,14 @@ impl Session {
     }
 }
 
+fn attachment_index(c: &Conversation) -> HashMap<Uuid, &Attachment> {
+    c.messages
+        .iter()
+        .flat_map(|m| &m.attachments)
+        .map(|file| (file.id, file))
+        .collect()
+}
+
 pub(super) fn status(provider: Provider, cancel: &AtomicBool) -> Result<Status> {
     if cancel.load(Ordering::Relaxed) {
         return Err(Failure::Cancelled);
@@ -245,6 +325,7 @@ pub(super) fn status(provider: Provider, cancel: &AtomicBool) -> Result<Status> 
         match http.open(None, cancel) {
             Ok(_) => return Ok(Status::ApiReady),
             Err(e) if e.failure == Failure::KeyRejected => return Ok(Status::KeyRejected),
+            Err(e) if e.failure == Failure::FileRejected => return Err(Failure::Protocol),
             Err(e) => match e.retry {
                 Some(delay) if attempt < 2 => http.delay(backoff(delay, attempt), cancel)?,
                 _ => return Err(e.failure),
@@ -362,7 +443,7 @@ fn prepare(
 ) -> Result<bool> {
     let past = turn.c.messages.len() - 2;
     let mut notice = false;
-    let resume = !restart
+    let mut resume = !restart
         && turn.c.api.as_ref().is_some_and(|session| {
             let same_backend = turn.c.messages[session.seen..past]
                 .iter()
@@ -374,7 +455,43 @@ fn prepare(
             same_backend && session.provider == provider && same_config
         });
 
+    let mut history_budget = None;
+    if resume {
+        let session = turn.c.api.as_ref().unwrap();
+        let files = attachment_index(turn.c);
+        let allowed = session.file_budget(&files).and_then(|mut budget| {
+            for file in turn.current_files() {
+                budget.take(file).map_err(|_| Failure::FileRejected)?;
+            }
+            Ok(())
+        });
+        match allowed {
+            Ok(_)
+                if turn.c.messages[session.seen..past]
+                    .iter()
+                    .any(|m| !m.attachments.is_empty()) =>
+            {
+                resume = false;
+                notice = true;
+            }
+            Ok(_) => {}
+            Err(Failure::FileRejected) => {
+                resume = false;
+                notice = true;
+                let mut remaining = Budget::API;
+                for file in turn.current_files() {
+                    remaining.take(file).map_err(|_| Failure::FileRejected)?;
+                }
+                remaining.bytes /= 2;
+                remaining.pages /= 2;
+                history_budget = Some(remaining);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    let (files, omitted) = turn.message_files(!resume, history_budget)?;
     let mut prompt = turn.prompt(!resume);
+    prompt.push_str(&omitted);
     if resume {
         let session = turn.c.api.as_mut().unwrap();
         let previous = &turn.c.messages[session.seen - 1];
@@ -418,24 +535,30 @@ fn prepare(
 
     let seen = turn.c.messages.len();
     let session = turn.c.api.as_mut().unwrap();
+    let references = files
+        .iter()
+        .map(|file| json!({"type":ATTACHMENT_REF,"id":file.id}));
     // A question ends on tool results. Keep Anthropic's results and the next
     // user text in one user message, with all results before the text.
     if let Some(index) = session.results
         && !turn.c.messages[session.seen - 1].questions.is_empty()
     {
-        session.items[index]["content"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"type":"text","text":prompt}));
-    } else {
+        let content = session.items[index]["content"].as_array_mut().unwrap();
+        content.extend(references);
+        content.push(provider.wire().text(prompt));
+    } else if files.is_empty() {
         session.items.push(json!({"role":"user","content":prompt}));
+    } else {
+        let mut content: Vec<_> = references.collect();
+        content.push(provider.wire().text(prompt));
+        session.items.push(json!({"role":"user","content":content}));
     }
     session.seen = seen;
     session.visible = 0;
     session.results = None;
     turn.save()?;
     if restart || notice {
-        (turn.on_event)(Event::Notice(Notice::ApiSessionRestarted));
+        turn.notice(Notice::ApiSessionRestarted);
     }
     Ok(resume)
 }
@@ -449,7 +572,7 @@ fn request(
     turn: &mut Turn<'_>,
     remaining: &mut usize,
 ) -> std::result::Result<Reply, RequestError> {
-    let body = turn.c.api.as_ref().unwrap().request();
+    let body = turn.c.api.as_ref().unwrap().request_with_files(turn)?;
     for attempt in 0.. {
         if *remaining == 0 {
             return Err(Failure::TooManySteps.into());
@@ -478,6 +601,9 @@ fn checkpoint(
     reply: &mut Reply,
     earlier_items: &mut bool,
 ) -> Result<Next> {
+    if Session::referenced_files(&reply.items).next().is_some() {
+        return Err(Failure::Protocol);
+    }
     let correction = if let Some(display) = &reply.display {
         let text = &mut turn.answer().text;
         let separator = if start > 0 && !display.is_empty() {

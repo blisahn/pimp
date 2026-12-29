@@ -83,6 +83,9 @@ fn refused(result: &Value) -> bool {
 }
 
 fn coded_failure(error: &Value) -> Option<Failure> {
+    if attachments::file_error(error) {
+        return Some(Failure::FileRejected);
+    }
     Some(match error.as_str()? {
         "rate_limit" | "billing_error" => Failure::UsageLimit,
         "overloaded" | "server_error" => Failure::ProviderOverloaded,
@@ -90,6 +93,11 @@ fn coded_failure(error: &Value) -> Option<Failure> {
         "model_not_found" => Failure::ModelUnavailable,
         _ => return None,
     })
+}
+
+fn event_failure(event: &Value) -> Option<Failure> {
+    coded_failure(&event["error"])
+        .or_else(|| attachments::file_error(event).then_some(Failure::FileRejected))
 }
 
 fn validate(init: &Value) -> Result<()> {
@@ -115,7 +123,7 @@ fn billed_to_plan(init: &Value) -> Result<()> {
     }
 }
 
-pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result<()> {
+pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, input: Vec<Value>) -> Result<()> {
     let programs = turn.programs;
     let dir = directory(programs, turn.c.id)?;
     if let Some(saved) = &turn.c.claude_dir {
@@ -158,6 +166,8 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
         "dontAsk",
         "--output-format",
         "stream-json",
+        "--input-format",
+        "stream-json",
         "--include-partial-messages",
         "--verbose",
         "--settings",
@@ -178,10 +188,17 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
         cmd.arg("--resume").arg(id.to_string());
     }
     let mut p = Process::spawn(&mut cmd, turn.cancel)?;
-    match p.write(prompt.as_bytes()) {
-        Err(Failure::Program) if p.refused_model() => return Err(Failure::ModelUnavailable),
-        result => result?,
-    }
+    let mut line = json!({"type":"user","message":{"role":"user","content":input},
+        "parent_tool_use_id":null,"session_id":""})
+    .to_string();
+    line.push('\n');
+    let written = match p.write_turn_input(line.as_bytes(), false) {
+        Err(Failure::Program) => false, // An early refusal can be waiting on stdout.
+        result => {
+            result?;
+            true
+        }
+    };
     p.close_input();
     let init = match p.json() {
         Err(Failure::Program) if resume.is_some() && p.missing_session() => {
@@ -190,7 +207,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
         // The program may turn the model down before it starts the session.
         Err(Failure::Program) if p.refused_model() => return Err(Failure::ModelUnavailable),
         Ok(v) if v["type"] == "result" && v["is_error"] == true => {
-            if let Some(failure) = coded_failure(&v["error"]) {
+            if let Some(failure) = event_failure(&v) {
                 return Err(failure);
             }
             if resume.is_some()
@@ -208,6 +225,9 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
     };
     validate(&init)?;
     billed_to_plan(&init)?;
+    if !written {
+        return Err(Failure::Program);
+    }
     turn.answered_by(&init["model"]);
     turn.session(uuid(&init["session_id"])?, resume)?;
     p.begin_turn(INSTALLED_IDLE);
@@ -271,7 +291,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
                 if v["error"].is_null() {
                     turn.answered_by(&v["message"]["model"]);
                 }
-                failure = coded_failure(&v["error"]).unwrap_or_else(|| {
+                failure = event_failure(&v).unwrap_or_else(|| {
                     if v["error"].is_string()
                         && process::refused_model(&v["message"]["content"].to_string())
                     {
@@ -306,7 +326,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, prompt: &str) -> Result
             }
             "result" => {
                 if v["is_error"] == true || v["subtype"] != "success" {
-                    if let Some(known) = coded_failure(&v["error"]) {
+                    if let Some(known) = event_failure(&v) {
                         return Err(known);
                     }
                     if failure == Failure::Program && refused(&v) {

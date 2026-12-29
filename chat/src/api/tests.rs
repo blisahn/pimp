@@ -209,6 +209,7 @@ fn send(
         model,
         "Fictional question",
         Some("Orchid"),
+        &[],
         event,
         cancel,
     )
@@ -790,6 +791,7 @@ fn real(provider: Provider) {
             "",
             "Read the fictional data with the read tool and summarize it in one sentence.",
             None,
+            &[],
             |_| {},
             &NEVER,
         )
@@ -914,6 +916,7 @@ fn push_turn(c: &mut Conversation, provider: Provider) {
                 String::new()
             },
             context: None,
+            attachments: vec![],
             steps: vec![],
             notes: vec![],
             questions: vec![],
@@ -936,6 +939,7 @@ fn test_turn<'a>(
     push_turn(c, provider);
     Turn {
         programs: &conversations.programs,
+        files: &conversations.files,
         turn_id: None,
         c,
         file,
@@ -1314,6 +1318,7 @@ fn restored_database_starts_a_fresh_api_session() {
                         "",
                         "Fictional question",
                         None,
+                        &[],
                         |_| {},
                         &NEVER,
                     )
@@ -1524,6 +1529,213 @@ fn questions_finish_the_batch_without_running_a_later_write() {
         );
         if provider == Provider::Anthropic {
             assert_eq!(items.last().unwrap()["content"][2]["type"], "text");
+        }
+    }
+}
+
+fn stage_file(chat: &Conversations, header: Value, bytes: &[u8]) -> Attachment {
+    chat.attach(&attachments::test_frame(header, bytes, &[]))
+        .unwrap()
+}
+
+#[test]
+fn api_file_payloads_are_built_from_private_references_and_missing_files_become_notes() {
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let root = tempfile::tempdir().unwrap();
+        let chat = chat(root.path());
+        let image = stage_file(
+            &chat,
+            json!({"name":"X:/fictional/photo.jpg"}),
+            b"\xff\xd8\xff\xe0\xff\xd9",
+        );
+        let pdf = stage_file(
+            &chat,
+            json!({"name":"guide.pdf","page_count":7,"text":"browser claim"}),
+            b"%PDF-1.7\nfictional PDF",
+        );
+        let text = stage_file(
+            &chat,
+            json!({"name":"words.txt"}),
+            b"fictional attachment contents",
+        );
+        let (mut c, mut file) = chat.draft();
+        let mut ignore = |_| {};
+        let mut turn = test_turn(&chat, &mut c, &mut file, provider, &mut ignore);
+        turn.c.messages[0].attachments = vec![image.clone(), pdf.clone(), text];
+        assert!(!prepare(&mut turn, provider, "fixture", &[], false).unwrap());
+
+        let session = turn.c.api.as_ref().unwrap();
+        let saved = fs::read_to_string(chat.folder.join(format!("{}.json", turn.c.id))).unwrap();
+        assert!(saved.contains("pimp_attachment") && saved.contains(&image.id.to_string()));
+        assert!(!saved.contains("base64") && !saved.contains("fictional attachment contents"));
+        assert!(
+            !serde_json::to_string(turn.c)
+                .unwrap()
+                .contains("pimp_attachment")
+        );
+        let request = session.request_with_files(&turn).unwrap();
+        assert_eq!(
+            request.to_string(),
+            session.request_with_files(&turn).unwrap().to_string()
+        );
+        let blocks = input(provider, &request)[0]["content"].as_array().unwrap();
+        let image_data = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            b"\xff\xd8\xff\xe0\xff\xd9",
+        );
+        let pdf_data = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            b"%PDF-1.7\nfictional PDF",
+        );
+        match provider {
+            Provider::OpenAi => {
+                assert_eq!(
+                    blocks[1],
+                    json!({"type":"input_image","image_url":format!("data:image/jpeg;base64,{image_data}")})
+                );
+                assert_eq!(
+                    blocks[3],
+                    json!({"type":"input_file","filename":"guide.pdf","file_data":format!("data:application/pdf;base64,{pdf_data}")})
+                );
+            }
+            Provider::Anthropic => {
+                assert_eq!(
+                    blocks[1],
+                    json!({"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":image_data}})
+                );
+                assert_eq!(
+                    blocks[3],
+                    json!({"type":"document","source":{"type":"base64","media_type":"application/pdf","data":pdf_data}})
+                );
+            }
+        }
+        assert!(
+            blocks[4]["text"]
+                .as_str()
+                .unwrap()
+                .contains(r#""text":"fictional attachment contents""#)
+        );
+        assert!(
+            !request.to_string().contains("X:/") && !request.to_string().contains("browser claim")
+        );
+        fs::remove_file(root.path().join(format!("files/{}/data", image.id))).unwrap();
+        let request = session.request_with_files(&turn).unwrap();
+        let body = request.to_string();
+        assert!(body.contains(r#"Attachment \"photo.jpg\" is missing or unreadable."#));
+        assert!(!body.contains(&image_data) && body.contains(&pdf_data));
+
+        push_turn(turn.c, provider);
+        assert!(prepare(&mut turn, provider, "fixture", &[], false).unwrap());
+        let request = turn
+            .c
+            .api
+            .as_ref()
+            .unwrap()
+            .request_with_files(&turn)
+            .unwrap();
+        assert!(request.to_string().contains("is missing or unreadable"));
+    }
+}
+
+#[test]
+fn anthropic_attachment_blocks_follow_the_question_results() {
+    let root = tempfile::tempdir().unwrap();
+    let chat = chat(root.path());
+    let provider = Provider::Anthropic;
+    let (mut c, mut file) = chat.draft();
+    let mut ignore = |_| {};
+    let mut turn = test_turn(&chat, &mut c, &mut file, provider, &mut ignore);
+    prepare(&mut turn, provider, "fixture", &[], false).unwrap();
+    let session = turn.c.api.as_mut().unwrap();
+    session.pending.push("ask".into());
+    session.add_result(provider.result("ask", "question", false));
+    turn.answer().questions = vec![Question {
+        title: "When?".into(),
+        options: vec!["May".into(), "June".into()],
+        multiple: false,
+    }];
+    let pdf = stage_file(
+        &chat,
+        json!({"name":"answer.pdf","page_count":1}),
+        b"%PDF-1.7\n",
+    );
+    push_turn(turn.c, provider);
+    turn.c.messages[2].attachments = vec![pdf];
+    assert!(prepare(&mut turn, provider, "fixture", &[], false).unwrap());
+    let request = turn
+        .c
+        .api
+        .as_ref()
+        .unwrap()
+        .request_with_files(&turn)
+        .unwrap();
+    let blocks = input(provider, &request).last().unwrap()["content"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        blocks
+            .iter()
+            .map(|b| b["type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["tool_result", "text", "document", "text"]
+    );
+}
+
+#[test]
+fn api_attachment_budget_restarts_and_retains_newest_files_with_headroom() {
+    for (size, pages) in [(8_000_000, 1), (12, 30)] {
+        for provider in [Provider::OpenAi, Provider::Anthropic] {
+            let root = tempfile::tempdir().unwrap();
+            let chat = chat(root.path());
+            let (mut c, mut file) = chat.draft();
+            let mut events = vec![];
+            let mut record = |event| events.push(event);
+            {
+                let mut turn = test_turn(&chat, &mut c, &mut file, provider, &mut record);
+                let mut pdf = b"%PDF-1.7".to_vec();
+                pdf.resize(size, 0);
+                let ids: Vec<_> = (0..4)
+                    .map(|i| {
+                        stage_file(
+                            &chat,
+                            json!({"name":format!("paper {i}.pdf"),"page_count":pages}),
+                            &pdf,
+                        )
+                    })
+                    .collect();
+                for (index, attachment) in ids.iter().enumerate() {
+                    if index != 0 {
+                        push_turn(turn.c, provider);
+                    }
+                    let at = turn.c.messages.len() - 2;
+                    turn.c.messages[at].attachments = vec![attachment.clone()];
+                    let resumed = prepare(&mut turn, provider, "fixture", &[], false).unwrap();
+                    assert_eq!(resumed, index == 1 || index == 2);
+                }
+                let session = turn.c.api.as_ref().unwrap();
+                let refs: Vec<_> = Session::referenced_files(&session.items)
+                    .map(|v| uuid(&v["id"]).unwrap())
+                    .collect();
+                assert_eq!(refs, [ids[3].id, ids[2].id]);
+                assert!(
+                    session.items[0]["content"]
+                        .to_string()
+                        .contains("Earlier attachments left out")
+                );
+                session.request_with_files(&turn).unwrap();
+                push_turn(turn.c, provider);
+                assert!(prepare(&mut turn, provider, "fixture", &[], false).unwrap());
+            }
+            assert!(
+                events
+                    .iter()
+                    .any(|event| matches!(event, Event::Notice(Notice::ApiSessionRestarted)))
+            );
+            assert!(
+                events
+                    .iter()
+                    .any(|event| matches!(event, Event::Notice(Notice::HistoryShortened)))
+            );
         }
     }
 }

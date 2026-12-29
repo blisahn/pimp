@@ -61,6 +61,7 @@ impl Fixture {
                 "demo",
                 text,
                 Some("quoted project"),
+                &[],
                 |e| events.push(e),
                 &AtomicBool::new(false),
             )
@@ -187,6 +188,7 @@ fn a_chosen_model_reaches_the_program_and_keeps_the_session() {
                     chosen,
                     "fictional question",
                     Some("quoted"),
+                    &[],
                     |_| {},
                     &AtomicBool::new(false),
                 )
@@ -243,6 +245,7 @@ fn a_refusal_keeps_the_resumed_session_and_requires_an_explicit_default() {
                     chosen,
                     "fictional turn",
                     Some("quoted"),
+                    &[],
                     |_| {},
                     &AtomicBool::new(false),
                 )
@@ -280,6 +283,7 @@ fn codex_without_a_known_default_starts_a_new_thread_with_history() {
             "",
             "second fictional",
             Some("quoted"),
+            &[],
             |event| events.push(event),
             &AtomicBool::new(false),
         )
@@ -480,6 +484,7 @@ fn cancel_and_unwind_kill_the_group() {
                         "demo",
                         "first fictional",
                         Some("quoted"),
+                        &[],
                         |e| {
                             if matches!(e, Event::Text(_)) {
                                 if unwind {
@@ -530,6 +535,7 @@ fn private_atomic_sorted_and_damage_isolated() {
                 "demo",
                 "fictional",
                 None,
+                &[],
                 |_| {},
                 &AtomicBool::new(false)
             )
@@ -548,6 +554,7 @@ fn refuses_to_overwrite_damage_during_a_turn() {
         "demo",
         "first fictional",
         Some("quoted"),
+        &[],
         |e| {
             if matches!(e, Event::Text(_)) {
                 fs::write(f.path(), "damaged").unwrap();
@@ -583,6 +590,7 @@ fn cancellation_does_not_need_a_line_or_a_reader() {
                     "demo",
                     &"fictional".repeat(100000),
                     None,
+                    &[],
                     |_| {},
                     &cancel,
                 )
@@ -689,6 +697,7 @@ fn restored_database_starts_a_fresh_installed_session() {
                     "",
                     "fictional question",
                     Some("quoted"),
+                    &[],
                     |_| {},
                     &AtomicBool::new(false),
                 )
@@ -743,6 +752,7 @@ fn cancelled_turns_keep_only_their_committed_changes_until_restore() {
                 "",
                 "A fictional question",
                 Some("quoted"),
+                &[],
                 |event| match event {
                     Event::Started(id) => {
                         assert!(started.replace(id).is_none());
@@ -844,6 +854,7 @@ fn cancellation_closes_a_note_and_loading_repairs_a_crash() {
             "demo",
             "quoted fictional question",
             None,
+            &[],
             |event| match event {
                 Event::Text(_) => cancel.store(true, Ordering::Relaxed),
                 Event::Note(_, note) => closed = note.to == Some(4),
@@ -867,6 +878,7 @@ fn opens_0100_file_without_positions() {
     f.send(Codex, "ok", "quoted fictional question");
     let mut file: serde_json::Value = serde_json::from_slice(&fs::read(f.path()).unwrap()).unwrap();
     for message in file["messages"].as_array_mut().unwrap() {
+        assert!(message.get("attachments").is_none());
         message.as_object_mut().unwrap().remove("notes");
         message.as_object_mut().unwrap().remove("questions");
         for step in message["steps"].as_array_mut().unwrap() {
@@ -987,4 +999,273 @@ fn superseded_search_stops_before_the_next_file() {
         .unwrap();
     assert!(result.is_empty());
     assert_eq!(visited.get(), 2);
+}
+
+fn attach(
+    store: &Conversations,
+    name: &str,
+    bytes: &[u8],
+    pages: Option<u32>,
+    pictures: &[&[u8]],
+) -> Attachment {
+    let header = serde_json::to_vec(&serde_json::json!({
+        "name":name,"size":bytes.len(),"page_count":pages,
+        "text":pages.map(|_| "PDF text"),"pages":pictures.iter().map(|p| p.len()).collect::<Vec<_>>()
+    })).unwrap();
+    let mut frame = (header.len() as u32).to_le_bytes().to_vec();
+    frame.extend(header);
+    frame.extend_from_slice(bytes);
+    for picture in pictures {
+        frame.extend_from_slice(picture);
+    }
+    store.attach(&frame).unwrap()
+}
+
+fn send_files(f: &Fixture, id: Uuid, backend: Backend, text: &str, ids: &[Uuid]) -> Conversation {
+    f.store
+        .send(
+            id,
+            backend,
+            "demo",
+            text,
+            Some("quoted fictional project"),
+            ids,
+            |_| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap()
+}
+
+#[test]
+fn installed_attachments_are_content_and_the_codex_echo_can_exceed_two_megabytes() {
+    let f = Fixture::new();
+    let mut big_jpeg = b"\xff\xd8\xff\xe0".to_vec();
+    big_jpeg.resize(1_650_000, 0);
+    big_jpeg.extend_from_slice(b"\xff\xd9");
+    let jpeg = b"\xff\xd8\xff\xe0\xff\xd9".as_slice();
+    let image = attach(
+        &f.store,
+        r"C:\private\fictional file.jpg",
+        &big_jpeg,
+        None,
+        &[],
+    );
+    let pdf = attach(&f.store, "guide.pdf", b"%PDF-1.7", Some(21), &[jpeg; 20]);
+    let pdf_two = attach(&f.store, "letter.pdf", b"%PDF-1.7", Some(4), &[jpeg; 4]);
+    let txt = attach(&f.store, "words", b"attachment contents", None, &[]);
+    let ids = [image.id, pdf.id, pdf_two.id, txt.id];
+    f.case("files_echo");
+    let first = send_files(&f, f.id, Codex, "", &ids);
+    assert_eq!(first.title, "fictional file.jpg");
+    assert_eq!(first.messages[1].error, None);
+    assert!(
+        first.messages[1]
+            .notices
+            .contains(&Notice::PdfPicturesOmitted)
+    );
+    assert_eq!(first.messages[0].attachments.len(), 4);
+    assert_eq!(f.store.attachment(image.id).unwrap(), big_jpeg);
+    assert_eq!(f.store.search("guide.pdf").unwrap().len(), 1);
+
+    f.case("files_history");
+    let second = send_files(&f, f.id, Claude, "fictional quotation", &[]);
+    assert_eq!(second.messages[3].error, None);
+    let reopened = f.store.open(f.id).unwrap();
+    assert_eq!(reopened.messages[0].attachments[0], image);
+    let disk = fs::read_to_string(f.path()).unwrap();
+    assert!(!disk.contains("data:image") && !disk.contains("attachment contents"));
+}
+
+#[test]
+fn file_refusal_keeps_the_message_and_ids_for_retry() {
+    for backend in [Claude, Codex] {
+        let f = Fixture::new();
+        let jpeg = b"\xff\xd8\xff\xe0\xff\xd9".as_slice();
+        let files = [
+            attach(&f.store, "fictional file.jpg", jpeg, None, &[]),
+            attach(&f.store, "guide", b"%PDF-1.7", Some(21), &[jpeg; 20]),
+            attach(&f.store, "text", b"attachment contents", None, &[]),
+        ];
+        let ids = files.each_ref().map(|file| file.id);
+        f.case("files_rejected");
+        let c = send_files(&f, f.id, backend, "first fictional", &ids);
+        assert_eq!(c.messages[1].error, Some(Failure::FileRejected));
+        assert_eq!(f.store.open(f.id).unwrap().messages[0].attachments, files);
+        f.case("files_retry");
+        let c = send_files(&f, f.id, backend, "second fictional", &ids);
+        assert_eq!(c.messages[3].error, None);
+    }
+}
+
+#[test]
+fn a_rejected_file_does_not_travel_if_left_out_of_the_retry() {
+    for backend in [Claude, Codex] {
+        let f = Fixture::new();
+        let jpeg = b"\xff\xd8\xff\xe0\xff\xd9".as_slice();
+        let ids = [
+            attach(&f.store, "fictional file.jpg", jpeg, None, &[]).id,
+            attach(&f.store, "guide", b"%PDF-1.7", Some(21), &[jpeg; 20]).id,
+            attach(&f.store, "text", b"attachment contents", None, &[]).id,
+        ];
+        f.case("ok");
+        let c = send_files(&f, f.id, backend, "first fictional", &[]);
+        assert_eq!(c.messages[1].error, None);
+        f.case("files_rejected_resumed");
+        let c = send_files(&f, f.id, backend, "second fictional", &ids);
+        assert_eq!(c.messages[3].error, Some(Failure::FileRejected));
+        f.case("retry_without_files");
+        let c = send_files(&f, f.id, backend, "retry fictional without files", &[]);
+        assert_eq!(c.messages[5].error, None);
+        assert!(c.messages[5].notices.contains(&Notice::HistoryShortened));
+    }
+}
+
+#[test]
+fn send_validates_all_ids_and_limits_before_saving() {
+    let f = Fixture::new();
+    let before = fs::read(f.path()).unwrap();
+    let send = |ids: &[Uuid], expected| {
+        let error = f
+            .store
+            .send(
+                f.id,
+                Claude,
+                "",
+                "",
+                None,
+                ids,
+                |_| panic!("sent"),
+                &AtomicBool::new(false),
+            )
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.get_ref().unwrap().downcast_ref::<AttachmentError>(),
+            Some(&expected)
+        );
+        assert_eq!(fs::read(f.path()).unwrap(), before);
+    };
+    send(&[], AttachmentError::EmptyMessage);
+    send(&[Uuid::new_v4()], AttachmentError::Missing);
+    send(&[Uuid::nil(); 11], AttachmentError::TooManyFiles);
+    let pdf = |size, pages| {
+        let mut bytes = b"%PDF-1.7".to_vec();
+        bytes.resize(size, 0);
+        attach(&f.store, "paper", &bytes, Some(pages), &[]).id
+    };
+    let pdfs = [pdf(15, 50), pdf(15, 50), pdf(15, 1)];
+    send(&pdfs, AttachmentError::TooManyPages);
+    let pdfs = [pdf(10_000_000, 1), pdf(10_000_000, 1), pdf(15, 1)];
+    send(&pdfs, AttachmentError::TooLarge);
+    fs::remove_file(f.tmp.path().join(format!("files/{}/data", pdfs[2]))).unwrap();
+    send(&[pdfs[2]], AttachmentError::Missing);
+}
+
+#[test]
+fn cleanup_and_discard_keep_files_referred_to_by_any_conversation() {
+    let f = Fixture::new();
+    f.case("files_text");
+    let shared = attach(&f.store, "fictional file.txt", b"shared", None, &[]);
+    let unreferenced = attach(&f.store, "unused.txt", b"unused", None, &[]);
+    let discarded = attach(&f.store, "discarded.txt", b"discard me", None, &[]);
+    let path = |id| f.tmp.path().join(format!("files/{id}"));
+    assert!(path(discarded.id).exists());
+    f.store.discard(discarded.id).unwrap();
+    assert!(!path(discarded.id).exists());
+    let other = f.store.create().unwrap().id;
+    for id in [f.id, other] {
+        assert_eq!(
+            send_files(&f, id, Claude, "fictional message", &[shared.id]).messages[1].error,
+            None
+        );
+    }
+    assert!(f.store.discard(shared.id).is_err());
+    f.store
+        .cleanup_attachments(std::time::SystemTime::now())
+        .unwrap();
+    assert!(path(unreferenced.id).exists());
+    let later = std::time::SystemTime::now() + Duration::from_secs(25 * 60 * 60);
+    let damaged = f
+        .tmp
+        .path()
+        .join("store")
+        .join(format!("{}.json", Uuid::new_v4()));
+    fs::write(&damaged, b"{").unwrap();
+    f.store.cleanup_attachments(later).unwrap();
+    assert!(path(unreferenced.id).exists());
+    fs::remove_file(damaged).unwrap();
+    f.store.cleanup_attachments(later).unwrap();
+    assert!(!path(unreferenced.id).exists());
+    assert!(path(shared.id).exists());
+    f.store.delete(other).unwrap();
+    assert!(path(shared.id).exists());
+    f.store.delete(f.id).unwrap();
+    assert!(!path(shared.id).exists());
+}
+
+#[test]
+fn historical_files_omitted_or_missing_have_named_notes() {
+    let f = Fixture::new();
+    f.case("files_text");
+    let old = attach(&f.store, "fictional file.txt", b"old", None, &[]);
+    let first = send_files(&f, f.id, Claude, "fictional history", &[old.id]);
+    assert_eq!(first.messages[1].error, None);
+    fs::remove_file(f.tmp.path().join(format!("files/{}/text", old.id))).unwrap();
+    f.case("files_missing");
+    let c = send_files(&f, f.id, Codex, "fictional follow up", &[]);
+    assert_eq!(c.messages[3].error, None);
+    let ten: Vec<_> = (0..10)
+        .map(|_| attach(&f.store, "fictional file.txt", b"current", None, &[]).id)
+        .collect();
+    f.case("files_omitted");
+    let c = send_files(&f, f.id, Claude, "fictional follow up", &ten);
+    assert_eq!(c.messages[5].error, None);
+    assert!(c.messages[5].notices.contains(&Notice::HistoryShortened));
+}
+
+#[test]
+fn cancelling_a_large_attachment_write_preserves_the_saved_message_and_kills_the_group() {
+    for backend in [Claude, Codex] {
+        let f = Fixture::new();
+        let mut jpeg = b"\xff\xd8\xff\xe0".to_vec();
+        jpeg.resize(3_000_000, 0);
+        jpeg.extend_from_slice(b"\xff\xd9");
+        let file = attach(&f.store, "fictional file.jpg", &jpeg, None, &[]);
+        f.case("files_blocked");
+        let cancel = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let result = scope.spawn(|| {
+                f.store
+                    .send(
+                        f.id,
+                        backend,
+                        "demo",
+                        "fictional upload",
+                        None,
+                        &[file.id],
+                        |_| {},
+                        &cancel,
+                    )
+                    .unwrap()
+            });
+            let pid = f.tmp.path().join("pid");
+            for _ in 0..200 {
+                if fs::read_to_string(&pid).is_ok_and(|s| !s.is_empty()) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            thread::sleep(Duration::from_millis(50));
+            let start = std::time::Instant::now();
+            cancel.store(true, Ordering::Relaxed);
+            let conversation = result.join().unwrap();
+            assert!(start.elapsed() < Duration::from_secs(2));
+            assert_eq!(conversation.messages[1].error, Some(Failure::Cancelled));
+            assert_eq!(
+                conversation.messages[0].attachments,
+                std::slice::from_ref(&file)
+            );
+        });
+        f.child_gone();
+    }
 }

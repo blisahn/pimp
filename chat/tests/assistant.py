@@ -45,6 +45,11 @@ def prompt(text, resumed):
         assert not resumed and '"questions":[' in text and 'Season' in text and 'Winter' in text
     if case == "resume":
         assert resumed and "Quoted history" not in text
+    if case == "files_rejected_resumed":
+        assert resumed
+    if case == "retry_without_files":
+        assert not resumed and "Quoted history" in text
+        assert "Earlier attachments left out" in text and "fictional file.jpg" in text
     if case == "no_default":
         assert not resumed and "Quoted history" in text and "first fictional" in text
     if case == "restored":
@@ -64,6 +69,33 @@ def prompt(text, resumed):
         sys.stderr.flush()
     (root / "started").touch()
 
+def file_input(blocks):
+    if not case.startswith("files"):
+        assert len(blocks) == 1 and blocks[0]["type"] == "text"
+        return
+    assert blocks[-1]["type"] == "text"
+    assert all(block["type"] != "localImage" for block in blocks)
+    content = json.dumps(blocks)
+    assert str(root) not in content and "fictional file" in content
+    if case == "files_history":
+        assert "Quoted history" in content
+    if case == "files_omitted":
+        assert "Earlier attachments left out" in content and "fictional file.txt" in content
+    if case == "files_missing":
+        assert "is missing or unreadable" in content
+        return
+    if case in ("files_omitted", "files_text"):
+        return
+    if claude:
+        assert any(block["type"] == "image" and block["source"]["type"] == "base64" for block in blocks)
+        assert any(block["type"] == "document" and block["source"]["media_type"] == "application/pdf"
+                   for block in blocks)
+    else:
+        images = [block for block in blocks if block["type"] == "image"]
+        assert len(images) == 21 and all(image["url"].startswith("data:image/jpeg;base64,") for image in images)
+        assert "Only the first" in content and "PDF text" in content
+    assert "attachment contents" in content
+
 
 def interrupt():
     if case in ("crash", "orphan"):
@@ -71,11 +103,13 @@ def interrupt():
     if case == "hang":
         time.sleep(60)
 
-
-if case == "silent":
+def block_input():
     child = subprocess.Popen(["sleep", "60"])
     (root / "pid").write_text(str(child.pid))
     time.sleep(60)
+
+if case == "silent":
+    block_input()
 if args == ["--version"]:
     print("0.1.0" if case == "old" else ("2.1.358 (Claude Code)" if claude else "codex-cli 0.180.0"))
     sys.exit()
@@ -120,7 +154,14 @@ if claude:
     tracked = mcp_args(servers["pimp"]["args"])
     model = option("--model") if "--model" in args else None
     assert model == expected_model(tracked)
-    text = sys.stdin.read()
+    assert option("--input-format") == "stream-json"
+    if case == "files_blocked":
+        block_input()
+    user = json.loads(sys.stdin.readline())
+    assert user["type"] == "user" and user["message"]["role"] == "user"
+    blocks = user["message"]["content"]
+    file_input(blocks)
+    text = blocks[-1]["text"]
     if "--resume" in args:
         sid = option("--resume")
         if case == "lost":
@@ -144,6 +185,9 @@ if claude:
     if case in ("extra", "server"):
         time.sleep(60)
     prompt(text, "--resume" in args)
+    if case in ("files_rejected", "files_rejected_resumed"):
+        emit(type="result", subtype="error_during_execution", is_error=True, error="invalid_image")
+        sys.exit(1)
     if case == "empty":
         emit(type="result", subtype="success", is_error=False, result="")
         sys.exit()
@@ -226,6 +270,7 @@ for line in sys.stdin:
             continue
         resumed = m == "thread/resume"
         if resumed:
+            assert p["excludeTurns"] is True
             sid = p["threadId"]
             if case == "lost":
                 emit(id=req["id"], error=dict(message="no rollout found for thread"))
@@ -265,8 +310,19 @@ for line in sys.stdin:
             result["nextCursor"] = "more"
     elif m == "turn/start":
         assert features and inventory
-        prompt(p["input"][0]["text"], resumed)
+        file_input(p["input"])
+        prompt(p["input"][-1]["text"], resumed)
         emit(id=req["id"], result=dict(turn=dict(id="turn")))
+        if case in ("files_rejected", "files_rejected_resumed"):
+            emit(method="error", params=dict(threadId=sid, turnId="turn", willRetry=False,
+                 error=dict(message="Request refused.", codexErrorInfo="invalidImage")))
+            continue
+        if case == "files_echo":
+            ids = dict(threadId=sid, turnId="turn")
+            item = dict(type="userMessage", id="echo", content=p["input"])
+            assert len(json.dumps(item)) > 2 * 1024 * 1024
+            emit(method="item/started", params=dict(**ids, item=item))
+            emit(method="item/completed", params=dict(**ids, item=item))
         if case == "empty":
             emit(method="turn/completed", params=dict(threadId=sid, turn=dict(id="turn", status="completed")))
             continue
@@ -319,3 +375,5 @@ for line in sys.stdin:
     else:
         sys.exit(2)
     emit(id=req["id"], result=result)
+    if case == "files_blocked" and m == "mcpServerStatus/list":
+        block_input()

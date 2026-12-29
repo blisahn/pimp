@@ -9,11 +9,14 @@ use std::{
 };
 
 use pimp_chat::{
-    ApiModels, Backend, Choice, Conversation, Conversations, Entry, Event, Failure, Programs,
-    Status, Uuid,
+    ApiModels, Attachment, AttachmentError, Backend, Choice, Conversation, Conversations, Entry,
+    Event, Failure, MAX_ATTACHMENT_FRAME, Programs, Status, Uuid,
 };
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State, ipc::Channel};
+use tauri::{
+    AppHandle, Manager, State,
+    ipc::{Channel, InvokeBody, Request, Response},
+};
 use zeroize::Zeroizing;
 
 use crate::Db;
@@ -22,8 +25,17 @@ use crate::Db;
 #[serde(untagged)]
 pub(crate) enum ChatError {
     Core(pimp_core::Error),
-    Code { code: ErrorCode },
-    Backend { code: ErrorCode, failure: Failure },
+    Code {
+        code: ErrorCode,
+    },
+    Backend {
+        code: ErrorCode,
+        failure: Failure,
+    },
+    Attachment {
+        code: ErrorCode,
+        reason: AttachmentError,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -40,6 +52,8 @@ pub(crate) enum ErrorCode {
     NotFound,
     #[serde(rename = "chat_worker")]
     Worker,
+    #[serde(rename = "chat_attachment")]
+    Attachment,
 }
 
 impl From<pimp_core::Error> for ChatError {
@@ -50,6 +64,15 @@ impl From<pimp_core::Error> for ChatError {
 
 impl From<io::Error> for ChatError {
     fn from(error: io::Error) -> Self {
+        if let Some(reason) = error
+            .get_ref()
+            .and_then(|cause| cause.downcast_ref::<AttachmentError>())
+        {
+            return Self::Attachment {
+                code: ErrorCode::Attachment,
+                reason: *reason,
+            };
+        }
         let code = match error.kind() {
             io::ErrorKind::WouldBlock => ErrorCode::Busy,
             io::ErrorKind::InvalidData => ErrorCode::Damaged,
@@ -65,6 +88,15 @@ impl From<Failure> for ChatError {
         Self::Backend {
             code: ErrorCode::Failure,
             failure,
+        }
+    }
+}
+
+impl From<AttachmentError> for ChatError {
+    fn from(reason: AttachmentError) -> Self {
+        Self::Attachment {
+            code: ErrorCode::Attachment,
+            reason,
         }
     }
 }
@@ -105,6 +137,12 @@ impl Chat {
 
     pub(crate) fn shutdown(&self) {
         self.gate.shutdown(Duration::from_secs(2));
+    }
+
+    pub(crate) fn cleanup_attachments(&self) -> Result<(), ChatError> {
+        Ok(self
+            .conversations()?
+            .cleanup_attachments(std::time::SystemTime::now())?)
     }
 }
 
@@ -336,6 +374,37 @@ pub(crate) async fn chat_delete(chat: State<'_, Chat>, id: Uuid) -> Result<Delet
     .await
 }
 
+#[tauri::command]
+pub(crate) async fn chat_attach(
+    chat: State<'_, Chat>,
+    request: Request<'_>,
+) -> Result<Attachment, ChatError> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err(AttachmentError::InvalidFrame.into());
+    };
+    if bytes.len() > MAX_ATTACHMENT_FRAME {
+        return Err(AttachmentError::TooLarge.into());
+    }
+    let bytes = bytes.clone();
+    let chat = chat.inner().clone();
+    blocking(move || Ok(chat.conversations()?.attach(&bytes)?)).await
+}
+
+#[tauri::command]
+pub(crate) async fn chat_attachment(
+    chat: State<'_, Chat>,
+    id: Uuid,
+) -> Result<Response, ChatError> {
+    let chat = chat.inner().clone();
+    blocking(move || Ok(Response::new(chat.conversations()?.attachment(id)?))).await
+}
+
+#[tauri::command]
+pub(crate) async fn chat_discard(chat: State<'_, Chat>, id: Uuid) -> Result<(), ChatError> {
+    let chat = chat.inner().clone();
+    blocking(move || Ok(chat.conversations()?.discard(id)?)).await
+}
+
 #[derive(serde::Deserialize)]
 pub(crate) struct SendRequest {
     id: Option<Uuid>,
@@ -343,6 +412,8 @@ pub(crate) struct SendRequest {
     model: Option<String>,
     text: String,
     context: Option<String>,
+    #[serde(default)]
+    attachments: Vec<Uuid>,
 }
 
 #[tauri::command]
@@ -364,6 +435,7 @@ pub(crate) async fn chat_send(
             request.model.as_deref().unwrap_or_default(),
             &request.text,
             request.context.as_deref(),
+            &request.attachments,
             |event| {
                 if let Event::Started(id) = &event {
                     chat.gate.set_id(*id);
@@ -390,6 +462,26 @@ pub(crate) fn chat_cancel(chat: State<'_, Chat>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attachment_wire_errors_and_legacy_send_arguments() {
+        let request: SendRequest = serde_json::from_value(serde_json::json!({
+            "backend":"claude","text":"fictional"
+        }))
+        .unwrap();
+        assert!(request.attachments.is_empty());
+        let error = ChatError::from(io::Error::from(AttachmentError::InvalidFrame));
+        assert_eq!(
+            serde_json::to_value(error).unwrap(),
+            serde_json::json!({
+                "code":"chat_attachment","reason":"invalid_frame"
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(Failure::FileRejected).unwrap(),
+            "file_rejected"
+        );
+    }
 
     fn busy(error: ChatError) {
         assert!(matches!(

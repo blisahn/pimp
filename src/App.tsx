@@ -6,6 +6,7 @@ import { motion, MotionConfig, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { chatTransition } from "./chat/transition";
 import { Chat } from "./chat/Chat";
+import { carriesFiles } from "@/lib/attachmentFrame";
 import { ChatActivity, useChatOptions } from "./chat/options";
 import { RailHint } from "@/components/RailHint";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -252,6 +253,17 @@ function Interface() {
   const { t } = useI18n();
   const { settings } = useSettings();
   const reduced = useReducedMotion();
+  useEffect(() => {
+    const preventFileNavigation = (event: DragEvent) => {
+      if (carriesFiles(event.dataTransfer)) event.preventDefault();
+    };
+    window.addEventListener("dragover", preventFileNavigation, true);
+    window.addEventListener("drop", preventFileNavigation, true);
+    return () => {
+      window.removeEventListener("dragover", preventFileNavigation, true);
+      window.removeEventListener("drop", preventFileNavigation, true);
+    };
+  }, []);
   return <MotionConfig reducedMotion="user" transition={{ duration: reduced ? 0 : 0.19, ease: "easeOut" }}>
     <Toaster theme={settings.theme === "black" ? "dark" : settings.theme} position="bottom-right" containerAriaLabel={t.notifications}/>
     <Provider><Shell/></Provider>

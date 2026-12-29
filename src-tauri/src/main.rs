@@ -129,7 +129,11 @@ fn main() {
                 folder,
                 state: Mutex::default(),
             };
-            app.manage(chat::Chat::new(db.folder.join("chat"), db.path()));
+            let chat = chat::Chat::new(db.folder.join("chat"), db.path());
+            if chat.cleanup_attachments().is_err() {
+                eprintln!("Could not clean up staged chat attachments.");
+            }
+            app.manage(chat);
             app.manage(db);
             Ok(())
         })
@@ -151,6 +155,9 @@ fn main() {
             chat::chat_rename,
             chat::chat_open,
             chat::chat_delete,
+            chat::chat_attach,
+            chat::chat_attachment,
+            chat::chat_discard,
             chat::chat_send,
             chat::chat_status_turn,
             chat::chat_cancel,

@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import type { ChatEvent } from "./chat";
 import { loadApi } from "./api";
+import { packAttachment } from "./attachmentFrame";
 
 afterEach(() => vi.useRealTimers());
 
@@ -84,4 +85,21 @@ test("planning demo asks two questions and continues after a reply", async () =>
   expect(messages[2]?.text).toBe(text);
   expect(messages[3]?.text).toContain("ilk adım");
   expect(messages[3]?.questions).toEqual([]);
+});
+
+test("the demo keeps file-only chats and searchable names, and releases sent previews on deletion", async () => {
+  const demo = await loadApi();
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xd9]);
+  const photo = await demo.chatAttach(packAttachment("fictional photo.jpg", jpeg));
+  const guide = await demo.chatAttach(packAttachment("fictional reading.txt", new TextEncoder().encode("fictional content")));
+  const chat = await demo.chatSend({ text: "", backend: "codex", attachments: [photo.id, guide.id] }, event => {
+    if (event.type === "started") void demo.chatCancel();
+  });
+  expect(chat.title).toBe(photo.name);
+  expect((await demo.chatOpen(chat.id)).messages[0]?.attachments).toEqual([photo, guide]);
+  expect(await demo.chatList("fictional reading")).toEqual([expect.objectContaining({ id: chat.id })]);
+  expect([...new Uint8Array(await demo.chatAttachment(photo.id))]).toEqual([...jpeg]);
+  await expect(demo.chatDiscard(photo.id)).rejects.toMatchObject({ reason: "not_staged" });
+  await demo.chatDelete(chat.id);
+  await expect(demo.chatAttachment(photo.id)).rejects.toMatchObject({ reason: "missing" });
 });

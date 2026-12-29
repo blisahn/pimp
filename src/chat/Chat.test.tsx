@@ -1270,3 +1270,207 @@ test("a failed open during recovery keeps undo disabled until the turn ends", as
   const page = within(document.querySelector<HTMLElement>(".assistants")!);
   for (const b of await page.findAllByText("Geri al")) expect(b).toHaveProperty("disabled", true);
 });
+
+const fileInput = () => document.querySelector<HTMLInputElement>('.chat input[type="file"]')!;
+const textFile = (name: string) => new File(["fictional content"], name, { type: "text/plain" });
+const pickFiles = (...files: File[]) => fireEvent.change(fileInput(), { target: { files } });
+
+test("the paperclip opens the picker by keyboard and a ready file can be sent on its own", async () => {
+  const defaultAttach = api.chatAttach;
+  let stage!: () => Promise<void>;
+  api.chatAttach = vi.fn<Api["chatAttach"]>(frame => new Promise(resolve => { stage = async () => resolve(await defaultAttach(frame)); }));
+  api.chatSend = vi.fn(async () => saved);
+  const input = await start();
+  const picker = vi.spyOn(fileInput(), "click");
+  const clip = button("Dosya ekle");
+  clip.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(picker).toHaveBeenCalledOnce();
+  pickFiles(textFile("fictional guide.dat"));
+  await waitFor(() => expect(api.chatAttach).toHaveBeenCalledOnce());
+  expect(screen.getByText("Hazırlanıyor…")).toBeTruthy();
+  expect(button("Gönder")).toHaveProperty("disabled", true);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(api.chatSend).not.toHaveBeenCalled();
+  await act(async () => { await stage(); });
+  expect(button("Gönder")).toHaveProperty("disabled", false);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(api.chatSend).toHaveBeenCalledWith(expect.objectContaining({ text: "", attachments: [expect.any(String)] }), expect.anything());
+});
+
+test("only file drags are intercepted and the hint stays over the chat", async () => {
+  const attach = vi.spyOn(api, "chatAttach");
+  const input = await start();
+  const chat = input.closest("section.chat")!;
+  const outside = document.querySelector(".rail")!;
+  const fileDrop = { types: ["Files"], dropEffect: "none", files: [textFile("dropped.txt")] };
+  expect(fireEvent.dragOver(outside, { dataTransfer: fileDrop })).toBe(false);
+  expect(fireEvent.drop(outside, { dataTransfer: fileDrop })).toBe(false);
+  expect(attach).not.toHaveBeenCalled();
+  expect(screen.queryByText("Dosyaları sohbete bırak.")).toBeNull();
+  const cardData = { types: ["text/plain"], files: [] };
+  expect(fireEvent.dragOver(outside, { dataTransfer: cardData })).toBe(true);
+  expect(fireEvent.drop(chat, { dataTransfer: cardData })).toBe(true);
+  fireEvent.dragEnter(chat, { dataTransfer: fileDrop });
+  expect(within(chat as HTMLElement).getByText("Dosyaları sohbete bırak.")).toBeTruthy();
+  fireEvent.dragLeave(chat, { dataTransfer: fileDrop });
+  expect(screen.queryByText("Dosyaları sohbete bırak.")).toBeNull();
+  fireEvent.dragEnter(chat, { dataTransfer: fileDrop });
+  fireEvent.drop(chat, { dataTransfer: fileDrop });
+  await screen.findByText("Metin dosyası", { exact: false });
+  expect(screen.getByText("dropped.txt")).toBeTruthy();
+  expect(screen.queryByText("Dosyaları sohbete bırak.")).toBeNull();
+});
+
+test("a pasted picture is redrawn and opens in an Escape-dismissible dialog", async () => {
+  const jpeg = [0xff, 0xd8, 0xff, 0xe0, 0xff, 0xd9];
+  const decode = vi.fn(async () => ({ width: 3000, height: 1500, close: vi.fn() }));
+  const imageURL = vi.fn(() => "blob:fictional-photo");
+  const revoke = vi.fn();
+  vi.stubGlobal("createImageBitmap", decode);
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = imageURL;
+    static revokeObjectURL = revoke;
+  });
+  const drawImage = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(callback => {
+    callback(new Blob([new Uint8Array(jpeg)], { type: "image/jpeg" }));
+  });
+  const input = await start();
+  expect(fireEvent.paste(input, { clipboardData: { files: [] } })).toBe(true);
+  expect(fireEvent.paste(input, { clipboardData: {
+    files: [], items: [{ kind: "file", type: "image/jpeg",
+      getAsFile: () => new File([new Uint8Array(jpeg), "fictional metadata"], "clipboard.jpg", { type: "image/jpeg" }) }],
+  } })).toBe(false);
+  const preview = await screen.findByRole("button", { name: "clipboard.jpg dosyasını büyüt" });
+  expect(decode).toHaveBeenCalledWith(expect.anything(), { imageOrientation: "from-image" });
+  expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 2000, 1000);
+  preview.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(within(screen.getByRole("dialog", { name: "clipboard.jpg" })).getByRole("img")).toBeTruthy();
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(preview));
+  const discard = vi.spyOn(api, "chatDiscard");
+  click("clipboard.jpg dosyasını kaldır");
+  expect(discard).toHaveBeenCalledOnce();
+  expect(revoke).toHaveBeenCalledWith("blob:fictional-photo");
+  expect(document.activeElement).toBe(input);
+});
+
+test("a pending upload remains in its original draft when switching chats or collapsing", async () => {
+  const underlying = api.chatAttach;
+  let ready!: () => Promise<void>;
+  api.chatAttach = vi.fn<Api["chatAttach"]>(frame => new Promise(resolve => { ready = async () => resolve(await underlying(frame)); }));
+  await earlier();
+  pickFiles(textFile("saved draft.txt"));
+  await waitFor(() => expect(api.chatAttach).toHaveBeenCalledOnce());
+  click("Sohbeti daralt");
+  click("Sohbeti aç");
+  expect(screen.getByText("Hazırlanıyor…")).toBeTruthy();
+  click("Sohbet");
+  fireEvent.click(await screen.findByText("Ders içerikleri"));
+  await screen.findByText("Hangi dersleri eklemeliyim?");
+  await act(async () => { await ready(); });
+  expect(screen.queryByText("saved draft.txt")).toBeNull();
+  fireEvent.click(screen.getByText(saved.title));
+  await screen.findByText("saved draft.txt");
+  expect(screen.queryByText("Hazırlanıyor…")).toBeNull();
+});
+
+test("files are staged one at a time and a removed in-flight file is discarded on arrival", async () => {
+  const underlying = api.chatAttach;
+  let ready!: () => Promise<void>;
+  const discard = vi.spyOn(api, "chatDiscard");
+  api.chatAttach = vi.fn<Api["chatAttach"]>(frame => new Promise(resolve => { ready = async () => resolve(await underlying(frame)); }));
+  await start();
+  pickFiles(textFile("first.txt"), textFile("second.txt"));
+  await waitFor(() => expect(api.chatAttach).toHaveBeenCalledTimes(1));
+  click("first.txt dosyasını kaldır");
+  expect(api.chatAttach).toHaveBeenCalledTimes(1);
+  await act(async () => { await ready(); });
+  await waitFor(() => expect(api.chatAttach).toHaveBeenCalledTimes(2));
+  expect(discard).toHaveBeenCalledOnce();
+  await act(async () => { await ready(); });
+  expect(screen.getByText("second.txt")).toBeTruthy();
+  expect(screen.queryByText("first.txt")).toBeNull();
+});
+
+test.each(["file_rejected", "model_unavailable"] as const)("restores the original files once on %s and Retry respects removal", async error => {
+  const underlying = api.chatAttach;
+  const staged: string[] = [];
+  api.chatAttach = async frame => {
+    const file = await underlying(frame);
+    staged.push(file.id);
+    return file;
+  };
+  api.chatDiscard = vi.fn(async () => { throw { code: "chat_attachment", reason: "not_staged" }; });
+  api.chatSend = vi.fn<Api["chatSend"]>(async (request, onEvent) => {
+    const attachments = staged.flatMap((id, i) => request.attachments?.includes(id)
+      ? [{ id, name: i === 0 ? "try.txt" : "remove.txt", kind: "text" as const, media_type: "text/plain", size: 17, pages: null }] : []);
+    onEvent({ type: "started", data: saved.id });
+    return { ...saved, messages: [{ ...saved.messages[0]!, text: request.text, attachments }, { ...saved.messages[1]!, error }] };
+  });
+  const input = await start();
+  pickFiles(textFile("try.txt"), textFile("remove.txt"));
+  fireEvent.change(input, { target: { value: "First question" } });
+  await waitFor(() => expect(button("Gönder")).toHaveProperty("disabled", false));
+  click("Gönder");
+  await screen.findByText(failures[error][0]);
+  expect(screen.getAllByRole("button", { name: "try.txt dosyasını kaldır" })).toHaveLength(1);
+  click("remove.txt dosyasını kaldır");
+  click("Tekrar dene");
+  await waitFor(() => expect(api.chatSend).toHaveBeenCalledTimes(2));
+  expect(api.chatSend).toHaveBeenLastCalledWith(expect.objectContaining({ attachments: [staged[0]] }), expect.anything());
+  await screen.findByRole("button", { name: "try.txt dosyasını kaldır" });
+  expect(screen.queryByRole("button", { name: "remove.txt dosyasını kaldır" })).toBeNull();
+  expect(screen.queryByText("Bu dosya bir sohbette kayıtlı.")).toBeNull();
+});
+
+test("copying from a missing chat moves its staged file to the new draft", async () => {
+  let running = true;
+  api.chatStatusTurn = async () => running ? { type: "running", id: saved.id } : { type: "idle" };
+  vi.spyOn(api, "chatOpen").mockResolvedValueOnce(saved).mockRejectedValueOnce({ code: "chat_not_found" });
+  localStorage.setItem("pimp.settings", '{"chatOpen":true}');
+  const discard = vi.spyOn(api, "chatDiscard");
+  render(<App/>);
+  await screen.findByText(saved.messages[0]!.text);
+  pickFiles(textFile("recover.txt"));
+  await screen.findByText("Metin dosyası", { exact: false });
+  running = false;
+  await screen.findByText("Sohbet bulunamadı.", {}, { timeout: 2000 });
+  click("Taslağı yeni sohbete kopyala");
+  await screen.findByText("Nereden başlayalım?");
+  expect(button("recover.txt dosyasını kaldır")).toBeTruthy();
+  expect(discard).not.toHaveBeenCalled();
+});
+
+test("over-limit files show an error before IPC and can be removed to send the remaining draft", async () => {
+  const attach = vi.spyOn(api, "chatAttach");
+  const input = await start();
+  pickFiles(new File([new Uint8Array(20_000_001)], "oversized.pdf"));
+  const error = await screen.findByRole("alert");
+  expect(error.textContent).toMatch(/Boyut sınırı/);
+  expect(attach).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "Send without file" } });
+  expect(button("Gönder")).toHaveProperty("disabled", true);
+  click("oversized.pdf dosyasını kaldır");
+  expect(button("Gönder")).toHaveProperty("disabled", false);
+});
+
+test("the composer explains the Codex page limit and charges for replay once", async () => {
+  localStorage.setItem("pimp.settings", JSON.stringify({ backend: "codex" }));
+  api.chatStatus = async backend => backend.endsWith("_api") ? { type: "api_ready" } : { type: "ready", data: "test" };
+  api.chatAttach = vi.fn(async () => ({
+    id: "fictional-pdf", name: "guide.pdf", kind: "pdf" as const, media_type: "application/pdf", size: 48, pages: 21,
+  }));
+  api.chatAttachment = vi.fn(async () => { throw { code: "chat_attachment", reason: "no_preview" }; });
+  await start();
+  pickFiles(textFile("fictional upload"));
+  await screen.findByText(/Codex, PDF’lerin ilk sayfalarından/);
+  await userEvent.click(screen.getByLabelText("Asistan"));
+  await userEvent.click(screen.getByRole("option", { name: "OpenAI API · ücretli" }));
+  expect(screen.getAllByText(/API, bu sohbetteki dosyaları/)).toHaveLength(1);
+  expect(screen.queryByText(/Codex, PDF’lerin ilk sayfalarından/)).toBeNull();
+});

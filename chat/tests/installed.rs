@@ -37,6 +37,7 @@ fn installed(backend: Backend) {
                 "",
                 text,
                 None,
+                &[],
                 |event| {
                     if matches!(event, Event::Notice(Notice::SessionLost)) {
                         lost = true;
@@ -121,6 +122,7 @@ fn switching(backend: Backend) {
                 model,
                 "Reply only OK. Do not use tools.",
                 None,
+                &[],
                 |event| assert!(!matches!(event, Event::Notice(Notice::SessionLost))),
                 &AtomicBool::new(false),
             )
