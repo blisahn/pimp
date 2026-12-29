@@ -1,0 +1,42 @@
+# Finds out what the macOS port needs. Runs only for the macos branch and releases nothing.
+name: macOS
+
+on:
+  push:
+    branches: [macos]
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: System
+        run: |
+          sw_vers; uname -m; rustc -V
+          echo "::notice title=System::$(sw_vers -productVersion) $(uname -m) $(rustc -V)"
+      - run: npm ci
+      - run: npm run build
+      # Each step reports the end of its log as an annotation and lets the next one run.
+      - name: Compile
+        continue-on-error: true
+        run: .github/report.sh Compile cargo check --workspace --all-targets --locked --keep-going
+      - name: Core and MCP tests
+        continue-on-error: true
+        run: .github/report.sh "Core and MCP tests" cargo test -p pimp-core -p pimp-mcp --locked --no-fail-fast
+      - name: Chat tests
+        continue-on-error: true
+        run: .github/report.sh "Chat tests" cargo test -p pimp-chat --locked --no-fail-fast
+      - name: Interface tests
+        continue-on-error: true
+        run: .github/report.sh "Interface tests" npm test
+      - name: App
+        continue-on-error: true
+        run: .github/report.sh App npx tauri build --bundles app -- --locked
