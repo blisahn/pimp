@@ -67,7 +67,7 @@ Search, area management and settings remain available at either width (ADR 0029)
 4. **Project panel.** Opens beside any page. Edit tasks, deadlines, links, notes and the waiting note.
    Add a task by typing its name, and change the stage in place.
 5. **Search.** Ctrl+K finds a project, task or page from anywhere.
-6. **Settings.** At the bottom of the side panel: language, light, dark or black theme, accent color for light and dark (ADR 0014),
+6. **Settings.** At the bottom of the side panel: language (the first start follows the system: Turkish, or English for any other), light, dark or black theme, accent color for light and dark (ADR 0014),
    and backups: the last one, and restoring an earlier day (ADR 0016).
 7. **Assistants.** ChatGPT, Codex and Claude Code can read, add and change data through `pimp-mcp`, never delete.
    Assistants may create an area with 1 to 8 stages and up to 8 fields. Only the user can edit them.

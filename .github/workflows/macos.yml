@@ -1,9 +1,10 @@
-# Build and smoke-test the Apple Silicon beta without publishing a release.
+# Build and smoke-test the Apple Silicon beta. A release runs this too and adds the disk image to its draft.
 name: macOS
 
 on:
   push:
     branches: [macos]
+  workflow_call:
 
 permissions:
   contents: read
@@ -110,6 +111,13 @@ jobs:
           else
             echo "::warning title=Screen capture::screencapture failed"
           fi
+          # A second first start, on a Turkish system, for the picture only.
+          kill "$pid" && wait "$pid" || true
+          HOME=$(mktemp -d "$RUNNER_TEMP/pimp-app-home.XXXXXX")
+          "$APP_BUNDLE/Contents/MacOS/$executable" -AppleLanguages '(tr)' > "$log" 2>&1 &
+          pid=$!
+          sleep 8
+          screencapture -x "$GITHUB_WORKSPACE/pimp-macos-turkish.png" || true
           exit "$status"
           BASH
       - name: Upload disk image
@@ -127,7 +135,7 @@ jobs:
         continue-on-error: true
         with:
           name: pimp-macos-screenshot
-          path: pimp-macos.png
+          path: pimp-macos*.png
           if-no-files-found: error
       - name: Check all outcomes
         if: always()

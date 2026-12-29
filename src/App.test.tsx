@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import App from "./App";
+import { readSettings } from "./lib/settings";
 import { loadApi, type Api } from "./lib/api";
 import { demoChat } from "./lib/demo-chat";
 import { demo, demoHistory } from "./lib/demo";
@@ -25,6 +26,7 @@ beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
   HTMLElement.prototype.hasPointerCapture = () => false;
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.spyOn(navigator, "language", "get").mockReturnValue("tr-TR");
   vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, addEventListener() {}, removeEventListener() {} }));
   apply.mockReset().mockResolvedValue(null);
   snapshot.mockReset().mockResolvedValue(demo);
@@ -2563,6 +2565,19 @@ test("below 840px the chat covers the project until collapsed and respects dialo
   await user.keyboard("{Escape}");
   expect(document.querySelector(".project-panel[inert]")).toBeNull();
   expect(document.activeElement).toBe(screen.getByText("Paneli kapat"));
+});
+
+test.each([
+  ["tr", null, "tr"],
+  ["en-US", null, "en"],
+  ["de-DE", null, "en"],
+  ["en-US", '{"language":"tr"}', "tr"],
+  ["tr-TR", '{"language":"en"}', "en"],
+  ["en-US", '{"theme":"dark"}', "tr"],
+])("on a %s system with settings %s the app starts in %s", (system, saved, expected) => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue(system);
+  if (saved) localStorage.setItem("pimp.settings", saved);
+  expect(readSettings().language).toBe(expected);
 });
 
 test("macOS shows Command shortcuts and exposes the Meta modifier to assistive technology", async () => {

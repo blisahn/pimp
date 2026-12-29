@@ -26,6 +26,9 @@ Linux parent-death signal nor the desktop Secret Service.
 - Store direct API keys in the login Keychain through keyring's platform
   store. Linux continues to use Secret Service.
 
+- A release runs the whole macOS workflow and adds its disk image to the same
+  draft as the Linux packages. A failure there stops the draft (ADR 0032).
+
 ## Consequences
 
 - Gatekeeper can block the first launch until the user explicitly allows the

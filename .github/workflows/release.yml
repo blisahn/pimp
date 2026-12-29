@@ -1,4 +1,4 @@
-# A pushed version tag builds the Linux packages and prepares a draft release (ADR 0032).
+# A pushed version tag builds the packages and prepares a draft release (ADR 0032, 0034).
 # The notes come from the tag's message. A person reviews and publishes the draft.
 name: Release
 
@@ -50,7 +50,6 @@ jobs:
       - run: |
           mkdir packages
           cp target/release/bundle/rpm/*.rpm target/release/bundle/deb/*.deb packages/
-          cd packages && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - name: Both packages install and their MCP server answers
         run: |
           cat > check.sh <<'SH'
@@ -65,8 +64,11 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: packages, path: packages, if-no-files-found: error }
 
+  macos:
+    uses: ./.github/workflows/macos.yml
+
   draft:
-    needs: [rust, interface, package]
+    needs: [rust, interface, package, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -78,7 +80,11 @@ jobs:
         with: { ref: "${{ github.ref }}" }
       - uses: actions/download-artifact@v8
         with: { name: packages, path: packages }
+      - uses: actions/download-artifact@v8
+        with: { name: pimp-macos-arm64, path: packages }
       - run: |
+          test "$(ls packages/*.rpm packages/*.deb packages/*.dmg | wc -l)" = 3
+          (cd packages && sha256sum * > SHA256SUMS && cat SHA256SUMS)
           git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
           git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > notes.md
           gh release create "$GITHUB_REF_NAME" packages/* --draft --verify-tag --title "PIMP ${GITHUB_REF_NAME#v}" --notes-file notes.md

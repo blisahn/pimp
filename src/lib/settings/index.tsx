@@ -32,9 +32,14 @@ export interface Settings {
 const key = "pimp.settings";
 const defaults: Settings = { language: "tr", folded: [], theme: "light", accent: "indigo", view: "list", hideDone: false };
 
+// Only a first start follows the system. Saved settings from any version keep their language.
+const systemLanguage = (): Language => navigator.language.toLowerCase().startsWith("tr") ? "tr" : "en";
+
 export function readSettings(): Settings {
   try {
-    const stored = JSON.parse(localStorage.getItem(key) ?? "{}");
+    const saved = localStorage.getItem(key);
+    if (saved === null) return { ...defaults, language: systemLanguage() };
+    const stored = JSON.parse(saved);
     return {
       area: stored?.area === "all" || Number.isSafeInteger(stored?.area) ? stored.area : undefined,
       menuCollapsed: stored?.menuCollapsed === true,

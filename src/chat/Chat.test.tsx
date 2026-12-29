@@ -14,6 +14,7 @@ vi.mock("@/lib/api", () => ({ loadApi: vi.fn() }));
 let api: Api;
 let saved: Conversation;
 beforeEach(async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("tr-TR");
   HTMLElement.prototype.scrollIntoView = vi.fn();
   HTMLElement.prototype.hasPointerCapture = () => false;
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });

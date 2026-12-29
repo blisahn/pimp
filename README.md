@@ -7,7 +7,7 @@
 The project manager that lives on your computer, tells you what matters today,<br>
 and comes with an AI assistant that actually does the work.
 
-<a href="#get-started"><img src="https://img.shields.io/badge/platform-Linux-1a5fc4?style=for-the-badge&logo=linux&logoColor=white" alt="Platform: Linux"></a>
+<a href="#get-started"><img src="https://img.shields.io/badge/platform-Linux_%7C_macOS_beta-1a5fc4?style=for-the-badge&logo=linux&logoColor=white" alt="Platform: Linux, macOS beta"></a>
 <a href="#under-the-hood"><img src="https://img.shields.io/badge/core-Rust-a84300?style=for-the-badge&logo=rust&logoColor=white" alt="Core: Rust"></a>
 <a href="#under-the-hood"><img src="https://img.shields.io/badge/shell-Tauri-0a6b4b?style=for-the-badge&logo=tauri&logoColor=white" alt="Shell: Tauri"></a>
 <a href="#your-data-stays-yours"><img src="https://img.shields.io/badge/data-local_first-b8236f?style=for-the-badge&logo=sqlite&logoColor=white" alt="Data: local first"></a>
@@ -48,7 +48,7 @@ itself. Each answer lists exactly what changed. Don't like it? **Undo all, one c
   <img src="docs/images/chat-light.webp" width="100%" alt="Recording: the assistant asks two questions, adds three tasks, and all three are undone with one click">
 </picture>
 
-- **Always at hand.** `Ctrl+J` opens it beside any page, or give it a page of its own.
+- **Always at hand.** `Ctrl+J` (`⌘J` on a Mac) opens it beside any page, or give it a page of its own.
 - **Your assistant, your model.** Use the **Codex** or **Claude Code** you already have, on your existing plan, or bring an
   OpenAI or Anthropic API key. Switch models in the middle of a conversation.
 - **It knows its limits.** It can read, add, edit and search the web. It can **never delete**, run commands or open your files.
@@ -75,7 +75,8 @@ It is always the same data, always up to date.
 
 ### 🎨 Make it yours
 
-Light, dark and true black. Five accent colors for light and dark. English and Turkish. Switch at any time.
+Light, dark and true black. Five accent colors for light and dark. English and Turkish, chosen from your
+system at first. Switch at any time.
 
 <img src="docs/images/colors.webp" width="100%" alt="Recording: the app changes through its accent colors and themes">
 
@@ -86,7 +87,7 @@ Light, dark and true black. Five accent colors for light and dark. English and T
 | 🎯 **Know what matters today** | The closest deadline, front and center, with the days you have left. |
 | 🚨 **Early warnings** | Projects that are late or at risk raise their hand before you ask. |
 | 🌍 **Honest deadlines** | Time zones are kept. Unverified dates are marked, never guessed. |
-| 🔎 **Find anything** | `Ctrl+K` jumps to any project, task or page. |
+| 🔎 **Find anything** | `Ctrl+K` (`⌘K` on a Mac) jumps to any project, task or page. |
 | 🧩 **Your stages, your fields** | Shape each area around the way you work. |
 
 ## Your data stays yours
@@ -100,13 +101,20 @@ Light, dark and true black. Five accent colors for light and dark. English and T
 
 ## Get started
 
-Download the package for your system from the [**latest release**](https://github.com/blisahn/pimp/releases/latest),
-then install it from the folder you saved it in:
+Download the file for your system from the [**latest release**](https://github.com/blisahn/pimp/releases/latest).
+
+**Linux.** Install it from the folder you saved it in:
 
 | | |
 |---|---|
 | **Fedora** | `sudo dnf install ./PIMP-*.x86_64.rpm` |
 | **Ubuntu 24.04** or newer | `sudo apt install ./PIMP_*_amd64.deb` |
+
+**macOS, beta.** For Macs with Apple silicon (M1 or newer) and macOS 13 or newer:
+
+1. Open the `.dmg` file and drag PIMP to **Applications**.
+2. Open PIMP. macOS stops it the first time, because the beta is not signed with an Apple certificate.
+3. Go to **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. You only do this once per version.
 
 <details>
 <summary><b>Build it yourself</b></summary>
@@ -118,7 +126,7 @@ You need Rust, Node.js and the [Tauri prerequisites](https://v2.tauri.app/start/
 ```bash
 git clone https://github.com/blisahn/pimp.git && cd pimp
 npm ci
-npx tauri build --bundles rpm   # or deb
+npx tauri build --bundles rpm   # or deb; on a Mac: app,dmg
 ```
 
 The package is in `target/release/bundle/`.
@@ -137,6 +145,8 @@ The package is in `target/release/bundle/`.
 claude mcp add pimp -- /usr/bin/pimp-mcp
 codex mcp add pimp -- /usr/bin/pimp-mcp
 ```
+
+On a Mac, use `/Applications/PIMP.app/Contents/MacOS/pimp-mcp` instead.
 
 </details>
 
@@ -165,7 +175,7 @@ No. Everything except the chat works without it.
 <details>
 <summary><b>Mac or Windows?</b></summary>
 <br>
-Not yet, but they are planned: macOS first, then Windows.
+macOS is in beta, for Apple silicon. Please report what does not work. Windows is planned.
 </details>
 
 <details>
