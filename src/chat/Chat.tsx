@@ -48,7 +48,7 @@ export function Chat({ options, project, open, page, covered }: {
   const history = earlier && !page;
   const { draft, setDraft, thread, freshFrom, messages, partial, id, running, following, activeId, unread, loading,
     choice, setChoice, answers, readError, retryRead, copyToNew, hasNewDraft, canSelect, send, select, deleted, announcement, sendError,
-    fileCards, addFiles, removeFile, filesForSend } = useConversation(options, visible && !history && !covered, page);
+    fileCards, addFiles, removeFile, filesForSend, canRetryRefusal } = useConversation(options, visible && !history && !covered, page);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     if (!loading) { setSlow(false); return; }
@@ -169,8 +169,9 @@ export function Chat({ options, project, open, page, covered }: {
       remember={id && item.questions.length ? values => answers.current.set(id, { index, values }) : undefined}
       send={!busySending && !changingKey && index === messages.length - 1 ? text => submit(text, context?.name ?? null, "card") : undefined}
       retry={!busySending && !changingKey && previous && (previous.text.trim() || filesForSend(retrySource, previous.attachments).length)
+        && (retrySource !== "retry-refusal" || canRetryRefusal(previous.attachments))
         ? () => submit(previous.text, previous.context, retrySource, previous.attachments) : undefined}/>;
-  }), [messages, busySending, changingKey, options, open, freshFrom, context, id, answers, fileCards, visible, history, covered]);
+  }), [messages, busySending, changingKey, options, open, freshFrom, context, id, answers, fileCards, visible, history, covered, canRetryRefusal]);
 
   const suggestions = context ? [
     w("Son tarihi resmi sayfadan kontrol et", "Check the deadline on the official page"),

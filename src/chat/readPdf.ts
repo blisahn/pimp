@@ -1,8 +1,27 @@
 import { getDocument, PDFWorker, PasswordResponses } from "pdfjs-dist/legacy/build/pdf.mjs";
+import type { TextItem } from "pdfjs-dist/types/src/display/api";
 import { attachmentError, attachmentLimits as limits } from "@/lib/attachmentFrame";
 import { encodeCanvas, releaseCanvas, type LocalAttachmentIssue } from "./prepareAttachment";
 
 const assets = new URL(import.meta.env.BASE_URL + "pdfjs/", document.baseURI).href;
+
+function needsSpace(previous: TextItem, next: TextItem) {
+  if (previous.hasEOL || !previous.str || !next.str || /\s$/.test(previous.str) || /^\s/.test(next.str)) return false;
+  const [a, b, , , x, y] = previous.transform;
+  const [c, d, , , nextX, nextY] = next.transform;
+  const scale = Math.hypot(a, b);
+  const nextScale = Math.hypot(c, d);
+  if (!scale || !nextScale || previous.dir === "ttb" || next.dir === "ttb"
+    || (a * c + b * d) / (scale * nextScale) < 0.99) return false;
+  const dx = nextX - x;
+  const dy = nextY - y;
+  const along = (dx * a + dy * b) / scale;
+  const across = Math.abs(dx * b - dy * a) / scale;
+  const fontHeight = Math.min(previous.height, next.height);
+  return across <= fontHeight * 0.25
+    && Math.max(along - previous.width, -along - next.width) > fontHeight * 0.2;
+}
+
 export async function readPdf(bytes: Uint8Array<ArrayBuffer>, availablePages: number, signal: AbortSignal) {
   signal.throwIfAborted();
   // Use the app's worker directly. pdf.js otherwise wraps custom-scheme URLs
@@ -22,6 +41,7 @@ export async function readPdf(bytes: Uint8Array<ArrayBuffer>, availablePages: nu
   port.addEventListener("error", workerError, { once: true });
   signal.addEventListener("abort", abort, { once: true });
   let task: ReturnType<typeof getDocument> | undefined;
+  let opened = false;
   // pdf.js transfers ownership of this buffer to its worker.
   try {
     task = getDocument({
@@ -33,6 +53,8 @@ export async function readPdf(bytes: Uint8Array<ArrayBuffer>, availablePages: nu
       // The main thread can use XHR for local assets on custom schemes.
       useWorkerFetch: false,
       useWasm: false,
+      stopAtErrors: true,
+      maxImageSize: 40_000_000,
       disableWorkerRendering: true,
       enableXfa: false,
       useSystemFonts: false,
@@ -44,6 +66,7 @@ export async function readPdf(bytes: Uint8Array<ArrayBuffer>, availablePages: nu
     signal.throwIfAborted();
     if (pdf.numPages > limits.pdfPages || pdf.numPages > availablePages) throw attachmentError("too_many_pages");
     if (pdf.numPages < 1) throw { local: "broken_pdf" satisfies LocalAttachmentIssue };
+    opened = true;
     const pictures: Uint8Array[] = [];
     const pieces: string[] = [];
     // Leave one extra code point so Rust records that it shortened the text.
@@ -62,10 +85,14 @@ export async function readPdf(bytes: Uint8Array<ArrayBuffer>, availablePages: nu
       const page = await wait(pdf.getPage(index));
       try {
         if (remaining > 0) {
+          let previous: TextItem | undefined;
           for (const item of (await wait(page.getTextContent())).items) {
-            if (!("str" in item) || remaining === 0) continue;
+            if (remaining === 0) break;
+            if (!("str" in item)) continue;
+            if (previous && needsSpace(previous, item)) append(" ");
             append(item.str);
-            append(item.hasEOL ? "\n" : " ");
+            if (item.hasEOL) append("\n");
+            previous = item;
           }
           append("\n\n");
         }
@@ -104,7 +131,7 @@ export async function readPdf(bytes: Uint8Array<ArrayBuffer>, availablePages: nu
     if ((error as { code?: string } | null)?.code === "chat_attachment") throw error;
     const code = (error as { code?: number } | null)?.code;
     const local: LocalAttachmentIssue = code === PasswordResponses.NEED_PASSWORD || code === PasswordResponses.INCORRECT_PASSWORD
-      ? "encrypted_pdf" : "broken_pdf";
+      ? "encrypted_pdf" : opened ? "partial_pdf" : "broken_pdf";
     throw { local };
   } finally {
     signal.removeEventListener("abort", abort);

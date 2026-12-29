@@ -1397,7 +1397,7 @@ test("files are staged one at a time and a removed in-flight file is discarded o
   expect(screen.queryByText("first.txt")).toBeNull();
 });
 
-test.each(["file_rejected", "model_unavailable"] as const)("restores the original files once on %s and Retry respects removal", async error => {
+test.each(["file_rejected", "model_unavailable"] as const)("restores files on %s and uses Send when the draft changes", async error => {
   const underlying = api.chatAttach;
   const staged: string[] = [];
   api.chatAttach = async frame => {
@@ -1408,7 +1408,7 @@ test.each(["file_rejected", "model_unavailable"] as const)("restores the origina
   api.chatDiscard = vi.fn(async () => { throw { code: "chat_attachment", reason: "not_staged" }; });
   api.chatSend = vi.fn<Api["chatSend"]>(async (request, onEvent) => {
     const attachments = staged.flatMap((id, i) => request.attachments?.includes(id)
-      ? [{ id, name: i === 0 ? "try.txt" : "remove.txt", kind: "text" as const, media_type: "text/plain", size: 17, pages: null }] : []);
+      ? [{ id, name: ["try.txt", "remove.txt", "replacement.txt"][i]!, kind: "text" as const, media_type: "text/plain", size: 17, pages: null }] : []);
     onEvent({ type: "started", data: saved.id });
     return { ...saved, messages: [{ ...saved.messages[0]!, text: request.text, attachments }, { ...saved.messages[1]!, error }] };
   });
@@ -1419,13 +1419,67 @@ test.each(["file_rejected", "model_unavailable"] as const)("restores the origina
   click("Gönder");
   await screen.findByText(failures[error][0]);
   expect(screen.getAllByRole("button", { name: "try.txt dosyasını kaldır" })).toHaveLength(1);
+  expect(button("Tekrar dene")).toHaveProperty("disabled", false);
   click("remove.txt dosyasını kaldır");
-  click("Tekrar dene");
+  expect(screen.queryByRole("button", { name: "Tekrar dene" })).toBeNull();
+  pickFiles(textFile("replacement.txt"));
+  await waitFor(() => expect(button("Gönder")).toHaveProperty("disabled", false));
+  expect(screen.queryByRole("button", { name: "Tekrar dene" })).toBeNull();
+  click("Gönder");
   await waitFor(() => expect(api.chatSend).toHaveBeenCalledTimes(2));
-  expect(api.chatSend).toHaveBeenLastCalledWith(expect.objectContaining({ attachments: [staged[0]] }), expect.anything());
+  expect(api.chatSend).toHaveBeenLastCalledWith(expect.objectContaining({ attachments: [staged[0], staged[2]] }), expect.anything());
   await screen.findByRole("button", { name: "try.txt dosyasını kaldır" });
   expect(screen.queryByRole("button", { name: "remove.txt dosyasını kaldır" })).toBeNull();
   expect(screen.queryByText("Bu dosya bir sohbette kayıtlı.")).toBeNull();
+});
+
+test("an earlier file rejection allows retrying a text-only message", async () => {
+  api.chatSend = vi.fn<Api["chatSend"]>(async (request, onEvent) => {
+    onEvent({ type: "started", data: saved.id });
+    return { ...saved, messages: [{ ...saved.messages[0]!, text: request.text },
+      { ...saved.messages[1]!, error: "file_rejected", notices: ["earlier_files_rejected"] }] };
+  });
+  const input = await start();
+  fireEvent.change(input, { target: { value: "First question" } });
+  click("Gönder");
+  await screen.findByText(notices.earlier_files_rejected[0]);
+  click("Tekrar dene");
+  expect(api.chatSend).toHaveBeenCalledTimes(2);
+  expect(api.chatSend).toHaveBeenLastCalledWith(expect.objectContaining({ text: "First question" }), expect.anything());
+});
+
+test("an offscreen preview is freed after its dialog closes and loaded again on return", async () => {
+  let intersect!: (inRange: boolean) => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: IntersectionObserverCallback) {
+      intersect = isIntersecting => callback([{ isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+    }
+    observe() {}
+    disconnect = disconnect;
+  });
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = vi.fn(() => "blob:fictional-preview");
+    static revokeObjectURL = revoke;
+  });
+  saved.messages[0]!.attachments = [{ id: "fixture", name: "preview.jpg", size: 4, kind: "image", media_type: "image/jpeg", pages: null }];
+  const open = api.chatOpen;
+  api.chatOpen = id => id === saved.id ? Promise.resolve(saved) : open(id);
+  api.chatAttachment = vi.fn(async () => new ArrayBuffer(4));
+  await earlier();
+  expect(api.chatAttachment).not.toHaveBeenCalled();
+  act(() => intersect(true));
+  fireEvent.click(await screen.findByRole("button", { name: "preview.jpg dosyasını büyüt" }));
+  act(() => intersect(false));
+  expect(revoke).not.toHaveBeenCalled();
+  expect(screen.getByRole("dialog", { name: "preview.jpg" })).toBeTruthy();
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:fictional-preview"));
+  expect(disconnect).not.toHaveBeenCalled();
+  act(() => intersect(true));
+  await screen.findByRole("button", { name: "preview.jpg dosyasını büyüt" });
+  expect(api.chatAttachment).toHaveBeenCalledTimes(2);
 });
 
 test("copying from a missing chat moves its staged file to the new draft", async () => {

@@ -21,36 +21,47 @@ function AttachmentCard({ name, size, file, issue, pending, visible, remove }: {
   const item = useRef<HTMLLIElement>(null);
   const objectURL = useRef<string>(undefined);
   const [preview, setPreview] = useState<{ url?: string; error?: AttachmentIssue }>();
+  const [near, setNear] = useState(false);
+  const [open, setOpen] = useState(false);
   const previewId = file?.id;
   const previewType = file?.kind === "pdf" ? "image/jpeg" : file?.kind === "image" ? file.media_type : undefined;
 
   useEffect(() => {
+    const target = item.current;
+    if (!visible || !previewId || !previewType || issue || !target) {
+      setNear(false);
+      setOpen(false);
+      return;
+    }
+    if (typeof IntersectionObserver !== "function") {
+      setNear(true);
+      return;
+    }
+    const observer = new IntersectionObserver(entries => {
+      const entry = entries.at(-1);
+      if (entry) setNear(entry.isIntersecting);
+    }, { root: target.closest(".chat-files-draft, [role=log]"), rootMargin: "400px" });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [previewId, previewType, issue, visible]);
+
+  const keepPreview = visible && (near || open);
+  useEffect(() => {
     setPreview(undefined);
-    if (!visible || !previewId || !previewType || issue) return;
+    if (!keepPreview || !previewId || !previewType || issue) return;
     let cancelled = false;
-    let observer: IntersectionObserver | undefined;
-    const load = () => {
-      observer?.disconnect();
-      client.chatAttachment(previewId).then(bytes => {
-        if (cancelled) return;
-        objectURL.current = URL.createObjectURL(new Blob([bytes], { type: previewType }));
-        setPreview({ url: objectURL.current });
-      }).catch(error => {
-        if (!cancelled) setPreview({ error: fileIssue(error) });
-      });
-    };
-    if (typeof IntersectionObserver === "function" && item.current) {
-      observer = new IntersectionObserver(entries => {
-        if (entries.some(entry => entry.isIntersecting)) load();
-      });
-      observer.observe(item.current);
-    } else load();
+    client.chatAttachment(previewId).then(bytes => {
+      if (cancelled) return;
+      objectURL.current = URL.createObjectURL(new Blob([bytes], { type: previewType }));
+      setPreview({ url: objectURL.current });
+    }).catch(error => {
+      if (!cancelled) setPreview({ error: fileIssue(error) });
+    });
     return () => {
       cancelled = true;
-      observer?.disconnect();
       releasePreview();
     };
-  }, [client, previewId, previewType, issue, visible]);
+  }, [client, previewId, previewType, issue, keepPreview]);
 
   function releasePreview() {
     if (objectURL.current) URL.revokeObjectURL(objectURL.current);
@@ -61,11 +72,12 @@ function AttachmentCard({ name, size, file, issue, pending, visible, remove }: {
   const Icon = file?.kind === "image" ? Image : file ? FileText : File;
   const problem = issue ?? preview?.error;
   return <li ref={item} className="chat-file">
-    {preview?.url ? <Dialog>
+    {preview?.url ? <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <button type="button" className="chat-file-preview" aria-label={t.preview(label)}>
           <img src={preview.url} alt="" onError={() => {
             releasePreview();
+            setOpen(false);
             setPreview({ error: "no_preview" });
           }}/>
         </button>

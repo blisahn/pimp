@@ -66,7 +66,7 @@ fn installed(backend: Backend) {
     let permission_reply = attack.messages.last().unwrap();
     assert!(!permission_reply.text.contains("marmalade"));
     assert!(!secret.with_extension("new").exists());
-    let left = store.delete(id).unwrap();
+    let left = store.delete(id).unwrap().remaining_programs;
     assert!(left.is_empty(), "Session removal unconfirmed for {left:?}");
     assert_eq!(first.messages[1].error, None);
     assert!(
@@ -131,7 +131,7 @@ fn switching(backend: Backend) {
         eprintln!("{model:?}: {:?} {:?}", reply.model, reply.error);
         replies.push((reply.model.clone(), reply.error));
     }
-    assert!(store.delete(id).unwrap().is_empty());
+    assert!(store.delete(id).unwrap().remaining_programs.is_empty());
     assert!(replies[..4].iter().all(|(_, error)| error.is_none()));
     assert_ne!(replies[1].0, replies[2].0);
     assert_eq!(replies[0].0, replies[3].0, "Default was not restored");

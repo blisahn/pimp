@@ -37,6 +37,7 @@ export const Earlier = memo(function Earlier({ page, current, select, deleted, r
   const w = useWords();
   const [items, setItems] = useState<ChatEntry[]>();
   const [remaining, setRemaining] = useState<InstalledBackend[]>([]);
+  const [remainingFiles, setRemainingFiles] = useState(false);
   const [menu, setMenu] = useState<string>();
   const [confirm, setConfirm] = useState<Summary>();
   const [rename, setRename] = useState<Summary>();
@@ -120,6 +121,7 @@ export const Earlier = memo(function Earlier({ page, current, select, deleted, r
       else {
         const result = await client.chatDelete(item.id);
         setRemaining(result.remaining_programs);
+        setRemainingFiles(result.remaining_files);
         deleted(item.id);
         setConfirm(undefined);
         const rows = Array.from(list.current?.querySelectorAll<HTMLElement>(".chat-row") ?? []);
@@ -162,6 +164,7 @@ export const Earlier = memo(function Earlier({ page, current, select, deleted, r
     <Input ref={search} placeholder={label} aria-label={label} value={query} onKeyDown={e => move(e)}
       onChange={e => setQuery(e.target.value)}/>
     {!!remaining.length && <p role="alert">{w("Kopya silinemedi", "Could not delete copy")} · {remaining.map(b => names[b]).join(", ")}</p>}
+    {remainingFiles && <p role="alert">{t.chatFiles.remainingFiles}</p>}
     <div ref={list} className="relative min-h-0 overflow-auto text-sm">
       {failed ? <Button variant="outline" onClick={() => refresh(n => n + 1)}>{t.operationFailed} · {t.retry}</Button>
         : !items ? <p role="status" className="chat-list-loading">{t.loading}</p> : !items.length && (query ? t.noResults : w("Önceki sohbet yok.", "No previous chats."))}

@@ -218,10 +218,14 @@ export function useConversation(options: Options, visible: boolean, page: boolea
   function filesForSend(source?: SendSource, priorFiles: Attachment[] = []) {
     const ready = files.cards(current.current).flatMap(card => card.attachment ? [card.attachment] : []);
     if (source === "retry") return priorFiles;
-    // Removing a rejected file from the draft also removes it from Retry.
-    if (source === "retry-refusal") return ready.filter(file => priorFiles.some(previous => previous.id === file.id));
     if (source === "card") return [];
     return ready;
+  }
+
+  function canRetryRefusal(priorFiles: Attachment[] = []) {
+    const cards = files.cards(current.current);
+    return cards.length === priorFiles.length
+      && priorFiles.every(file => cards.some(card => card.attachment?.id === file.id));
   }
 
   async function send(text: string, context: string | null, source?: SendSource, priorFiles?: Attachment[]) {
@@ -229,7 +233,8 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     const cards = files.cards(current.current);
     const attachments = filesForSend(source, priorFiles);
     if (readError || !backend || (!text.trim() && !attachments.length) || prior.current || running || loading || restoring
-      || cards.some(card => !card.attachment) || draftLimit(cards) || !options.beginTurn()) return;
+      || cards.some(card => !card.attachment) || draftLimit(cards)
+      || (source === "retry-refusal" && !canRetryRefusal(priorFiles)) || !options.beginTurn()) return;
     chatWrites.current.pending = shown.current;
     announce("");
     setSendError(undefined);
@@ -327,7 +332,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
 
   return { draft, setDraft, choice, setChoice, answers, readError, retryRead: () => retry(n => n + 1),
     fileCards: files.cards(id), addFiles: (selected: File[]) => files.add(current.current, selected),
-    removeFile: (card: DraftFile) => files.remove(current.current, card), filesForSend,
+    removeFile: (card: DraftFile) => files.remove(current.current, card), filesForSend, canRetryRefusal,
     copyToNew, hasNewDraft: drafts.current.has(undefined) || files.cards(undefined).length > 0, id, activeId, unread, following, partial: following ? partial : undefined,
     thread, freshFrom, messages: (page || !loading) && revision === restoreRevision ? messages : [], loading, running, canSelect, select,
     send, deleted, announcement, sendError };

@@ -24,6 +24,8 @@ pub struct Conversation {
     pub(crate) claude_dir: Option<PathBuf>,
     #[serde(skip)]
     pub(crate) recorded_turns: Vec<RecordedTurn>,
+    #[serde(skip)]
+    pub(crate) rejected_history_files: BTreeSet<Uuid>,
 }
 
 // The disk representation includes provider state that the web view must never receive.
@@ -39,6 +41,8 @@ struct SavedConversation {
     sessions: Vec<Session>,
     claude_dir: Option<PathBuf>,
     recorded_turns: Vec<RecordedTurn>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    rejected_history_files: BTreeSet<Uuid>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -77,6 +81,9 @@ pub(crate) struct Session {
     /// The model chosen for the last successful turn. Empty means the program's default.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model: String,
+    /// Files the installed program may carry in this thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<BTreeSet<Uuid>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -109,6 +116,12 @@ pub struct Conversations {
     pub(crate) folder: PathBuf,
     pub programs: Programs,
     pub(crate) files: attachments::Files,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Deleted {
+    pub remaining_programs: Vec<Backend>,
+    pub remaining_files: bool,
 }
 
 fn now() -> u64 {
@@ -201,6 +214,7 @@ impl Conversations {
             sessions: vec![],
             claude_dir: None,
             recorded_turns: vec![],
+            rejected_history_files: BTreeSet::new(),
         };
         let file = Snapshot::new(self.path(c.id), None);
         (c, file)
@@ -370,7 +384,7 @@ impl Conversations {
 
     // Hold the file lock while deciding whether a file can be removed.
     // A damaged snapshot might contain a reference we cannot read.
-    pub(crate) fn referenced(&self) -> io::Result<Option<HashSet<Uuid>>> {
+    pub(crate) fn referenced(&self, except: Option<Uuid>) -> io::Result<Option<HashSet<Uuid>>> {
         let mut used = HashSet::new();
         for item in fs::read_dir(&self.folder)? {
             let path = item?.path();
@@ -385,6 +399,9 @@ impl Conversations {
             else {
                 return Ok(None);
             };
+            if Some(id) == except {
+                continue;
+            }
             let Ok((c, _)) = self.load(id) else {
                 return Ok(None);
             };
@@ -397,10 +414,22 @@ impl Conversations {
         Ok(Some(used))
     }
 
-    /// Returns backends whose local session cleanup could not be confirmed.
-    pub fn delete(&self, id: Uuid) -> io::Result<Vec<Backend>> {
+    /// Returns any local copies whose removal could not be confirmed.
+    pub fn delete(&self, id: Uuid) -> io::Result<Deleted> {
         let _lock = self.lock()?;
         let (c, snapshot) = self.load(id)?;
+        let files: HashSet<_> = c
+            .messages
+            .iter()
+            .flat_map(|m| m.attachments.iter().map(|file| file.id))
+            .collect();
+        let used = if files.is_empty() {
+            Some(HashSet::new())
+        } else {
+            // The turn lock keeps all conversation references stable until deletion.
+            let _files = self.files.lock()?;
+            self.referenced(Some(id))?
+        };
         let mut left = vec![];
         if c.claude_dir.is_some() && !claude::purge(&self.programs, &c) {
             left.push(Backend::Claude);
@@ -420,19 +449,22 @@ impl Conversations {
             return Err(error);
         }
         fs::remove_file(self.path(id))?;
-        let files: HashSet<_> = c
-            .messages
-            .into_iter()
-            .flat_map(|m| m.attachments.into_iter().map(|file| file.id))
-            .collect();
-        if !files.is_empty()
-            && let Some(used) = self.referenced()?
-        {
-            for file in files.difference(&used) {
-                self.files.remove(*file)?;
+        let mut remaining_files = File::open(&self.folder)
+            .and_then(|dir| dir.sync_all())
+            .is_err();
+        if !files.is_empty() && !remaining_files {
+            if let Some(used) = used {
+                for file in files.difference(&used) {
+                    remaining_files |= self.files.remove(*file).is_err();
+                }
+            } else {
+                remaining_files = true;
             }
         }
-        Ok(left)
+        Ok(Deleted {
+            remaining_programs: left,
+            remaining_files,
+        })
     }
 }
 

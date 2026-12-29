@@ -50,6 +50,7 @@ export const notices: Record<ChatNotice, Pair> = {
   compacted: ["Eski mesajlar özetlendi.", "Older messages summarized."],
   api_session_restarted: ["API oturumu yeniden başladı.", "API session restarted."],
   pdf_pictures_omitted: [tr.chatFiles.omitted, en.chatFiles.omitted],
+  earlier_files_rejected: [tr.chatFiles.earlierRejected, en.chatFiles.earlierRejected],
 };
 
 type Labels = [Pair, Pair, Pair];

@@ -150,6 +150,14 @@ impl Budget {
         };
         Ok(())
     }
+
+    pub fn intersect(self, other: Self) -> Self {
+        Self {
+            files: self.files.min(other.files),
+            bytes: self.bytes.min(other.bytes),
+            pages: self.pages.min(other.pages),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -639,7 +647,8 @@ impl Files {
                 .ok()
                 .and_then(|at| now.duration_since(at).ok());
             if age.is_some_and(|age| age > Duration::from_secs(24 * 60 * 60)) {
-                Self::remove_at(&root, leaf)?;
+                // One damaged directory must not prevent cleanup of other files.
+                let _ = Self::remove_at(&root, leaf);
             }
         }
         root.sync_all()
@@ -657,7 +666,7 @@ impl Conversations {
 
     pub fn discard(&self, id: Uuid) -> io::Result<()> {
         let _lock = self.files.lock()?;
-        if self.referenced()?.is_none_or(|used| used.contains(&id)) {
+        if self.referenced(None)?.is_none_or(|used| used.contains(&id)) {
             return Err(AttachmentError::NotStaged.into());
         }
         self.files.remove(id)
@@ -665,7 +674,7 @@ impl Conversations {
 
     pub fn cleanup_attachments(&self, now: SystemTime) -> io::Result<()> {
         let _lock = self.files.lock()?;
-        if let Some(used) = self.referenced()? {
+        if let Some(used) = self.referenced(None)? {
             self.files.sweep(&used, now)?;
         }
         Ok(())
@@ -708,14 +717,22 @@ impl Wire {
 }
 
 impl Files {
-    pub fn blocks(&self, file: &Attachment, wire: Wire, pictures_left: &mut usize) -> Vec<Value> {
-        let Ok(blocks) = self.read_blocks(file, wire, pictures_left) else {
-            return vec![wire.text(format!(
-                "Attachment {} is missing or unreadable.",
-                json!(file.name)
-            ))];
-        };
-        blocks
+    pub fn blocks(
+        &self,
+        file: &Attachment,
+        wire: Wire,
+        pictures_left: &mut usize,
+    ) -> (Vec<Value>, bool) {
+        match self.read_blocks(file, wire, pictures_left) {
+            Ok(blocks) => (blocks, true),
+            Err(_) => (
+                vec![wire.text(format!(
+                    "Attachment {} is missing or unreadable.",
+                    json!(file.name)
+                ))],
+                false,
+            ),
+        }
     }
 
     fn read_blocks(

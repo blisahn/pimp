@@ -1,7 +1,7 @@
 import { attachmentError, attachmentLimits as limits, attachmentName, attachmentType, checkText, packAttachment } from "@/lib/attachmentFrame";
 import { currentMessages } from "@/lib/i18n/messages";
 
-export type LocalAttachmentIssue = "unreadable_image" | "broken_pdf" | "encrypted_pdf" | "read_failed";
+export type LocalAttachmentIssue = "unreadable_image" | "broken_pdf" | "partial_pdf" | "encrypted_pdf" | "read_failed";
 
 export function readBytes(blob: Blob, signal: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {
   signal.throwIfAborted();

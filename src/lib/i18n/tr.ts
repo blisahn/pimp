@@ -31,6 +31,8 @@ export const tr = {
     codexPages: "Codex, PDF’lerin ilk sayfalarından toplam en fazla 20 görsel görür.",
     rejected: "Asistan dosyayı kabul etmedi. Dosyayı değiştir veya kaldırıp tekrar gönder.",
     omitted: "Codex’e bazı PDF sayfalarının görselleri gönderilmedi.",
+    earlierRejected: "Asistan önceki dosyaları kabul etmedi. Önceki dosyalar olmadan tekrar deneyebilirsin.",
+    remainingFiles: "Sohbet silindi. Bazı dosya kopyaları temizlenemedi.",
     kinds: { image: "Görsel", pdf: "PDF", document: "Word belgesi", text: "Metin dosyası" },
     errors: {
       invalid_frame: "Dosya hazırlanamadı. Yeniden ekle.",
@@ -45,6 +47,7 @@ export const tr = {
       empty_message: "Bir mesaj yaz veya dosya ekle.",
       unreadable_image: "Görsel açılamadı. HEIC gibi biçimleri PNG veya JPEG olarak kaydedip yeniden ekle.",
       broken_pdf: "PDF okunamadı. Dosyanın sağlam bir kopyasını seç.",
+      partial_pdf: "PDF’in bir bölümü açılamadı. Dosyayı bir PDF okuyucuda açıp yeniden PDF olarak yazdır, sonra onu ekle.",
       encrypted_pdf: "PDF parola korumalı. Parolasız bir kopyasını ekle.",
       read_failed: "Dosya okunamadı veya kaydedilemedi. Yeniden ekle.",
     },

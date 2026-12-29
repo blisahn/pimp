@@ -66,7 +66,7 @@ export interface ChatStep {
 }
 
 export type ChatNotice = "history_shortened" | "session_lost" | "retrying" | "compacted" | "api_session_restarted"
-  | "pdf_pictures_omitted";
+  | "pdf_pictures_omitted" | "earlier_files_rejected";
 
 export interface Question {
   title: string;
@@ -138,7 +138,7 @@ export interface ChatApi {
   chatRename(id: ConversationId, title: string): Promise<void>;
   chatList(query?: string, signal?: AbortSignal): Promise<ChatEntry[]>;
   chatOpen(id: ConversationId): Promise<Conversation>;
-  chatDelete(id: ConversationId): Promise<{ remaining_programs: InstalledBackend[] }>;
+  chatDelete(id: ConversationId): Promise<{ remaining_programs: InstalledBackend[]; remaining_files: boolean }>;
   chatSend(request: ChatSendRequest, onEvent: (event: ChatEvent) => void): Promise<Conversation>;
   chatStatusTurn(): Promise<ChatTurnStatus>;
   chatCancel(): Promise<void>;

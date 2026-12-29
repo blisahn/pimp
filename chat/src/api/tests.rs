@@ -339,7 +339,7 @@ fn tools_search_and_byte_identical_reopen() {
                 last(&send(&reopened, id, provider, "", |_| {}, &NEVER)).text,
                 "Reopened."
             );
-            assert!(reopened.delete(id).unwrap().is_empty());
+            assert!(reopened.delete(id).unwrap().remaining_programs.is_empty());
         });
     }
 }
@@ -953,6 +953,7 @@ fn test_turn<'a>(
         candidate: Some(0),
         text_saved: None,
         restored: false,
+        sent_files: BTreeSet::new(),
     }
 }
 
@@ -1573,10 +1574,10 @@ fn api_file_payloads_are_built_from_private_references_and_missing_files_become_
                 .unwrap()
                 .contains("pimp_attachment")
         );
-        let request = session.request_with_files(&turn).unwrap();
+        let (request, _) = session.request_with_files(&turn).unwrap();
         assert_eq!(
             request.to_string(),
-            session.request_with_files(&turn).unwrap().to_string()
+            session.request_with_files(&turn).unwrap().0.to_string()
         );
         let blocks = input(provider, &request)[0]["content"].as_array().unwrap();
         let image_data = base64::Engine::encode(
@@ -1619,7 +1620,7 @@ fn api_file_payloads_are_built_from_private_references_and_missing_files_become_
             !request.to_string().contains("X:/") && !request.to_string().contains("browser claim")
         );
         fs::remove_file(root.path().join(format!("files/{}/data", image.id))).unwrap();
-        let request = session.request_with_files(&turn).unwrap();
+        let (request, _) = session.request_with_files(&turn).unwrap();
         let body = request.to_string();
         assert!(body.contains(r#"Attachment \"photo.jpg\" is missing or unreadable."#));
         assert!(!body.contains(&image_data) && body.contains(&pdf_data));
@@ -1632,7 +1633,8 @@ fn api_file_payloads_are_built_from_private_references_and_missing_files_become_
             .as_ref()
             .unwrap()
             .request_with_files(&turn)
-            .unwrap();
+            .unwrap()
+            .0;
         assert!(request.to_string().contains("is missing or unreadable"));
     }
 }
@@ -1668,7 +1670,8 @@ fn anthropic_attachment_blocks_follow_the_question_results() {
         .as_ref()
         .unwrap()
         .request_with_files(&turn)
-        .unwrap();
+        .unwrap()
+        .0;
     let blocks = input(provider, &request).last().unwrap()["content"]
         .as_array()
         .unwrap();
@@ -1738,4 +1741,183 @@ fn api_attachment_budget_restarts_and_retains_newest_files_with_headroom() {
             );
         }
     }
+}
+
+#[test]
+fn model_refusal_drops_live_refs_and_does_not_replay_them() {
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let root = tempfile::tempdir().unwrap();
+        let chat = chat(root.path());
+        let (mut c, mut file) = chat.draft();
+        let mut ignore = |_| {};
+        let mut turn = test_turn(&chat, &mut c, &mut file, provider, &mut ignore);
+        let attachment = stage_file(&chat, json!({"name":"refused.txt"}), b"refused contents");
+        turn.c.messages[0].attachments = vec![attachment.clone()];
+        prepare(&mut turn, provider, "fixture", &[], false).unwrap();
+
+        turn.finish_files(Err(Failure::ModelUnavailable));
+        turn.answer().error = Some(Failure::ModelUnavailable);
+        let session = turn.c.api.as_ref().unwrap();
+        assert!(Session::referenced_files(&session.items).next().is_none());
+        turn.save().unwrap();
+        let (reopened, _) = chat.load(turn.c.id).unwrap();
+        assert_eq!(
+            reopened.messages[0].attachments,
+            std::slice::from_ref(&attachment)
+        );
+
+        push_turn(turn.c, provider);
+        prepare(&mut turn, provider, "new model", &[], false).unwrap();
+        let session = turn.c.api.as_ref().unwrap();
+        let (body, _) = session.request_with_files(&turn).unwrap();
+        assert!(!body.to_string().contains("refused contents"));
+
+        push_turn(turn.c, provider);
+        let at = turn.c.messages.len() - 2;
+        turn.c.messages[at].attachments = vec![attachment];
+        prepare(&mut turn, provider, "new model", &[], false).unwrap();
+        let (body, _) = turn
+            .c
+            .api
+            .as_ref()
+            .unwrap()
+            .request_with_files(&turn)
+            .unwrap();
+        assert!(body.to_string().contains("refused contents"));
+    }
+}
+
+#[test]
+fn repeating_a_file_in_a_live_api_session_counts_it_once() {
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let root = tempfile::tempdir().unwrap();
+        let chat = chat(root.path());
+        let (mut c, mut file) = chat.draft();
+        let mut ignore = |_| {};
+        let mut turn = test_turn(&chat, &mut c, &mut file, provider, &mut ignore);
+        let pdf = |name| stage_file(&chat, json!({"name":name,"page_count":50}), b"%PDF-1.7");
+        let first = pdf("first.pdf");
+        turn.c.messages[0].attachments = vec![first.clone(), pdf("second.pdf")];
+        prepare(&mut turn, provider, "fixture", &[], false).unwrap();
+        push_turn(turn.c, provider);
+        turn.c.messages[2].attachments = vec![first.clone()];
+        assert!(prepare(&mut turn, provider, "fixture", &[], false).unwrap());
+        let session = turn.c.api.as_ref().unwrap();
+        assert_eq!(
+            Session::referenced_files(&session.items)
+                .filter(|r| r["id"] == json!(first.id))
+                .count(),
+            1
+        );
+        let (body, _) = session.request_with_files(&turn).unwrap();
+        assert_eq!(
+            body.to_string()
+                .matches("Attachment name (quoted):")
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn api_budget_restart_also_limits_files_and_bytes_in_the_new_message() {
+    let root = tempfile::tempdir().unwrap();
+    let chat = chat(root.path());
+    let (mut c, mut file) = chat.draft();
+    let mut ignore = |_| {};
+    let provider = Provider::OpenAi;
+    let mut turn = test_turn(&chat, &mut c, &mut file, provider, &mut ignore);
+    // More than ten earlier files, all small enough to fit the byte allowance.
+    for count in [6, 5] {
+        let index = turn.c.messages.len() - 2;
+        turn.c.messages[index].attachments = (0..count)
+            .map(|i| stage_file(&chat, json!({"name":format!("{i}.txt")}), b"tiny"))
+            .collect();
+        prepare(&mut turn, provider, "fixture", &[], false).unwrap();
+        push_turn(turn.c, provider);
+    }
+    let pdf = |name, pages, size| {
+        let mut data = b"%PDF-1.7".to_vec();
+        data.resize(size, b' ');
+        stage_file(&chat, json!({"name":name,"page_count":pages}), &data)
+    };
+    turn.c.messages[4].attachments = vec![
+        pdf("earlier-a.pdf", 45, 4_000_001),
+        pdf("earlier-b.pdf", 45, 4_000_001),
+    ];
+    prepare(&mut turn, provider, "fixture", &[], false).unwrap();
+    push_turn(turn.c, provider);
+    turn.c.messages[6].attachments = vec![
+        pdf("latest-a.pdf", 20, 8_000_000),
+        pdf("latest-b.pdf", 1, 8_000_000),
+    ];
+    assert!(!prepare(&mut turn, provider, "fixture", &[], false).unwrap());
+    let session = turn.c.api.as_ref().unwrap();
+    let files = attachment_index(turn.c);
+    let mut budget = Budget::MESSAGE;
+    let mut count = 0;
+    for reference in Session::referenced_files(&session.items) {
+        budget
+            .take(files[&uuid(&reference["id"]).unwrap()])
+            .unwrap();
+        count += 1;
+    }
+    assert_eq!(count, Budget::MESSAGE.files);
+}
+
+#[test]
+fn api_refusal_of_a_history_only_file_allows_the_next_text_request() {
+    let root = tempfile::tempdir().unwrap();
+    let chat = chat(root.path());
+    let (mut c, mut file) = chat.draft();
+    let mut ignore = |_| {};
+    let provider = Provider::Anthropic;
+    let mut turn = test_turn(&chat, &mut c, &mut file, provider, &mut ignore);
+    let added = stage_file(
+        &chat,
+        json!({"name":"earlier.pdf","page_count":1}),
+        b"%PDF-1.7",
+    );
+    let missing = stage_file(
+        &chat,
+        json!({"name":"missing.pdf","page_count":1}),
+        b"%PDF-1.7",
+    );
+    turn.c.messages[0].attachments = vec![added.clone(), missing.clone()];
+    prepare(&mut turn, provider, "fixture", &[], false).unwrap();
+    fs::remove_file(root.path().join(format!("files/{}/data", missing.id))).unwrap();
+    push_turn(turn.c, provider);
+    prepare(&mut turn, provider, "fixture", &[], false).unwrap();
+    let (_, sent) = turn
+        .c
+        .api
+        .as_ref()
+        .unwrap()
+        .request_with_files(&turn)
+        .unwrap();
+    assert_eq!(sent, BTreeSet::from([added.id]));
+
+    turn.sent_files = sent;
+    turn.finish_files(Err(Failure::FileRejected));
+    turn.answer().error = Some(Failure::FileRejected);
+    assert!(
+        turn.answer()
+            .notices
+            .contains(&Notice::EarlierFilesRejected)
+    );
+    turn.save().unwrap();
+    let (reopened, _) = chat.load(turn.c.id).unwrap();
+    assert_eq!(reopened.rejected_history_files, BTreeSet::from([added.id]));
+
+    push_turn(turn.c, provider);
+    assert!(!prepare(&mut turn, provider, "fixture", &[], false).unwrap());
+    let (body, sent) = turn
+        .c
+        .api
+        .as_ref()
+        .unwrap()
+        .request_with_files(&turn)
+        .unwrap();
+    assert!(sent.is_empty());
+    assert!(body.to_string().contains("Earlier attachments left out"));
 }

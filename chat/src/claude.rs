@@ -125,6 +125,7 @@ fn billed_to_plan(init: &Value) -> Result<()> {
 
 pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, input: Vec<Value>) -> Result<()> {
     let programs = turn.programs;
+    signed_in(programs, turn.cancel)?;
     let dir = directory(programs, turn.c.id)?;
     if let Some(saved) = &turn.c.claude_dir {
         if saved != &dir {

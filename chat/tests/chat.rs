@@ -152,7 +152,7 @@ fn normal_resume_loss_switch_and_cleanup() {
                 case == "lost"
             );
         }
-        assert!(f.store.delete(c.id).unwrap().is_empty());
+        assert!(f.store.delete(c.id).unwrap().remaining_programs.is_empty());
         for file in ["purged", "deleted"] {
             assert!(f.tmp.path().join(file).exists());
         }
@@ -387,7 +387,10 @@ fn failed_cleanup_is_reported() {
     f.send(Codex, "ok", "first fictional");
     f.send(Claude, "ok", "second fictional");
     f.case("keep");
-    assert_eq!(f.store.delete(f.id).unwrap(), [Claude, Codex]);
+    assert_eq!(
+        f.store.delete(f.id).unwrap().remaining_programs,
+        [Claude, Codex]
+    );
 }
 #[test]
 fn long_history() {
@@ -612,7 +615,7 @@ fn cleanup_refuses_an_unexpected_project() {
         .join(f.id.to_string())
         .join("unrelated");
     fs::write(&file, "fictional").unwrap();
-    assert_eq!(f.store.delete(f.id).unwrap(), [Claude]);
+    assert_eq!(f.store.delete(f.id).unwrap().remaining_programs, [Claude]);
     assert!(file.exists());
     assert!(!f.tmp.path().join("purged").exists());
 }
@@ -1268,4 +1271,119 @@ fn cancelling_a_large_attachment_write_preserves_the_saved_message_and_kills_the
         });
         f.child_gone();
     }
+}
+
+#[test]
+fn claude_checks_the_plan_before_starting_a_turn_with_files() {
+    let f = Fixture::new();
+    let file = attach(
+        &f.store,
+        "fictional file.txt",
+        b"attachment contents",
+        None,
+        &[],
+    );
+    f.case("key_auth");
+    let c = send_files(&f, f.id, Claude, "first fictional", &[file.id]);
+    assert_eq!(c.messages[1].error, Some(Failure::NotSignedIn));
+    assert!(!f.tmp.path().join("claude-turn").exists());
+}
+
+#[test]
+fn files_from_a_refused_model_stay_out_of_new_threads() {
+    let f = Fixture::new();
+    let file = attach(
+        &f.store,
+        "fictional file.jpg",
+        b"attachment contents",
+        None,
+        &[],
+    );
+    f.case("files_model_refused");
+    let refused = send_files(&f, f.id, Claude, "first fictional", &[file.id]);
+    assert_eq!(refused.messages[1].error, Some(Failure::ModelUnavailable));
+
+    f.case("retry_without_files");
+    let c = send_files(&f, f.id, Codex, "retry fictional", &[]);
+    assert_eq!(c.messages[3].error, None);
+    assert!(c.messages[3].notices.contains(&Notice::HistoryShortened));
+
+    f.case("files_again");
+    let c = send_files(&f, f.id, Codex, "reattach fictional", &[file.id]);
+    assert_eq!(c.messages[5].error, None);
+}
+
+#[test]
+fn rejected_history_files_stay_out_until_attached_again() {
+    for (first, second, case) in [
+        (Claude, Codex, "files_rejected_history"),
+        (Claude, Claude, "reject_old_files"),
+        (Codex, Codex, "reject_old_files"),
+    ] {
+        let f = Fixture::new();
+        let file = attach(
+            &f.store,
+            "fictional file.jpg",
+            b"attachment contents",
+            None,
+            &[],
+        );
+        f.case("files_again");
+        let c = send_files(&f, f.id, first, "first fictional", &[file.id]);
+        assert_eq!(c.messages[1].error, None);
+
+        f.case(case);
+        let c = send_files(&f, f.id, second, "second fictional", &[]);
+        assert_eq!(c.messages[3].error, Some(Failure::FileRejected));
+        assert!(
+            c.messages[3]
+                .notices
+                .contains(&Notice::EarlierFilesRejected)
+        );
+
+        f.case("retry_without_files");
+        let c = send_files(&f, f.id, second, "retry fictional", &[]);
+        assert_eq!(c.messages[5].error, None);
+
+        f.case("files_again");
+        let c = send_files(&f, f.id, second, "reattach fictional", &[file.id]);
+        assert_eq!(c.messages[7].error, None);
+
+        let other = if second == Codex { Claude } else { Codex };
+        let c = send_files(&f, f.id, other, "last fictional", &[]);
+        assert_eq!(c.messages[9].error, None);
+    }
+}
+
+#[test]
+fn delete_reports_leftover_files_and_cleanup_skips_a_damaged_directory() {
+    let f = Fixture::new();
+    let file = attach(
+        &f.store,
+        "fictional file.txt",
+        b"attachment contents",
+        None,
+        &[],
+    );
+    let orphan = attach(&f.store, "discard later.txt", b"discard", None, &[]);
+    f.case("files_again");
+    let c = send_files(&f, f.id, Claude, "first fictional", &[file.id]);
+    assert_eq!(c.messages[1].error, None);
+
+    let path = |id| f.tmp.path().join(format!("files/{id}"));
+    let damaged = path(file.id).join("unexpected-folder");
+    fs::create_dir(&damaged).unwrap();
+    let report = f.store.delete(f.id).unwrap();
+    assert!(report.remaining_files);
+    assert!(report.remaining_programs.is_empty());
+    assert!(!f.path().exists());
+
+    let later = std::time::SystemTime::now() + Duration::from_secs(25 * 60 * 60);
+    f.store.cleanup_attachments(later).unwrap();
+    assert!(damaged.exists());
+    assert!(!path(orphan.id).exists());
+
+    fs::remove_dir(damaged).unwrap();
+    f.store.cleanup_attachments(later).unwrap();
+    assert!(!path(file.id).exists());
 }

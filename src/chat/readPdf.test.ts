@@ -75,6 +75,7 @@ test("PDFs use local worker resources, carry original bytes and text, and releas
     standardFontDataUrl: new URL("/pdfjs/standard_fonts/", document.baseURI).href,
     wasmUrl: new URL("/pdfjs/decoders/", document.baseURI).href,
     useWasm: false, enableXfa: false, useWorkerFetch: false,
+    maxImageSize: 40_000_000, stopAtErrors: true,
   }));
   expect(pdfjs.getDocument.mock.calls[0]![0]).not.toHaveProperty("url");
   expect(destroy).toHaveBeenCalledOnce();
@@ -118,6 +119,33 @@ test("removal during rendering cancels work and releases the canvas and worker",
   expect(canvas.width).toBe(0);
   expect(destroy).toHaveBeenCalledOnce();
   expect(terminate).toHaveBeenCalledOnce();
+});
+
+test("a PDF with an unreadable page gives repair instructions and releases resources", async () => {
+  const { render } = pdf(1);
+  const canvasRelease = vi.fn();
+  render.mockImplementation(({ canvas }) => {
+    canvasRelease.mockImplementation(() => canvas.width);
+    return { promise: Promise.reject(new Error("Image exceeded maximum allowed size")), cancel: vi.fn() };
+  });
+  await expect(readPdf(source, 100, new AbortController().signal)).rejects.toEqual({ local: "partial_pdf" });
+  expect(canvasRelease()).toBe(0);
+  expect(destroy).toHaveBeenCalledOnce();
+  expect(terminate).toHaveBeenCalledOnce();
+});
+
+test("PDF text preserves adjacent fragments and separates columns without an explicit space", async () => {
+  const { getTextContent } = pdf(1);
+  const item = (str: string, x: number, y: number, width: number, hasEOL = false) => ({
+    str, width, height: 12, dir: "ltr", transform: [12, 0, 0, 12, x, y], hasEOL,
+  });
+  getTextContent.mockResolvedValue({ items: [
+    item("apply@", 72, 700, 41), item("example.org", 113, 700, 70),
+    item("Deadline", 300, 700, 40, true),
+    item("1 ", 72, 680, 9), item("May", 81, 680, 20),
+  ] });
+  const { text } = await readPdf(source, 100, new AbortController().signal);
+  expect(text).toBe("apply@example.org Deadline\n1 May\n\n");
 });
 
 test("retains PNG transparency and detects false types and per-file limits", async () => {

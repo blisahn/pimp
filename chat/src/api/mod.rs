@@ -165,6 +165,18 @@ impl Session {
             .filter(|item| item["type"] == ATTACHMENT_REF)
     }
 
+    pub(super) fn remove_files(&mut self, mut remove: impl FnMut(Uuid) -> bool) {
+        for item in &mut self.items {
+            if item["role"] == "user"
+                && let Some(content) = item["content"].as_array_mut()
+            {
+                content.retain(|block| {
+                    block["type"] != ATTACHMENT_REF || !uuid(&block["id"]).is_ok_and(&mut remove)
+                });
+            }
+        }
+    }
+
     fn file_budget(&self, files: &HashMap<Uuid, &Attachment>) -> Result<Budget> {
         let mut budget = Budget::API;
         for reference in Self::referenced_files(&self.items) {
@@ -176,10 +188,11 @@ impl Session {
         Ok(budget)
     }
 
-    fn request_with_files(&self, turn: &Turn<'_>) -> Result<Value> {
+    fn request_with_files(&self, turn: &Turn<'_>) -> Result<(Value, BTreeSet<Uuid>)> {
         let files = attachment_index(turn.c);
         self.file_budget(&files)?;
         let mut body = self.request();
+        let mut sent = BTreeSet::new();
         let field = if self.provider == Provider::OpenAi {
             "input"
         } else {
@@ -203,14 +216,18 @@ impl Session {
                 }
                 if block["type"] == ATTACHMENT_REF {
                     let file = files.get(&uuid(&block["id"])?).ok_or(Failure::Protocol)?;
-                    expanded.extend(turn.files.blocks(file, wire, &mut 0));
+                    let (blocks, found) = turn.files.blocks(file, wire, &mut 0);
+                    expanded.extend(blocks);
+                    if found {
+                        sent.insert(file.id);
+                    }
                 } else {
                     expanded.push(block);
                 }
             }
             *content = expanded;
         }
-        Ok(body)
+        Ok((body, sent))
     }
 
     fn add_result(&mut self, value: Value) {
@@ -442,6 +459,25 @@ fn prepare(
     restart: bool,
 ) -> Result<bool> {
     let past = turn.c.messages.len() - 2;
+    if let Some(session) = &mut turn.c.api {
+        // Older snapshots may still have references from a refused turn or from a retry.
+        let mut latest = HashMap::new();
+        for [message, reply] in turn.c.messages[..past].as_chunks::<2>().0 {
+            let refused = matches!(
+                reply.error,
+                Some(Failure::FileRejected | Failure::ModelUnavailable)
+            );
+            for file in &message.attachments {
+                latest.insert(file.id, refused);
+            }
+        }
+        let mut seen = HashSet::new();
+        session.remove_files(|id| {
+            latest.get(&id) == Some(&true)
+                || turn.c.rejected_history_files.contains(&id)
+                || !seen.insert(id)
+        });
+    }
     let mut notice = false;
     let mut resume = !restart
         && turn.c.api.as_ref().is_some_and(|session| {
@@ -456,12 +492,19 @@ fn prepare(
         });
 
     let mut history_budget = None;
+    let mut existing = HashSet::new();
     if resume {
         let session = turn.c.api.as_ref().unwrap();
+        existing.extend(
+            Session::referenced_files(&session.items)
+                .filter_map(|reference| uuid(&reference["id"]).ok()),
+        );
         let files = attachment_index(turn.c);
         let allowed = session.file_budget(&files).and_then(|mut budget| {
             for file in turn.current_files() {
-                budget.take(file).map_err(|_| Failure::FileRejected)?;
+                if !existing.contains(&file.id) {
+                    budget.take(file).map_err(|_| Failure::FileRejected)?;
+                }
             }
             Ok(())
         });
@@ -489,7 +532,10 @@ fn prepare(
             Err(error) => return Err(error),
         }
     }
-    let (files, omitted) = turn.message_files(!resume, history_budget)?;
+    let (mut files, omitted) = turn.message_files(!resume, history_budget)?;
+    if resume {
+        files.retain(|file| !existing.contains(&file.id));
+    }
     let mut prompt = turn.prompt(!resume);
     prompt.push_str(&omitted);
     if resume {
@@ -572,7 +618,8 @@ fn request(
     turn: &mut Turn<'_>,
     remaining: &mut usize,
 ) -> std::result::Result<Reply, RequestError> {
-    let body = turn.c.api.as_ref().unwrap().request_with_files(turn)?;
+    let (body, sent) = turn.c.api.as_ref().unwrap().request_with_files(turn)?;
+    turn.sent_files = sent;
     for attempt in 0.. {
         if *remaining == 0 {
             return Err(Failure::TooManySteps.into());

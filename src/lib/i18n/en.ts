@@ -32,6 +32,8 @@ export const en = {
     codexPages: "Codex sees up to 20 page pictures in total, starting at the beginning of each PDF.",
     rejected: "The assistant rejected a file. Replace or remove it and try again.",
     omitted: "Some PDF page pictures were left out of the message to Codex.",
+    earlierRejected: "The assistant rejected earlier files. You can retry without those files.",
+    remainingFiles: "The chat was deleted. Some copies of its files could not be removed.",
     kinds: { image: "Image", pdf: "PDF", document: "Word document", text: "Text file" },
     errors: {
       invalid_frame: "The file could not be prepared. Add it again.",
@@ -46,6 +48,7 @@ export const en = {
       empty_message: "Write a message or attach a file.",
       unreadable_image: "The image could not be opened. Save formats such as HEIC as PNG or JPEG and try again.",
       broken_pdf: "The PDF could not be read. Choose an undamaged copy.",
+      partial_pdf: "Part of this PDF could not be opened. Open it in a PDF reader, print it to a new PDF and attach that one.",
       encrypted_pdf: "This PDF is password-protected. Add an unlocked copy.",
       read_failed: "The file could not be read or saved. Add it again.",
     },

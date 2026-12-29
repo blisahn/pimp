@@ -18,18 +18,16 @@ Read this first in a new session. Update it when a step finishes; keep it under 
 - Claude Code can write in the side pane when Codex has reached its limit (ADR 0028).
 
 ## Now
-1. 0.14.1 is built and pushed: all 12 findings of the independent review of 0.13.2 and 0.14.0 are fixed,
-   and a ready assistant is not checked again for 5 minutes. Checked with the real programs and in the window.
+1. 0.15.0 adds files to chat messages (ADR 0033). All 11 findings of its independent review are fixed. The final build was tried in
+   the window with Claude Code; Codex was tried before those fixes and then reached its limit. Not tagged or released yet.
 2. Memory was measured on 0.14.0 (2026-12-29) and needs no work: about 250 MB idle, of which an empty WebKit window is
    163; 330 with a 200-message chat; under 400 during a reply; no leak in 100 rounds of all pages or 8 hours of
    polling replayed quickly. First paint in about half a second, idle processor use under 0.3% of one core.
 3. Releases (ADR 0032): a `vX.Y.Z` tag builds a draft on GitHub. Linux only; planned order: macOS, then Windows.
-4. Files in chat messages (ADR 0033) are on `main`, not released. Tried in the real window with Claude Code and Codex; the
-   paid APIs only in tests. Next: independent review, then 0.15.0.
-5. Proposed, not agreed: deadline notifications 7, 3 and 1 days before and on the day, also with the app closed, not for
+4. Proposed, not agreed: deadline notifications 7, 3 and 1 days before and on the day, also with the app closed, not for
    finished projects, with a switch in Settings.
-6. Unanswered: a chat rule to save every used source in the project instead of listing sources in the answer.
-7. One real API answer. It needs a key in Settings and is billed.
+5. Unanswered: a chat rule to save every used source in the project instead of listing sources in the answer.
+6. One real API answer. It needs a key in Settings and is billed.
 
 ## Open
 - The "Task completed" notice covers the chat composer for a few seconds when the panel is open. Seen while recording.

@@ -53,7 +53,7 @@ test("can cancel after the change commits and keeps its card", async () => {
   expect(events.at(-1)).toEqual({ type: "failed", data: "cancelled" });
   expect(answer.error).toBe("cancelled");
   expect(await api.changes(answer.change_ids)).toHaveLength(1);
-  await expect(api.chatDelete(conversation.id)).resolves.toEqual({ remaining_programs: [] });
+  await expect(api.chatDelete(conversation.id)).resolves.toEqual({ remaining_programs: [], remaining_files: false });
   await expect(api.chatOpen(conversation.id)).rejects.toMatchObject({ code: "chat_not_found" });
 });
 

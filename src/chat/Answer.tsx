@@ -140,12 +140,14 @@ export function Answer({ item, active, retry, configure }: {
   const w = useWords();
   const { t } = useI18n();
   const { error } = item;
+  const earlierFiles = error === "file_rejected" && item.notices.includes("earlier_files_rejected");
   const settings = error && ["missing", "not_signed_in", "key_rejected", "invalid_key", "no_key", "keyring_unavailable"].includes(error);
   return <>
-    {item.notices.map((notice, i) => <small key={i}>{w(...notices[notice])}</small>)}
+    {item.notices.filter(notice => !earlierFiles || notice !== "earlier_files_rejected")
+      .map((notice, i) => <small key={i}>{w(...notices[notice])}</small>)}
     <Timeline item={item} active={active}/>
     {error && <div className="flex flex-wrap items-center gap-2">
-      <p role="alert">{w(...failures[error])}</p>
+      <p role="alert">{w(...(earlierFiles ? notices.earlier_files_rejected : failures[error]))}</p>
       {settings && <Button variant="outline" size="sm" onClick={configure}>{t.settings}</Button>}
       {retry && <Button variant="outline" size="sm" onClick={retry}>{t.retry}</Button>}
     </div>}

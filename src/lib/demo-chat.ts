@@ -142,7 +142,7 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
       const attachments = conversations.get(id)?.messages.flatMap(message => message.attachments ?? []) ?? [];
       if (!conversations.delete(id)) throw { code: "chat_not_found" };
       for (const file of attachments) if (!referenced(file.id)) files.delete(file.id);
-      return { remaining_programs: options.remaining ?? [] };
+      return { remaining_programs: options.remaining ?? [], remaining_files: false };
     },
     chatSend: async (request, onEvent) => {
       if (active) throw { code: "chat_busy" };

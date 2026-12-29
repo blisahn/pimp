@@ -17,13 +17,13 @@ use process::Process;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     io,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
-pub use store::{Conversation, Conversations, Entry};
+pub use store::{Conversation, Conversations, Deleted, Entry};
 use store::{Session, Snapshot};
 pub use uuid::Uuid;
 
@@ -179,6 +179,7 @@ pub enum Notice {
     Compacted,
     ApiSessionRestarted,
     PdfPicturesOmitted,
+    EarlierFilesRejected,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -428,7 +429,11 @@ impl Conversations {
             };
         }
         let session = c.sessions.last().filter(|s| {
-            !restored && s.backend == backend && s.seen == c.messages.len() && s.seen != 0
+            !restored
+                && s.backend == backend
+                && s.seen == c.messages.len()
+                && s.seen != 0
+                && (s.files.is_some() || c.messages.iter().all(|m| m.attachments.is_empty()))
         });
         let resume = session.map(|s| s.id);
         let reset_model = model.is_empty() && session.is_some_and(|s| !s.model.is_empty());
@@ -495,6 +500,7 @@ impl Conversations {
             candidate: Some(0),
             text_saved: None,
             restored,
+            sent_files: BTreeSet::new(),
         };
         let sessions = turn.c.sessions.len();
         let mut resumed = resume.is_some();
@@ -512,19 +518,22 @@ impl Conversations {
         {
             result = Err(Failure::EmptyAnswer);
         }
-        if result == Err(Failure::FileRejected)
-            && turn.c.messages.iter().all(|m| m.attachments.is_empty())
-        {
+        if result == Err(Failure::FileRejected) && turn.sent_files.is_empty() {
             result = Err(Failure::Protocol);
         }
+        turn.finish_files(result);
         // A rejected file can poison the program's saved thread. Keep its ID
         // for cleanup, but resume from quoted history on the next turn.
-        if (result.is_ok() || (resumed && result == Err(Failure::ModelUnavailable)))
+        if (result.is_ok()
+            || (resumed
+                && result == Err(Failure::ModelUnavailable)
+                && turn.current_files().is_empty()))
             && api::Provider::from_backend(backend).is_none()
         {
             let seen = turn.c.messages.len();
             let session = turn.c.sessions.last_mut().unwrap();
             session.seen = seen;
+            session.files = Some(std::mem::take(&mut turn.sent_files));
             // A rejected reset does not confirm that the program switched to its default.
             if result.is_ok() || !model.is_empty() {
                 session.model = model.into();
@@ -538,10 +547,6 @@ impl Conversations {
             }
             // Nothing answered, whatever the program reported when it started.
             turn.answer().model = None;
-        }
-        if result == Err(Failure::FileRejected) && api::Provider::from_backend(backend).is_some() {
-            // A retry without the rejected file needs a request without the old references.
-            turn.c.api = None;
         }
         turn.close_note();
         for ActiveStep { index, .. } in turn.active.into_values() {
@@ -592,6 +597,7 @@ struct Turn<'a> {
     candidate: Option<usize>,
     text_saved: Option<Instant>,
     restored: bool,
+    sent_files: BTreeSet<Uuid>,
 }
 
 impl Turn<'_> {
@@ -600,6 +606,9 @@ impl Turn<'_> {
         if let Some(provider) = api::Provider::from_backend(self.backend) {
             return api::run(self, provider);
         }
+        self.sent_files = resume
+            .and_then(|_| self.c.sessions.last()?.files.clone())
+            .unwrap_or_default();
         let (files, omitted) = self.message_files(resume.is_none(), None)?;
         let mut prompt = self.prompt(resume.is_none());
         prompt.push_str(&omitted);
@@ -616,7 +625,11 @@ impl Turn<'_> {
                 return Err(Failure::Cancelled);
             }
             let before = pictures;
-            blocks.extend(self.files.blocks(&file, wire, &mut pictures));
+            let (content, found) = self.files.blocks(&file, wire, &mut pictures);
+            blocks.extend(content);
+            if found {
+                self.sent_files.insert(file.id);
+            }
             if matches!(wire, Wire::Codex)
                 && file
                     .pages
@@ -640,6 +653,41 @@ impl Turn<'_> {
         &self.c.messages[self.c.messages.len() - 2].attachments
     }
 
+    fn finish_files(&mut self, result: Result<()>) {
+        let current: HashSet<_> = self.current_files().iter().map(|file| file.id).collect();
+        match result {
+            Ok(()) => self
+                .c
+                .rejected_history_files
+                .retain(|id| !current.contains(id)),
+            Err(Failure::ModelUnavailable) => {
+                if let Some(session) = &mut self.c.api {
+                    session.remove_files(|id| current.contains(&id));
+                }
+            }
+            Err(Failure::FileRejected) => {
+                let history: Vec<_> = self
+                    .sent_files
+                    .iter()
+                    .filter(|id| !current.contains(id))
+                    .copied()
+                    .collect();
+                if !history.is_empty() && !self.sent_files.iter().any(|id| current.contains(id)) {
+                    self.notice(Notice::EarlierFilesRejected);
+                }
+                self.c.rejected_history_files.extend(history);
+                if api::Provider::from_backend(self.backend).is_some() {
+                    self.c.api = None;
+                } else if let Some(session) = &mut self.c.api {
+                    session.remove_files(|id| {
+                        current.contains(&id) || self.c.rejected_history_files.contains(&id)
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
     // Use the latest message first, then earlier distinct files in reverse turn order.
     fn message_files(
         &mut self,
@@ -651,12 +699,11 @@ impl Turn<'_> {
             return Ok((files, String::new()));
         }
         let mut budget = Budget::MESSAGE;
+        for file in &files {
+            budget.take(file).map_err(|_| Failure::FileRejected)?;
+        }
         if let Some(history_budget) = history_budget {
-            budget = history_budget;
-        } else {
-            for file in &files {
-                budget.take(file).map_err(|_| Failure::FileRejected)?;
-            }
+            budget = budget.intersect(history_budget);
         }
         let mut used: HashSet<_> = files.iter().map(|file| file.id).collect();
         let mut omitted = vec![];
@@ -668,7 +715,12 @@ impl Turn<'_> {
         {
             for file in &message.attachments {
                 if used.insert(file.id) {
-                    if reply.error != Some(Failure::FileRejected) && budget.take(file).is_ok() {
+                    if !matches!(
+                        reply.error,
+                        Some(Failure::FileRejected | Failure::ModelUnavailable)
+                    ) && !self.c.rejected_history_files.contains(&file.id)
+                        && budget.take(file).is_ok()
+                    {
                         files.push(file.clone());
                     } else {
                         omitted.push(file.name.clone());
@@ -756,6 +808,7 @@ impl Turn<'_> {
                 id,
                 seen: 0,
                 model: String::new(),
+                files: None,
             });
             self.save()?;
         }

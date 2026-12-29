@@ -358,20 +358,13 @@ pub(crate) async fn chat_open(chat: State<'_, Chat>, id: Uuid) -> Result<Convers
     blocking(move || Ok(chat.conversations()?.open(id)?)).await
 }
 
-#[derive(Serialize)]
-pub(crate) struct Deleted {
-    remaining_programs: Vec<Backend>,
-}
-
 #[tauri::command]
-pub(crate) async fn chat_delete(chat: State<'_, Chat>, id: Uuid) -> Result<Deleted, ChatError> {
+pub(crate) async fn chat_delete(
+    chat: State<'_, Chat>,
+    id: Uuid,
+) -> Result<pimp_chat::Deleted, ChatError> {
     let chat = chat.inner().clone();
-    blocking(move || {
-        Ok(Deleted {
-            remaining_programs: chat.conversations()?.delete(id)?,
-        })
-    })
-    .await
+    blocking(move || Ok(chat.conversations()?.delete(id)?)).await
 }
 
 #[tauri::command]

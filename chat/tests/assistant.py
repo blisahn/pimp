@@ -70,6 +70,9 @@ def prompt(text, resumed):
     (root / "started").touch()
 
 def file_input(blocks):
+    if case in ("files_rejected_history", "files_model_refused", "files_again"):
+        assert any("attachment contents" in block.get("text", "") for block in blocks[:-1])
+        return
     if not case.startswith("files"):
         assert len(blocks) == 1 and blocks[0]["type"] == "text"
         return
@@ -114,7 +117,7 @@ if args == ["--version"]:
     print("0.1.0" if case == "old" else ("2.1.358 (Claude Code)" if claude else "codex-cli 0.180.0"))
     sys.exit()
 if args[0] == "auth":
-    print(json.dumps(dict(loggedIn=case != "out", authMethod="claude.ai"), indent=2))
+    print(json.dumps(dict(loggedIn=case != "out", authMethod="api-key" if case == "key_auth" else "claude.ai"), indent=2))
     sys.exit(case == "out")
 if args[0] == "purge":
     assert args[1] == "--yes" and Path(args[2]).parent == root / "work"
@@ -144,6 +147,7 @@ refusal = "There's an issue with the selected model (demo)."
 unsupported = "The 'demo' model is not supported when using Codex."
 
 if claude:
+    (root / "claude-turn").touch()
     assert "--restricted" in args and "--strict-mcp-config" in args and "--disable-slash-commands" in args
     assert option("--setting-sources") == "" and option("--permission-mode") == "dontAsk"
     assert option("--tools") == "WebSearch" and option("--allowedTools") == "WebSearch,mcp__pimp"
@@ -185,8 +189,13 @@ if claude:
     if case in ("extra", "server"):
         time.sleep(60)
     prompt(text, "--resume" in args)
-    if case in ("files_rejected", "files_rejected_resumed"):
+    if case in ("files_rejected", "files_rejected_resumed", "files_rejected_history", "reject_old_files"):
+        if case == "reject_old_files":
+            assert "--resume" in args
         emit(type="result", subtype="error_during_execution", is_error=True, error="invalid_image")
+        sys.exit(1)
+    if case == "files_model_refused":
+        emit(type="result", subtype="error_during_execution", is_error=True, error="model_not_found")
         sys.exit(1)
     if case == "empty":
         emit(type="result", subtype="success", is_error=False, result="")
@@ -313,9 +322,15 @@ for line in sys.stdin:
         file_input(p["input"])
         prompt(p["input"][-1]["text"], resumed)
         emit(id=req["id"], result=dict(turn=dict(id="turn")))
-        if case in ("files_rejected", "files_rejected_resumed"):
+        if case in ("files_rejected", "files_rejected_resumed", "files_rejected_history", "reject_old_files"):
+            if case == "reject_old_files":
+                assert resumed
             emit(method="error", params=dict(threadId=sid, turnId="turn", willRetry=False,
                  error=dict(message="Request refused.", codexErrorInfo="invalidImage")))
+            continue
+        if case == "files_model_refused":
+            emit(method="error", params=dict(threadId=sid, turnId="turn", willRetry=False,
+                 error=dict(message="Request refused.", codexErrorInfo="modelNotFound")))
             continue
         if case == "files_echo":
             ids = dict(threadId=sid, turnId="turn")
