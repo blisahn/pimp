@@ -30,8 +30,9 @@ Read this first in a new session. Update it when a step finishes; keep it under 
    finished projects, with a switch in Settings.
 5. Unanswered: a chat rule to save every used source in the project instead of listing sources in the answer.
 6. One real API answer. It needs a key in Settings and is billed.
-7. Assistant memory (ADR 0036, accepted 2026-12-31), in its build order. Steps 1 to 3 (core, Settings page and project panel, reading in chats) are done, step 4 (proposal cards) is in progress.
-8. Done, to be released together with memory (user, 2026-12-31): chats keep their project (ADR 0035), hideable chat list.
+7. 0.16.0 (2026-12-31): assistant memory (ADR 0036, schema 6), chats keep their project (ADR 0035), hideable chat list.
+   Window tests with Codex and Claude Code: `memory.py`, `read.py`, `propose.py` in `.orchestra/state/window/`.
+   Memory over the two APIs was tested only against local servers. Skills may come later.
 
 ## Open
 - The "Task completed" notice covers the chat composer for a few seconds when the panel is open. Seen while recording.
