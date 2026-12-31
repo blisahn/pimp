@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Folder, History, LoaderCircle, PanelRight, Paperclip, Plus, Square } from "lucide-react";
+import { ArrowDown, ArrowUp, Folder, History, LoaderCircle, PanelLeftOpen, PanelRight, Paperclip, Plus, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { Attachment, ChatMessage } from "@/lib/chat";
@@ -38,7 +38,7 @@ export function Chat({ options, project, open, page, covered }: {
   options: Options; project?: Project; open: (id: Id) => void; page: boolean; covered: boolean;
 }) {
   const { client, snapshot, restoring } = useApp();
-  const { settings: { chatOpen }, update } = useSettings();
+  const { settings: { chatOpen, chatListHidden = false }, update } = useSettings();
   const { t } = useI18n();
   const chatShortcut = shortcut("j");
   const w = useWords();
@@ -56,6 +56,13 @@ export function Chat({ options, project, open, page, covered }: {
     return () => clearTimeout(timer);
   }, [loading]);
   const input = useRef<HTMLTextAreaElement>(null);
+  const hideList = useRef<HTMLButtonElement>(null);
+  const showList = useRef<HTMLButtonElement>(null);
+  const focusListToggle = useRef(false);
+  const toggleList = useCallback(() => {
+    focusListToggle.current = true;
+    update({ chatListHidden: !chatListHidden });
+  }, [chatListHidden, update]);
   const picker = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const [dropHint, showDropHint] = useState(false);
@@ -106,6 +113,11 @@ export function Chat({ options, project, open, page, covered }: {
     if (history) document.querySelector<HTMLInputElement>(".chat-list input")?.focus();
     else input.current?.focus({ preventScroll: true });
   }, [visible, history, page]);
+  useLayoutEffect(() => {
+    if (!page || !focusListToggle.current) return;
+    focusListToggle.current = false;
+    (chatListHidden ? showList : hideList).current?.focus({ preventScroll: true });
+  }, [page, chatListHidden]);
 
   useLayoutEffect(() => {
     const el = input.current;
@@ -194,6 +206,9 @@ export function Chat({ options, project, open, page, covered }: {
   const toggleName = chatOpen ? w("Sohbeti daralt", "Collapse chat") : w("Sohbeti aç", "Expand chat");
   const prompt = w("Sor ya da yaptır", "Ask or request a change");
   const dot = running ? w("Yanıtlıyor", "Answering") : unread.size ? w("Yeni yanıt", "New answer") : undefined;
+  const activityDot = dot && <span role="status" className="size-2 shrink-0 rounded-full bg-primary"
+    aria-label={dot} title={dot}/>;
+  const showListName = w("Sohbet listesini göster", "Show chat list");
 
   return <section className={page ? "chat chat-page" : "chat chat-panel"} role={page ? "main" : "complementary"}
     aria-label={title} inert={covered}
@@ -239,13 +254,23 @@ export function Chat({ options, project, open, page, covered }: {
           if (!chatOpen) update({ chatOpen: true });
           else input.current?.focus();
         }}><Plus/></Button>
-      {dot && (!chatOpen || (!history && (readOnly || unread.size > 0))) && <span role="status" className="size-2 shrink-0 rounded-full bg-primary"
-        aria-label={dot} title={dot}/>}
+      {(!chatOpen || (!history && (readOnly || unread.size > 0))) && activityDot}
     </header>}
     <div className="chat-body" inert={!visible} aria-hidden={!visible}>
-      {(page || history) && <Earlier page={page} current={id} select={choose} deleted={deleted} running={running}
+      {page && <div className="chat-page-list" data-hidden={chatListHidden} inert={chatListHidden} aria-hidden={chatListHidden}>
+        <Earlier page current={id} select={choose} deleted={deleted} running={running}
+          activeId={activeId} unread={unread} disabled={!canSelect || loading} hideButton={hideList} onHide={toggleList}/>
+      </div>}
+      {history && <Earlier page={false} current={id} select={choose} deleted={deleted} running={running}
         activeId={activeId} unread={unread} disabled={!canSelect || loading}/>}
       <div className="chat-thread" data-welcome={welcome} hidden={history}>
+        {page && chatListHidden && <div className="chat-thread-tools flex shrink-0 items-center gap-1 px-2 pt-1">
+          <Button ref={showList} size="icon" variant="ghost" title={showListName}
+            aria-label={showListName} aria-expanded={false} onClick={toggleList}><PanelLeftOpen/></Button>
+          {activityDot}
+          <Button size="icon" variant="ghost" title={w("Yeni sohbet", "New chat")} aria-label={w("Yeni sohbet", "New chat")}
+            disabled={!canSelect || loading} onClick={() => choose()}><Plus/></Button>
+        </div>}
         <div role="log" aria-live="polite" ref={log} className="min-h-0 flex-1 overflow-auto"
           onScroll={e => {
             const el = e.currentTarget;

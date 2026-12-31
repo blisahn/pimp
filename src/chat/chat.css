@@ -46,8 +46,18 @@
 .chat-list-loading { animation: chat-rise 120ms 180ms backwards; }
 .chat-row { content-visibility: auto; contain-intrinsic-size: auto 56px; }
 .chat-page { flex: 1; order: 1; padding: 10px 10px 10px 0; background: var(--sidebar); }
-.chat-page .chat-list { flex: 0 0 min(274px, 33%); padding-block: 6px; gap: 12px; }
-.chat-page .chat-list > button { justify-content: start; height: 36px; }
+.chat-page .chat-body { position: relative; overflow: clip; }
+.chat-page-list {
+  display: flex; flex: none; width: min(274px, 33%); background: var(--sidebar);
+  transition: transform 200ms ease-in-out, opacity 200ms ease-in-out;
+}
+.chat-page-list[data-hidden=true] {
+  position: absolute; inset: 0 auto 0 0; z-index: 1;
+  transform: translateX(-100%); opacity: 0; visibility: hidden;
+  transition: transform 200ms ease-in-out, opacity 200ms ease-in-out, visibility 0s 200ms;
+}
+.chat-page .chat-list { padding-block: 6px; gap: 12px; }
+.chat-thread-tools { position: relative; z-index: 2; animation: chat-rise 160ms ease-out; }
 .chat-page .chat-list input { background: var(--panel); border-color: var(--border); }
 .chat-page .chat-row { border-radius: 10px; }
 .chat-page .chat-row:has([aria-current=true]) { background: var(--panel); box-shadow: 0 1px 4px var(--panel-shadow); }

@@ -15,6 +15,7 @@ export interface Settings {
   area?: Id | "all";
   menuCollapsed?: boolean;
   chatOpen?: boolean;
+  chatListHidden?: boolean;
   backend?: ChatBackend;
   /** The chosen model of each assistant. Without one, its default. */
   codex?: string;
@@ -44,6 +45,7 @@ export function readSettings(): Settings {
       area: stored?.area === "all" || Number.isSafeInteger(stored?.area) ? stored.area : undefined,
       menuCollapsed: stored?.menuCollapsed === true,
       chatOpen: stored?.chatOpen === true,
+      chatListHidden: stored?.chatListHidden === true,
       backend: typeof stored?.backend === "string" && Object.hasOwn(backendNames, stored.backend) ? stored.backend : undefined,
       codex: typeof stored?.codex === "string" ? stored.codex : undefined,
       claude: typeof stored?.claude === "string" ? stored.claude : undefined,

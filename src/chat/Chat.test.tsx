@@ -1424,6 +1424,97 @@ const fileInput = () => document.querySelector<HTMLInputElement>('.chat input[ty
 const textFile = (name: string) => new File(["fictional content"], name, { type: "text/plain" });
 const pickFiles = (...files: File[]) => fireEvent.change(fileInput(), { target: { files } });
 
+test("hiding the page list preserves the conversation and the list state", async () => {
+  const list = await api.chatList();
+  api.chatList = vi.fn(async () => list);
+  await start();
+  click("Sohbet");
+  const row = (await screen.findByText(saved.title)).closest("button")!;
+  fireEvent.click(row);
+  const log = screen.getByRole("log");
+  await within(log).findByText(saved.messages[0]!.text);
+  const draft = screen.getByPlaceholderText("Sor ya da yaptır");
+  fireEvent.change(draft, { target: { value: "Fictional draft" } });
+  await userEvent.click(projectPicker());
+  await userEvent.click(screen.getByRole("option", { name: "Genel" }));
+  pickFiles(textFile("fictional notes.txt"));
+  await screen.findByRole("button", { name: "fictional notes.txt dosyasını kaldır" });
+
+  const search = screen.getByRole("textbox", { name: "Sohbetlerde ara" });
+  fireEvent.change(search, { target: { value: "fictional search" } });
+  await waitFor(() => expect(api.chatList).toHaveBeenLastCalledWith("fictional search", expect.anything()));
+  const group = button("Yapay Zekâ");
+  click("Veri Bilimi");
+  const listScroll = group.closest<HTMLElement>(".overflow-auto")!;
+  listScroll.scrollTop = 31;
+  Object.defineProperties(log, { scrollHeight: { value: 900 }, clientHeight: { value: 300 } });
+  log.scrollTop = 125;
+  fireEvent.scroll(log);
+
+  await userEvent.click(button("Sohbet listesini gizle"));
+  const show = button("Sohbet listesini göster");
+  expect(show.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(show);
+  expect(screen.queryByRole("textbox", { name: "Sohbetlerde ara" })).toBeNull();
+  expect(search.closest("[inert]")).toBeTruthy();
+  expect(log.scrollTop).toBe(125);
+  expect(draft).toHaveProperty("value", "Fictional draft");
+  expect(projectPicker().textContent).toBe("Genel");
+  expect(button("fictional notes.txt dosyasını kaldır")).toBeTruthy();
+
+  await userEvent.keyboard("{Enter}");
+  const hide = button("Sohbet listesini gizle");
+  expect(hide.getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(hide);
+  expect(row.getAttribute("aria-current")).toBe("true");
+  expect(search).toHaveProperty("value", "fictional search");
+  expect(group.getAttribute("aria-expanded")).toBe("true");
+  expect(button("Veri Bilimi").getAttribute("aria-expanded")).toBe("false");
+  expect(listScroll.scrollTop).toBe(31);
+  expect(log.scrollTop).toBe(125);
+});
+
+test("the page list setting survives remount and defaults to visible for an invalid value", async () => {
+  localStorage.setItem("pimp.settings", JSON.stringify({ language: "en", chatListHidden: "true" }));
+  const app = render(<App/>);
+  fireEvent.click(await screen.findByRole("button", { name: "Chat" }));
+  click("Hide chat list");
+  app.unmount();
+
+  render(<App/>);
+  fireEvent.click(await screen.findByRole("button", { name: "Chat" }));
+  expect(button("Show chat list").title).toBe("Show chat list");
+});
+
+test("starting a new chat from the page toolbar keeps the list hidden", async () => {
+  await earlier();
+  click("Sohbet");
+  click("Sohbet listesini gizle");
+  click("Yeni sohbet");
+  await screen.findByText("Nereden başlayalım?");
+  expect(button("Sohbet listesini göster")).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "Sohbetlerde ara" })).toBeNull();
+});
+
+test("the hidden page list shows activity from a reply in another chat", async () => {
+  let finish!: (result: Conversation) => void;
+  api.chatSend = (_, emit) => {
+    emit({ type: "started", data: saved.id });
+    return new Promise(resolve => { finish = resolve; });
+  };
+  await earlier();
+  click("Sohbet");
+  fireEvent.change(screen.getByPlaceholderText("Sor ya da yaptır"), { target: { value: "Fictional question" } });
+  click("Gönder");
+  fireEvent.click(await screen.findByText("Ders içerikleri"));
+  await screen.findByText("Hangi dersleri eklemeliyim?");
+  click("Sohbet listesini gizle");
+  const toolbar = within(button("Sohbet listesini göster").parentElement!);
+  expect(toolbar.getByRole("status", { name: "Yanıtlıyor" })).toBeTruthy();
+  await act(async () => finish(saved));
+  expect(toolbar.getByRole("status", { name: "Yeni yanıt" })).toBeTruthy();
+});
+
 test("the paperclip opens the picker by keyboard and a ready file can be sent on its own", async () => {
   const defaultAttach = api.chatAttach;
   let stage!: () => Promise<void>;

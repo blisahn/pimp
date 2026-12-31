@@ -98,6 +98,8 @@ Search, area management and settings remain available at either width (ADR 0029)
    at the bottom. Switching conversations preserves each draft, pending project choice and reading
    position for the session. Both history lists group conversations by their saved project name,
    newest first, and support search in titles and messages, rename and confirmed deletion (ADR 0035).
+   On the chat page, hide the history list to give the thread its space. The app remembers this
+   preference, and the thread toolbar can restore the list or start a new chat and shows reply activity.
    Arrow keys move through chats, Enter opens, F2 renames and Delete asks for confirmation.
    One reply runs at a time. Other chats remain readable while it streams (ADR 0027).
    Answers with more than two changes show the count and bulk undo above expandable rows.

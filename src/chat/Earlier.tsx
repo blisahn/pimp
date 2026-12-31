@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Ellipsis, Plus } from "lucide-react";
+import type { Ref } from "react";
+import { ChevronRight, Ellipsis, PanelLeftClose, Plus } from "lucide-react";
 import { useApp, reportError } from "@/lib/state";
 import { useI18n } from "@/lib/i18n";
 import { useSettings } from "@/lib/settings";
@@ -27,9 +28,9 @@ function relative(format: Intl.RelativeTimeFormat, elapsed: number) {
   return format.format(-Math.floor(minutes / 1440), "day");
 }
 
-export const Earlier = memo(function Earlier({ page, current, select, deleted, running, activeId, unread, disabled }: {
+export const Earlier = memo(function Earlier({ page, current, select, deleted, running, activeId, unread, disabled, hideButton, onHide }: {
   page: boolean; deleted: (id: string) => void; current?: string; select: (id?: string) => void; running: boolean; activeId?: string;
-  unread: Set<string>; disabled: boolean;
+  unread: Set<string>; disabled: boolean; hideButton?: Ref<HTMLButtonElement>; onHide?: () => void;
 }) {
   const { client } = useApp();
   const { t } = useI18n();
@@ -156,10 +157,15 @@ export const Earlier = memo(function Earlier({ page, current, select, deleted, r
 
   const newChat = w("Yeni sohbet", "New chat");
   const label = w("Sohbetlerde ara", "Search chats");
+  const hideLabel = w("Sohbet listesini gizle", "Hide chat list");
   return <section className="chat-list flex min-h-0 flex-col gap-2 p-3" aria-label={w("Önceki sohbetler", "Earlier chats")}>
     {page && <>
       <h1 className="sr-only">{t.pages.chat}</h1>
-      <Button variant="ghost" disabled={disabled || busy} onClick={() => select()}><Plus/>{newChat}</Button>
+      <div className="flex items-center gap-1">
+        <Button size="lg" variant="ghost" className="flex-1 justify-start" disabled={disabled || busy} onClick={() => select()}><Plus/>{newChat}</Button>
+        <Button ref={hideButton} size="icon" variant="ghost" title={hideLabel}
+          aria-label={hideLabel} aria-expanded={true} onClick={onHide}><PanelLeftClose/></Button>
+      </div>
     </>}
     <Input ref={search} placeholder={label} aria-label={label} value={query} onKeyDown={e => move(e)}
       onChange={e => setQuery(e.target.value)}/>
