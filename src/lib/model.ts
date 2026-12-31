@@ -126,7 +126,10 @@ export type Action =
   | ({ type: "save_deadline"; id: Id | null; project_id: Id } & DeadlineFields)
   | { type: "delete_deadline"; id: Id }
   | { type: "save_link"; id: Id | null; project_id: Id; title: string; url: string }
-  | { type: "delete_link"; id: Id };
+  | { type: "delete_link"; id: Id }
+  | ({ type: "save_memory"; id: Id | null } & MemoryFields)
+  | { type: "set_memory_enabled"; id: Id; enabled: boolean }
+  | { type: "delete_memory"; id: Id };
 
 export type ProjectFields = Pick<
   Project,
@@ -137,8 +140,16 @@ export type TaskFields = Pick<Task, "title" | "notes" | "priority" | "due"> & {
 };
 export type DeadlineFields = Pick<Deadline, "label" | "date" | "time" | "zone" | "verified">;
 
+export interface MemoryFields {
+  project_id: Id | null;
+  kind: "note" | "decision";
+  text: string;
+  reason: string | null;
+  decided_on: DateString | null;
+}
+
 export interface ApiError {
-  code: "duplicate_name" | "not_found" | "invalid" | "stage_not_empty" | "last_stage" | "storage" | "backup" | "chat_busy" | "busy" | "changed_since" | "stale";
+  code: "duplicate_name" | "not_found" | "invalid" | "memory_too_long" | "memory_list_full" | "stage_not_empty" | "last_stage" | "storage" | "backup" | "chat_busy" | "busy" | "changed_since" | "stale";
   message: string;
 }
 

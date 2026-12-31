@@ -1,7 +1,7 @@
 //! The contract between the core and its entry points.
 //!
-//! Reads return one [`Snapshot`] with every derived value already computed, so callers
-//! never repeat a rule. Writes go through one [`Action`].
+//! Shared reads return a [`Snapshot`] with every derived value already computed.
+//! Desktop writes go through one [`Action`].
 
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
@@ -164,6 +164,34 @@ pub struct Task {
     pub project_ids: Vec<Id>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryKind {
+    Note,
+    Decision,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryFields {
+    /// None is General.
+    pub project_id: Option<Id>,
+    pub kind: MemoryKind,
+    pub text: String,
+    pub reason: Option<String>,
+    pub decided_on: Option<NaiveDate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Memory {
+    pub id: Id,
+    #[serde(flatten)]
+    pub fields: MemoryFields,
+    pub enabled: bool,
+    pub proposal_id: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
 /// One change, applied in a single transaction. `id: None` creates, `Some` updates.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -275,6 +303,18 @@ pub enum Action {
         url: String,
     },
     DeleteLink {
+        id: Id,
+    },
+    SaveMemory {
+        id: Option<Id>,
+        #[serde(flatten)]
+        fields: MemoryFields,
+    },
+    SetMemoryEnabled {
+        id: Id,
+        enabled: bool,
+    },
+    DeleteMemory {
         id: Id,
     },
 }

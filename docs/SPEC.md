@@ -24,6 +24,7 @@ Software project tracking comes later on the same core.
 | Deadline | Belongs to a project; a project can have several (application, referee) |
 | Waiting | A note on a project about an expected reply; never a stage |
 | Link | Official source or other URL on a project |
+| Memory | A general or project-scoped note or dated decision that can be disabled. Stored in schema 6 (ADR 0036). |
 
 A deadline has a date, an optional time, an optional time zone, and a
 verified/unverified flag. Never invent a missing time or zone: show it as missing.

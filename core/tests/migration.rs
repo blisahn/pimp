@@ -34,6 +34,51 @@ fn version(db: &Connection) -> i64 {
         .unwrap()
 }
 
+fn schema(db: &Connection) -> Vec<String> {
+    db.prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(|sql| {
+            sql.unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect()
+}
+
+fn assert_upgraded_schema(path: &Path, backup: &Connection) {
+    let dir = tempfile::tempdir().unwrap();
+    let fresh = dir.path().join("fresh.db");
+    assert!(Store::open(&fresh).unwrap().memories().unwrap().is_empty());
+    let fresh = Connection::open(fresh).unwrap();
+    let upgraded = Connection::open(path).unwrap();
+    assert_eq!(version(&fresh), 6);
+    assert_eq!(version(&upgraded), 6);
+    assert_eq!(schema(&upgraded), schema(&fresh));
+    assert!(backup.prepare("SELECT * FROM memories").is_err());
+    assert!(backup.prepare("SELECT * FROM memory_skips").is_err());
+
+    let prefix = format!("sample.db.v{}.bak", version(backup));
+    let backups = || {
+        fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(&prefix)
+            })
+            .count()
+    };
+    let before = backups();
+    assert!(Store::open(path).unwrap().memories().unwrap().is_empty());
+    assert_eq!(backups(), before);
+}
+
 fn counts(db: &Connection) {
     for (table, count) in [
         ("areas", 2),
@@ -99,7 +144,6 @@ fn upgrades_v1_and_keeps_a_versioned_backup() {
     assert_eq!(project(1).links[0].url, "https://example.org");
     assert_eq!(snap.tasks[0].project_ids, [1, 2]);
     let updated = Connection::open(&path).unwrap();
-    assert_eq!(version(&updated), 5);
     counts(&updated);
     let columns = updated
         .prepare("SELECT * FROM projects")
@@ -118,6 +162,7 @@ fn upgrades_v1_and_keeps_a_versioned_backup() {
     }
     let backup = Connection::open(backup_path).unwrap();
     assert_eq!(version(&backup), 1);
+    assert_upgraded_schema(&path, &backup);
     counts(&backup);
     assert_eq!(
         backup
@@ -193,7 +238,7 @@ fn rejects_a_newer_version_before_writing() {
     let path = dir.path().join("sample.db");
     v1_file(&path, "DELETE");
     let db = Connection::open(&path).unwrap();
-    db.pragma_update(None, "user_version", 6).unwrap();
+    db.pragma_update(None, "user_version", 7).unwrap();
     drop(db);
     let before = fs::read(&path).unwrap();
     assert!(matches!(Store::open(&path), Err(Error::NewerVersion)));
@@ -226,13 +271,13 @@ fn upgrades_v2_without_losing_rows_or_replacing_a_backup() {
         snap.projects.iter().find(|p| p.id == 1).unwrap().values[0].value,
         "Blue"
     );
-    assert_eq!(version(&db), 5);
     counts(&db);
     assert_eq!(fs::read_to_string(existing).unwrap(), "Old");
     let backup = Connection::open(dir.path().join("sample.db.v2.bak.1")).unwrap();
     counts(&backup);
     assert_eq!(version(&backup), 2);
     assert!(backup.prepare("SELECT starred FROM tasks").is_err());
+    assert_upgraded_schema(&path, &backup);
 }
 
 #[test]
@@ -242,18 +287,21 @@ fn upgrades_v3_and_keeps_every_row() {
     v1_file(&path, "WAL");
     drop(Store::open(&path).unwrap());
     let db = Connection::open(&path).unwrap();
-    db.execute_batch("UPDATE tasks SET starred=1; DROP TABLE changes; PRAGMA application_id=0; PRAGMA user_version=3;")
-        .unwrap();
+    db.execute_batch(
+        "UPDATE tasks SET starred=1; DROP TABLE changes; DROP TABLE memories;
+        DROP TABLE memory_skips; PRAGMA application_id=0; PRAGMA user_version=3;",
+    )
+    .unwrap();
     let before = snapshot_of(&db);
     let store = Store::open(&path).unwrap();
     assert!(snapshot(&store).tasks[0].starred);
     assert!(store.history(10, None).unwrap().is_empty());
-    assert_eq!(version(&db), 5);
     counts(&db);
     assert_eq!(snapshot_of(&db), before);
     let backup = Connection::open(dir.path().join("sample.db.v3.bak")).unwrap();
     assert_eq!(version(&backup), 3);
     assert_eq!(snapshot_of(&backup), before);
+    assert_upgraded_schema(&path, &backup);
 }
 
 fn snapshot_of(db: &Connection) -> Vec<String> {
@@ -290,6 +338,8 @@ fn upgrades_v4_history_without_losing_entries() {
     db.execute_batch(
         "DROP INDEX changes_chat_turn;
          ALTER TABLE changes DROP COLUMN chat_turn;
+         DROP TABLE memories;
+         DROP TABLE memory_skips;
          PRAGMA user_version=4;
          PRAGMA application_id=0;
          INSERT INTO changes(id,at,agent,item,item_id,title,after)
@@ -304,7 +354,9 @@ fn upgrades_v4_history_without_losing_entries() {
         store.history(1, None).unwrap()
     );
     assert_eq!(store.changes(&[17]).unwrap()[0].id, 17);
-    assert!(dir.path().join("sample.db.v4.bak").is_file());
+    let backup = Connection::open(dir.path().join("sample.db.v4.bak")).unwrap();
+    assert_eq!(version(&backup), 4);
+    assert_upgraded_schema(&path, &backup);
     assert_ne!(
         pimp_core::agent::AgentStore::open(&path)
             .unwrap()
@@ -312,4 +364,43 @@ fn upgrades_v4_history_without_losing_entries() {
             .unwrap(),
         0
     );
+}
+
+#[test]
+fn upgrades_v5_without_repeating_chat_turn_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.db");
+    v1_file(&path, "WAL");
+    drop(Store::open(&path).unwrap());
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "DROP TABLE memories;
+         DROP TABLE memory_skips;
+         PRAGMA user_version=5;
+         INSERT INTO changes(id,at,agent,item,item_id,title,after,chat_turn)
+         VALUES (17,'2030-02-03T10:00:00Z','Fixture','project',1,'Example','{}','test-turn');",
+    )
+    .unwrap();
+    let before = snapshot_of(&db);
+    let application_id = || {
+        db.pragma_query_value(None, "application_id", |r| r.get::<_, i32>(0))
+            .unwrap()
+    };
+    let id = application_id();
+
+    drop(Store::open(&path).unwrap());
+    let backup = Connection::open(dir.path().join("sample.db.v5.bak")).unwrap();
+    assert_eq!(version(&backup), 5);
+    assert_upgraded_schema(&path, &backup);
+    assert_eq!(snapshot_of(&db), before);
+    assert_eq!(snapshot_of(&backup), before);
+    assert_eq!(application_id(), id);
+    for connection in [db, backup] {
+        let turn: String = connection
+            .query_row("SELECT chat_turn FROM changes WHERE id=17", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(turn, "test-turn");
+    }
 }

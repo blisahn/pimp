@@ -434,7 +434,7 @@ fn an_assistant_never_creates_or_upgrades_a_database() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     drop(Store::open(&path).unwrap());
     let db = Connection::open(&path).unwrap();
-    for (version, older) in [(3, true), (6, false)] {
+    for (version, older) in [(5, true), (7, false)] {
         db.pragma_update(None, "user_version", version).unwrap();
         match AgentStore::open(&path).err().unwrap() {
             Error::OlderVersion => assert!(older),

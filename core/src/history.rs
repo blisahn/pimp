@@ -356,7 +356,9 @@ impl Entry {
                         || !tx.query_row(
                             "SELECT EXISTS(SELECT 1 FROM deadlines WHERE project_id=?1)
                              OR EXISTS(SELECT 1 FROM links WHERE project_id=?1)
-                             OR EXISTS(SELECT 1 FROM task_links WHERE project_id=?1)",
+                             OR EXISTS(SELECT 1 FROM task_links WHERE project_id=?1)
+                             OR EXISTS(SELECT 1 FROM memories WHERE project_id=?1)
+                             OR EXISTS(SELECT 1 FROM memory_skips WHERE project_id=?1)",
                             [self.item_id],
                             |r| r.get::<_, bool>(0),
                         )?)

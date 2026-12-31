@@ -570,6 +570,14 @@ pub(crate) fn apply(tx: &Transaction, action: Action, now: DateTime<Utc>) -> Res
             }
         }
         DeleteLink { id } => changed(tx.execute("DELETE FROM links WHERE id=?", [id])?)?,
+        SaveMemory { id, fields } => {
+            if let Some(project_id) = fields.project_id {
+                location(tx, project_id)?;
+            }
+            return crate::memory::save(tx, id, fields, now);
+        }
+        SetMemoryEnabled { id, enabled } => crate::memory::set_enabled(tx, id, enabled)?,
+        DeleteMemory { id } => changed(tx.execute("DELETE FROM memories WHERE id=?", [id])?)?,
     }
     Ok(None)
 }

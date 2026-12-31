@@ -41,7 +41,14 @@ impl Deletion {
                     "NOT EXISTS (SELECT 1 FROM task_links WHERE task_id=tasks.id AND project_id<>?)",
                     id,
                 )?;
-                for table in ["task_links", "project_values", "deadlines", "links"] {
+                for table in [
+                    "task_links",
+                    "project_values",
+                    "deadlines",
+                    "links",
+                    "memories",
+                    "memory_skips",
+                ] {
                     save(table, "project_id=?", id)?;
                 }
             }
@@ -51,6 +58,7 @@ impl Deletion {
             }
             Action::DeleteLink { id } => save("links", "id=?", id)?,
             Action::DeleteDeadline { id } => save("deadlines", "id=?", id)?,
+            Action::DeleteMemory { id } => save("memories", "id=?", id)?,
             _ => return Ok(None),
         }
         Ok(Some(saved))
@@ -58,6 +66,7 @@ impl Deletion {
 
     pub fn restore(&self, tx: &Transaction) -> Result<()> {
         // Foreign keys reject a missing parent and roll back the entire restore.
+        // Restore memories even over the limit so undo never loses data.
         for (table, values) in &self.rows {
             let slots = vec!["?"; values.len()].join(",");
             tx.execute(

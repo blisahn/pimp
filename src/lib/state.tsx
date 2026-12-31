@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 
 export function reportError(error: unknown) {
   const code = (error as ApiError | null)?.code;
-  notifyError(t => code && Object.hasOwn(t.errors, code) ? t.errors[code] : t.operationFailed);
+  notifyError(t => code && Object.hasOwn(t.errors, code) ? t.errors[code as keyof typeof t.errors] : t.operationFailed);
 }
 
 interface State {

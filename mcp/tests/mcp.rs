@@ -429,6 +429,85 @@ fn initialize_and_tools_list() {
 }
 
 #[test]
+fn no_mcp_tool_exposes_or_changes_memory() {
+    const GENERAL: &str = "FictionalGeneralMemory";
+    const PROJECT: &str = "FictionalProjectMemory";
+    const SKIP: &str = "FictionalSkippedMemory";
+    let f = Fixture::new();
+    let mut store = f.store();
+    for (project_id, text) in [(None, GENERAL), (Some(1), PROJECT)] {
+        store
+            .apply(
+                serde_json::from_value(json!({
+                    "type":"save_memory","project_id":project_id,"kind":"note","text":text,
+                }))
+                .unwrap(),
+                fixed_now(),
+                None,
+            )
+            .unwrap();
+    }
+    let entries = store.memories().unwrap();
+    let db = rusqlite::Connection::open(&f.db_path).unwrap();
+    db.execute(
+        "INSERT INTO memory_skips(project_id,text,skipped_at) VALUES (1,?,'2030-02-03T10:00:00Z')",
+        [SKIP],
+    )
+    .unwrap();
+
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pimp-mcp"));
+    cmd.arg("--db")
+        .arg(&f.db_path)
+        .args(["--chat-turn", "1234567890abcdef1234567890abcdef"]);
+    let mut client = McpClient::spawn_command(cmd);
+    client.initialize("fixture", None);
+    let listed = client.request("tools/list", None);
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let inputs = [
+        ("overview", json!({})),
+        ("get_project", json!({"id":1})),
+        ("list_tasks", json!({"project_id":1,"include_done":true})),
+        ("search", json!({"query":"Fictional"})),
+        (
+            "create_area",
+            json!({"name":"Example area","stages":[{"name":"Start"}]}),
+        ),
+        ("save_project", json!({"id":1,"name":"Example project"})),
+        ("save_task", json!({"id":1,"title":"Example task"})),
+        ("save_deadline", json!({"id":1,"label":"Example date"})),
+        ("save_link", json!({"id":1,"title":"Example link"})),
+        (
+            "ask_user",
+            json!({"questions":[{"title":"Example question","options":["A","B"]}]}),
+        ),
+    ];
+    assert_eq!(tools.len(), inputs.len());
+    for (name, arguments) in inputs {
+        assert!(tools.iter().any(|tool| tool["name"] == name));
+        let result = client.call_tool(name, arguments);
+        assert_ne!(result["isError"], true, "{name}: {result}");
+        let result = result.to_string();
+        for secret in [GENERAL, PROJECT, SKIP, "\"memories\"", "\"memory_skips\""] {
+            assert!(!result.contains(secret), "{name} exposed {secret}");
+        }
+    }
+    for name in [
+        "memories",
+        "save_memory",
+        "set_memory_enabled",
+        "delete_memory",
+    ] {
+        let result = client.request(
+            "tools/call",
+            Some(json!({"name":name,"arguments":{"id":1}})),
+        );
+        assert!(result.get("error").is_some() || result["result"]["isError"] == true);
+    }
+    assert_eq!(store.memories().unwrap(), entries);
+    assert!(client.close_and_wait().success());
+}
+
+#[test]
 fn read_tools_return_expected_views() {
     let f = Fixture::new();
     let mut client = McpClient::spawn(Some(&f.db_path), f.dir.path());

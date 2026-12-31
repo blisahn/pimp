@@ -12,6 +12,10 @@ pub enum Error {
     NotFound,
     #[error("{0}")]
     Invalid(&'static str),
+    #[error("A memory entry can contain at most 500 characters, including its reason.")]
+    MemoryTooLong,
+    #[error("This memory list can contain at most 4,000 characters across enabled entries.")]
+    MemoryListFull,
     #[error("Move the projects out of this stage first.")]
     StageNotEmpty,
     #[error("An area needs at least one stage.")]
@@ -59,6 +63,8 @@ impl Error {
             Self::DuplicateName | Self::ExistingArea(_) => "duplicate_name",
             Self::NotFound => "not_found",
             Self::Invalid(_) | Self::Json(_) => "invalid",
+            Self::MemoryTooLong => "memory_too_long",
+            Self::MemoryListFull => "memory_list_full",
             Self::StageNotEmpty => "stage_not_empty",
             Self::LastStage => "last_stage",
             Self::BackupOperation(_) => "backup",

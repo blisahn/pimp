@@ -30,8 +30,8 @@ Read this first in a new session. Update it when a step finishes; keep it under 
    finished projects, with a switch in Settings.
 5. Unanswered: a chat rule to save every used source in the project instead of listing sources in the answer.
 6. One real API answer. It needs a key in Settings and is billed.
-7. Assistant memory (ADR 0036, accepted 2026-12-31), in its build order. Step 1, the core, is in progress.
-8. Done but not released: chats keep their project (ADR 0035), hideable list on the chat page.
+7. Assistant memory (ADR 0036, accepted 2026-12-31), in its build order. Step 1 (core) is done, step 2 (Settings page, project panel) is in progress.
+8. Done, to be released together with memory (user, 2026-12-31): chats keep their project (ADR 0035), hideable chat list.
 
 ## Open
 - The "Task completed" notice covers the chat composer for a few seconds when the panel is open. Seen while recording.

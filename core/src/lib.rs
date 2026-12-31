@@ -6,6 +6,7 @@ pub mod error;
 pub mod history;
 pub mod import;
 mod lock;
+mod memory;
 mod migration;
 pub mod model;
 pub mod questions;

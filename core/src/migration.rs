@@ -2,7 +2,7 @@ use crate::{Error, Result, lock, model::Id, store::insert_field};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 use std::{collections::BTreeMap, path::Path};
 
-pub(crate) const VERSION: i64 = 5;
+pub(crate) const VERSION: i64 = 6;
 pub(crate) const INSTITUTION_FIELD: &str = "Üniversite";
 pub(crate) const COUNTRY_FIELD: &str = "Ülke";
 
@@ -45,10 +45,15 @@ pub(crate) fn initialize(db: &mut Connection, path: Option<&Path>) -> Result<()>
     if old < 4 {
         tx.execute_batch(include_str!("changes.sql"))?;
     }
-    tx.execute_batch(
-        "ALTER TABLE changes ADD COLUMN chat_turn TEXT;
-         CREATE INDEX changes_chat_turn ON changes(chat_turn) WHERE chat_turn IS NOT NULL;",
-    )?;
+    if old < 5 {
+        tx.execute_batch(
+            "ALTER TABLE changes ADD COLUMN chat_turn TEXT;
+             CREATE INDEX changes_chat_turn ON changes(chat_turn) WHERE chat_turn IS NOT NULL;",
+        )?;
+    }
+    if old < 6 {
+        tx.execute_batch(include_str!("memory.sql"))?;
+    }
     if crate::backup::application_id(&tx)? == 0 {
         crate::backup::assign_application_id(&tx, None)?;
     }
