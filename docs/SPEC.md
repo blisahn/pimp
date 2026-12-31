@@ -92,10 +92,12 @@ Search, area management and settings remain available at either width (ADR 0029)
    Ctrl+J toggles the panel and Escape collapses it to a strip with new chat and reply indicators.
    The app remembers the panel state. Collapse preserves drafts, choices and scroll position.
    Below 840 px the expanded panel covers the page (ADR 0026).
-   The chat page replaces the panel while open and keeps the same conversation. Choose a project
-   or General for the first message. The composer stays at the bottom. Switching conversations
-   preserves each draft and reading position for the session. Both history lists group conversations by the original project
-   name, newest first, and support search in titles and messages, rename and confirmed deletion.
+   The chat page replaces the panel while open and keeps the same conversation. On either surface,
+   choose a project or General for the next message. Only an unsent panel chat defaults to the open
+   project. A started chat keeps its chosen project until another choice is sent. The composer stays
+   at the bottom. Switching conversations preserves each draft, pending project choice and reading
+   position for the session. Both history lists group conversations by their saved project name,
+   newest first, and support search in titles and messages, rename and confirmed deletion (ADR 0035).
    Arrow keys move through chats, Enter opens, F2 renames and Delete asks for confirmation.
    One reply runs at a time. Other chats remain readable while it streams (ADR 0027).
    Answers with more than two changes show the count and bulk undo above expandable rows.

@@ -40,7 +40,11 @@ def prompt(text, resumed):
     assert not list(Path.cwd().iterdir())
     assert "fictional" in text
     assert any("fictional" in p.read_text() for p in (root / "store").glob("*.json"))
-    assert "quoted" in text
+    project_lines = [line for line in text.splitlines() if line.startswith("Chat project (")]
+    assert len(project_lines) == 1
+    if case == "resume_project":
+        assert resumed and "Quoted history" not in text
+        (root / "project-line").write_text(project_lines[0])
     if case == "after_questions":
         assert not resumed and '"questions":[' in text and 'Season' in text and 'Winter' in text
     if case == "resume":

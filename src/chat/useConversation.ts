@@ -1,7 +1,7 @@
 import type { Answers } from "./Questions";
 import { chatTransition } from "./transition";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Attachment, ChatError, ChatEvent, ChatMessage, Conversation } from "@/lib/chat";
+import type { Attachment, ChatError, ChatEvent, ChatMessage, ChatProjectChoice, Conversation } from "@/lib/chat";
 import { useApp, reportError } from "@/lib/state";
 import { failureOf, installed, type Options } from "./options";
 import { failures, sendFailures } from "./words";
@@ -46,18 +46,19 @@ function receive(reply: ChatMessage, event: ChatEvent): ChatMessage {
   }
 }
 
-export function useConversation(options: Options, visible: boolean, page: boolean) {
+export function useConversation(options: Options, visible: boolean, page: boolean, newProject: string | null) {
   const { client, restoreRevision, restoring, chatWrites } = useApp();
   const files = useAttachmentDrafts(client);
   const [draft, showDraft] = useState("");
   const drafts = useRef(new Map<string | undefined, Draft>());
-  const [choice, setChoice] = useState<string>();
+  const [choices, setChoices] = useState(new Map<string | undefined, string | null>());
   const answers = useRef(new Map<string, { index: number; values: Answers }>());
   const [readError, setReadError] = useState<"missing" | "failed">();
   const [attempt, retry] = useState(0);
   const [thread, setThread] = useState(0);
   const [freshFrom, setFreshFrom] = useState<number>();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [project, setProject] = useState<string | null>(null);
   const [partial, setPartial] = useState<ChatMessage>();
   const { running, setRunning } = options;
   const [loading, setLoading] = useState(true);
@@ -71,9 +72,25 @@ export function useConversation(options: Options, visible: boolean, page: boolea
   const shown = useRef(visible);
   const selection = useRef(0);
   // One in-flight turn owns the streaming reply even while another chat is open.
-  const prior = useRef<{ messages: ChatMessage[] } | null>(null);
+  const prior = useRef<Pick<Conversation, "messages" | "project"> | null>(null);
   const recovery = useRef<{ turn?: string } | null>(null);
   const following = running && (!activeId || id === activeId);
+  const choice = choices.get(id);
+  const effectiveProject = choice !== undefined ? choice : id ? project : newProject;
+
+  function saveChoice(owner: string | undefined, name: string | null | undefined) {
+    setChoices(previous => {
+      const next = new Map(previous);
+      if (name === undefined) next.delete(owner);
+      else next.set(owner, name);
+      return next;
+    });
+  }
+
+  function displayConversation(data?: Pick<Conversation, "messages" | "project"> | null) {
+    setMessages(data?.messages ?? []);
+    setProject(data?.project ?? null);
+  }
 
   function saveDraft(owner: string | undefined, value: Draft) {
     if (value.text) drafts.current.set(owner, value);
@@ -104,7 +121,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     const selected = current.current === turn;
     if (selected && result) {
       choose(result.id);
-      setMessages(result.messages);
+      displayConversation(result);
     }
     if (shown.current && selected) {
       for (const change of last?.change_ids ?? []) chatWrites.current.ids.add(change);
@@ -112,7 +129,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     } else if (result) setUnread(prev => new Set(prev).add(result.id));
     chatWrites.current.pending = false;
     // A switch back to this turn may still be waiting for the transition snapshot.
-    if (prior.current && result) prior.current.messages = result.messages;
+    if (prior.current && result) Object.assign(prior.current, { messages: result.messages, project: result.project });
     prior.current = null;
     setPartial(undefined);
     setActiveId(undefined);
@@ -120,7 +137,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     setRunning(false);
   }
 
-  useLayoutEffect(() => { selection.current++; setChoice(undefined); }, [restoreRevision]);
+  useLayoutEffect(() => { selection.current++; }, [restoreRevision]);
   useEffect(() => {
     let disposed = false;
     let timer: number;
@@ -144,8 +161,9 @@ export function useConversation(options: Options, visible: boolean, page: boolea
             if (turn) {
               const data = await client.chatOpen(turn);
               if (disposed) return;
-              prior.current = { messages: data.messages.slice(0, -1) };
-              setMessages(prior.current.messages);
+              prior.current = { messages: data.messages.slice(0, -1), project: data.project };
+              displayConversation(prior.current);
+              setRevision(restoreRevision);
               setLoading(false);
             }
           }
@@ -156,7 +174,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
         if (disposed) return;
         if (current.current === turn) setReadError(undefined);
         if (recovery.current) finish(turn, conversation);
-        else setMessages(conversation?.messages ?? []);
+        else displayConversation(conversation);
       } catch (error) {
         if (disposed) return;
         if (current.current === turn) {
@@ -190,7 +208,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
       function display() {
         if (request !== selection.current) return;
         setReadError(undefined);
-        setMessages(data?.messages ?? []);
+        displayConversation(data);
         showDraft(drafts.current.get(next)?.text ?? "");
         setFreshFrom(undefined);
         setThread(request);
@@ -209,6 +227,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
 
   const deleted = useCallback((removed: string) => {
     drafts.current.delete(removed);
+    saveChoice(removed, undefined);
     files.discardDraft(removed);
     answers.current.delete(removed);
     setUnread(prev => { const next = new Set(prev); next.delete(removed); return next; });
@@ -228,7 +247,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
       && priorFiles.every(file => cards.some(card => card.attachment?.id === file.id));
   }
 
-  async function send(text: string, context: string | null, source?: SendSource, priorFiles?: Attachment[]) {
+  async function send(text: string, source?: SendSource, priorFiles?: Attachment[]) {
     const { backend } = options;
     const cards = files.cards(current.current);
     const attachments = filesForSend(source, priorFiles);
@@ -239,8 +258,13 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     announce("");
     setSendError(undefined);
     const model = options.model(backend) ?? null;
-    const history = [...messages, { ...message("user", text), context, attachments }];
-    prior.current = { messages: history };
+    const history = [...messages, {
+      ...message("user", text), context: effectiveProject, attachments,
+      project_changed: !!messages.length && effectiveProject !== project,
+    }];
+    prior.current = { messages: history, project: effectiveProject };
+    const requestedProject: ChatProjectChoice | undefined = choice === undefined && (id || newProject === null)
+      ? undefined : effectiveProject === null ? { type: "general" } : { type: "named", name: effectiveProject };
     let accepting = true;
     let started = false;
     let turn = id;
@@ -271,7 +295,8 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     setMessages(history);
     setPartial(reply);
     try {
-      const request = { id, text, context, backend, model,
+      const request = { id, text, backend, model,
+        ...(requestedProject ? { project: requestedProject } : {}),
         ...(attachments.length ? { attachments: attachments.map(file => file.id) } : {}),
       };
       const conversation = await client.chatSend(request, event => {
@@ -280,9 +305,9 @@ export function useConversation(options: Options, visible: boolean, page: boolea
           started = true;
           moveDraft(event.data);
           setActiveId(turn);
-          if (!id) {
-            setChoice(undefined);
-          } else answers.current.delete(id);
+          setProject(effectiveProject);
+          saveChoice(id, undefined);
+          if (id) answers.current.delete(id);
           choose(turn);
         } else {
           reply = receive(reply, event);
@@ -292,7 +317,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
       if (!started && current.current === turn) {
         moveDraft(conversation.id);
         choose(turn);
-        if (!id) setChoice(undefined);
+        saveChoice(id, undefined);
       }
       const failure = conversation.messages.at(-1)?.error;
       if (failure === "model_unavailable" || failure === "file_rejected") {
@@ -330,7 +355,8 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     void select();
   }
 
-  return { draft, setDraft, choice, setChoice, answers, readError, retryRead: () => retry(n => n + 1),
+  return { draft, setDraft, project: following && prior.current ? prior.current.project : effectiveProject,
+    setChoice: (name: string | null) => saveChoice(current.current, name), answers, readError, retryRead: () => retry(n => n + 1),
     fileCards: files.cards(id), addFiles: (selected: File[]) => files.add(current.current, selected),
     removeFile: (card: DraftFile) => files.remove(current.current, card), filesForSend, canRetryRefusal,
     copyToNew, hasNewDraft: drafts.current.has(undefined) || files.cards(undefined).length > 0, id, activeId, unread, following, partial: following ? partial : undefined,

@@ -1,6 +1,7 @@
 # 0027: Share one conversation between the chat page and panel
 
 Status: Accepted, 2026-12-28. Extends ADR 0020, 0021 and 0025.
+Project selection and grouping superseded by 0035.
 
 ## Context
 

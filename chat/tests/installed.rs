@@ -36,7 +36,7 @@ fn installed(backend: Backend) {
                 backend,
                 "",
                 text,
-                None,
+                ProjectChoice::Keep,
                 &[],
                 |event| {
                     if matches!(event, Event::Notice(Notice::SessionLost)) {
@@ -121,7 +121,7 @@ fn switching(backend: Backend) {
                 backend,
                 model,
                 "Reply only OK. Do not use tools.",
-                None,
+                ProjectChoice::Keep,
                 &[],
                 |event| assert!(!matches!(event, Event::Notice(Notice::SessionLost))),
                 &AtomicBool::new(false),

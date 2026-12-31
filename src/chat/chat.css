@@ -74,12 +74,12 @@
   flex: none; margin-bottom: clamp(12px, 3vh, 28px); padding: 0 14px 12px;
   box-shadow: 0 4px 16px var(--panel-shadow); transition: border-color 150ms;
 }
-.chat-project {
-  grid-row: 1; display: flex; align-items: center; gap: 4px; height: 36px;
+.chat-project { display: flex; align-items: center; gap: 4px; color: var(--muted-foreground); }
+.chat-page .chat-project {
+  grid-row: 1; height: 36px;
   margin-inline: -14px; padding-inline: 15px; background: var(--muted);
-  color: var(--muted-foreground); border-radius: 16px 16px 0 0; border-bottom: 1px solid var(--border); font-size: 13px;
+  border-radius: 16px 16px 0 0; border-bottom: 1px solid var(--border); font-size: 13px;
 }
-.chat-project > span { padding-left: 8px; }
 .chat-page textarea { height: clamp(42px, 8vh, 72px); padding: 4px; font-size: 15px; }
 .chat-wait, .chat-end { position: absolute; left: 50%; translate: -50%; z-index: 1; }
 .chat-wait { top: 10px; border-radius: 16px; background: var(--muted); padding: 4px 10px; }

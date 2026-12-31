@@ -721,6 +721,8 @@ test.each(["click", "skip", "message"])("single question closes on %s", async mo
 test("a single question can be browsed with the keyboard before sending", async () => {
   const user = userEvent.setup();
   const log = await openQuestions(true);
+  await user.click(screen.getByRole("combobox", { name: "Proje" }));
+  await user.click(screen.getByRole("option", { name: "Veri Bilimi" }));
   const march = log.getByRole("radio", { name: "Mart" }) as HTMLInputElement;
   march.focus();
   await user.keyboard(" ");
@@ -728,7 +730,9 @@ test("a single question can be browsed with the keyboard before sending", async 
   expect(api.chatSend).not.toHaveBeenCalled();
   await user.click(log.getByRole("button", { name: "Gönder" }));
   await log.findByText("Devam", { selector: "p" });
-  expect(api.chatSend).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: "> Tarih\nMart" }), expect.anything());
+  expect(api.chatSend).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    text: "> Tarih\nMart", project: { type: "named", name: "Veri Bilimi" },
+  }), expect.anything());
 });
 
 test("the area card names the stages and fields without a project link", async () => {
@@ -827,13 +831,157 @@ test("the project picker sets the first context and later chats default to Gener
   expect(screen.getByLabelText("Proje").textContent).toBe("Veri Bilimi");
   click("Bugün");
   if (screen.queryByLabelText("Sohbeti aç")) click("Sohbeti aç");
-  expect(screen.getByLabelText("Projeyi kaldır Veri Bilimi")).toBeTruthy();
+  expect(screen.getByLabelText("Proje").textContent).toBe("Veri Bilimi");
   click("Sohbet");
   click("Sırada ne var?");
   await within(screen.getByRole("log")).findByText("Geri al");
-  expect(api.chatSend).toHaveBeenCalledWith(expect.objectContaining({ context: "Veri Bilimi" }), expect.anything());
+  expect(api.chatSend).toHaveBeenCalledWith(expect.objectContaining({
+    project: { type: "named", name: "Veri Bilimi" },
+  }), expect.anything());
   click("Yeni sohbet");
   expect(screen.getByLabelText("Proje").textContent).toBe("Genel");
+});
+
+const projectPicker = () => screen.getByRole("combobox", { name: "Proje" });
+
+test("a chat started beside Harbor keeps it beside Orchard, and General stays General", async () => {
+  api.snapshot = async () => ({
+    ...demo, projects: demo.projects.map((p, index) => ({ ...p, name: ["Harbor", "Orchard"][index] ?? p.name })),
+  });
+  const send = vi.spyOn(api, "chatSend");
+  const input = await start();
+  click("Projeler");
+  const list = within(screen.getByRole("list", { name: "Projeler" }));
+  fireEvent.click(list.getByText("Harbor"));
+  await waitFor(() => expect(projectPicker().textContent).toBe("Harbor"));
+  expect(screen.getByText("Sırada ne var?")).toBeTruthy();
+  fireEvent.change(input, { target: { value: "Harbor plan" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  const harbor = (await send.mock.results[0]!.value) as Conversation;
+  expect(harbor.project).toBe("Harbor");
+  fireEvent.click(list.getByText("Orchard"));
+  expect(projectPicker().textContent).toBe("Harbor");
+  click("Önceki sohbetler");
+  click("Yeni sohbet");
+  expect(projectPicker().textContent).toBe("Orchard");
+  click("Önceki sohbetler");
+  fireEvent.click(await screen.findByRole("button", { name: /^Harbor plan/ }));
+  await waitFor(() => expect(projectPicker().textContent).toBe("Harbor"));
+  fireEvent.change(input, { target: { value: "Second plan" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(send.mock.calls[1]![0].project).toBeUndefined();
+  const continued = (await send.mock.results[1]!.value) as Conversation;
+  expect(continued.messages[2]?.context).toBe("Harbor");
+  expect((await api.chatOpen(harbor.id)).project).toBe("Harbor");
+  expect(within(screen.getByRole("log")).getAllByText("Harbor", { selector: "small" })).toHaveLength(1);
+  click("Önceki sohbetler");
+  fireEvent.click(await screen.findByText("Haftalık plan"));
+  await waitFor(() => expect(projectPicker().textContent).toBe("Genel"));
+  fireEvent.change(input, { target: { value: "General plan" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(send.mock.calls[2]![0].project).toBeUndefined();
+  const general = (await send.mock.results[2]!.value) as Conversation;
+  expect(general.messages.at(-2)?.context).toBeNull();
+});
+
+test.each(["program", "model_unavailable"] as const)("retry after %s keeps the chat project instead of the old message context", async failure => {
+  saved.project = "Harbor";
+  saved.messages[0]!.context = "Orchard";
+  saved.messages[1]!.error = failure;
+  vi.spyOn(api, "chatOpen").mockResolvedValueOnce(saved);
+  api.chatSend = vi.fn(async () => saved);
+  await earlier();
+  expect(projectPicker().textContent).toBe("Harbor");
+  expect(within(screen.getByRole("log")).getByText("Orchard", { selector: "small" })).toBeTruthy();
+  click("Tekrar dene");
+  expect(api.chatSend).toHaveBeenCalledWith(expect.objectContaining({ id: saved.id }), expect.anything());
+  expect(vi.mocked(api.chatSend).mock.calls[0]![0].project).toBeUndefined();
+});
+
+test("choices stay with their chat through a rejected send and switching during a saved turn", async () => {
+  saved.project = "Harbor";
+  vi.spyOn(api, "chatOpen").mockResolvedValueOnce(saved);
+  const send = vi.spyOn(api, "chatSend").mockRejectedValueOnce({ code: "chat_storage" });
+  await earlier();
+  click("Sohbet");
+  const user = userEvent.setup();
+  projectPicker().focus();
+  await user.keyboard("{Enter}{Home}{Enter}");
+  expect(projectPicker().textContent).toBe("Genel");
+  fireEvent.change(screen.getByPlaceholderText("Sor ya da yaptır"), { target: { value: "A pending plan" } });
+  click("Gönder");
+  await screen.findByText(sendFailures.chat_storage![0]);
+  expect(projectPicker().textContent).toBe("Genel");
+  fireEvent.click(await screen.findByText("Ders içerikleri"));
+  await waitFor(() => expect(projectPicker().textContent).toBe("Yapay Zekâ"));
+  fireEvent.click(screen.getByText(saved.title));
+  await waitFor(() => expect(projectPicker().textContent).toBe("Genel"));
+  click("Gönder");
+  expect(send.mock.calls[1]![0].project).toEqual({ type: "general" });
+  expect(projectPicker().matches(":disabled")).toBe(true);
+  fireEvent.click(screen.getByText("Ders içerikleri"));
+  await waitFor(() => expect(projectPicker().textContent).toBe("Yapay Zekâ"));
+  fireEvent.click(screen.getByText(saved.title));
+  expect(projectPicker().textContent).toBe("Genel");
+  const updated = (await send.mock.results[1]!.value) as Conversation;
+  expect(updated.project).toBeNull();
+  expect(updated.messages.at(-2)?.project_changed).toBe(true);
+  expect(within(screen.getByRole("log")).getByText("Genel", { selector: "small" })).toBeTruthy();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Genel", expanded: true })).toBeTruthy());
+  fireEvent.click(screen.getByText("Ders içerikleri"));
+  await waitFor(() => expect(projectPicker().textContent).toBe("Yapay Zekâ"));
+  fireEvent.click(screen.getByText(saved.title));
+  await waitFor(() => expect(projectPicker().textContent).toBe("Genel"));
+});
+
+test("switching back to the first running turn keeps the selected project", async () => {
+  const send = api.chatSend;
+  let finish!: () => void;
+  const keepRunning = new Promise<void>(resolve => { finish = resolve; });
+  const pending = vi.spyOn(api, "chatSend").mockImplementation(async (request, emit) => {
+    const result = await send(request, emit);
+    await keepRunning;
+    return result;
+  });
+  const input = await start();
+  click("Sohbet");
+  await userEvent.click(projectPicker());
+  await userEvent.click(screen.getByRole("option", { name: "Veri Bilimi" }));
+  fireEvent.change(input, { target: { value: "First plan" } });
+  click("Gönder");
+  expect(projectPicker().textContent).toBe("Veri Bilimi");
+  expect(projectPicker().matches(":disabled")).toBe(true);
+  fireEvent.click(await screen.findByText("Ders içerikleri"));
+  await waitFor(() => expect(projectPicker().textContent).toBe("Yapay Zekâ"));
+  fireEvent.click(await screen.findByRole("button", { name: /^First plan/ }));
+  expect(projectPicker().textContent).toBe("Veri Bilimi");
+  expect(projectPicker().matches(":disabled")).toBe(true);
+  await act(async () => { finish(); await pending.mock.results[0]!.value; });
+  expect(projectPicker().textContent).toBe("Veri Bilimi");
+});
+
+test("legacy messages label only the first or a different named project", async () => {
+  const [user, answer] = saved.messages;
+  saved.project = "Harbor";
+  saved.messages = ["Harbor", null, "Harbor", "Orchard", null].flatMap((context, index) => [
+    { ...user!, text: "Message " + index, context }, answer!,
+  ]);
+  vi.spyOn(api, "chatOpen").mockResolvedValueOnce(saved);
+  await earlier();
+  const labels = screen.getByRole("log").querySelectorAll("small.text-right");
+  expect(Array.from(labels, label => label.textContent)).toEqual(["Harbor", "Orchard"]);
+});
+
+test("a chat that continues in its project after an old mix-up shows the return", async () => {
+  const [user, answer] = saved.messages;
+  saved.project = "Harbor";
+  saved.messages = [{ context: "Harbor" }, { context: "Orchard" }, { context: null },
+    { context: "Harbor", project_changed: false }, { context: "Harbor", project_changed: false },
+  ].flatMap(fields => [{ ...user!, ...fields }, answer!]);
+  vi.spyOn(api, "chatOpen").mockResolvedValueOnce(saved);
+  await earlier();
+  const labels = screen.getByRole("log").querySelectorAll("small.text-right");
+  expect(Array.from(labels, label => label.textContent)).toEqual(["Harbor", "Orchard", "Harbor"]);
 });
 
 test("browse, rename, search and delete the current chat by keyboard", async () => {

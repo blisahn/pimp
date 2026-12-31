@@ -33,6 +33,7 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
     title: "Yapay Zekâ başvurusu",
     created,
     updated: created,
+    project: "Yapay Zekâ",
     messages: [
       message("user", "Referans tarihini bulup ekler misin?", "Yapay Zekâ"),
       {
@@ -54,7 +55,7 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
     const updated = created - (index + 1) * 86400000;
     const answer = message("assistant", text);
     if (!text) answer.questions = [{ title: "Ne zaman başlayalım?", options: ["Bugün", "Yarın"], multiple: false }];
-    conversations.set(id, { id, title, created: updated, updated, messages: [message("user", question, project), answer] });
+    conversations.set(id, { id, title, created: updated, updated, project, messages: [message("user", question, project), answer] });
   });
   const history = new Map(demoHistory.map(change => [change.id, { ...change }]));
   let nextChange = Math.max(...history.keys()) + 1;
@@ -127,8 +128,8 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
             || m.questions.some(q => matches(q.title) || q.options.some(matches))
             || m.attachments?.some(file => matches(file.name))))
           .sort((a, b) => b.updated - a.updated)
-          .map(({ id, title, created, updated, messages }) => ({ type: "summary" as const, id, title, created, updated,
-            project: messages[0]?.context ?? null, unanswered: !!messages.at(-1)?.questions.length })),
+          .map(({ id, title, created, updated, project, messages }) => ({ type: "summary" as const, id, title, created, updated,
+            project, unanswered: !!messages.at(-1)?.questions.length })),
         ...(options.damaged && !query ? [{ type: "damaged" as const, id: null }] : []),
       ];
     },
@@ -164,6 +165,7 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
         title: request.text.trim().slice(0, 64) || attachments[0]!.name,
         created: now,
         updated: now,
+        project: null,
         messages: [],
       };
       const turn = { id: conversation.id, cancelled: false };
@@ -176,7 +178,11 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
         error: "interrupted",
       };
       const continuing = conversation.messages.at(-1)?.questions.length;
-      const user = message("user", request.text, request.context ?? null);
+      const choice = request.project;
+      const project = choice?.type === "named" ? choice.name : choice?.type === "general" ? null : conversation.project;
+      const user = message("user", request.text, project);
+      user.project_changed = !!conversation.messages.length && conversation.project !== project;
+      conversation.project = project;
       if (attachments.length) user.attachments = attachments;
       conversation.messages.push(user, answer);
       conversation.updated = now;

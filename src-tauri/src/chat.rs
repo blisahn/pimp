@@ -10,7 +10,7 @@ use std::{
 
 use pimp_chat::{
     ApiModels, Attachment, AttachmentError, Backend, Choice, Conversation, Conversations, Entry,
-    Event, Failure, MAX_ATTACHMENT_FRAME, Programs, Status, Uuid,
+    Event, Failure, MAX_ATTACHMENT_FRAME, Programs, ProjectChoice, Status, Uuid,
 };
 use serde::Serialize;
 use tauri::{
@@ -404,7 +404,8 @@ pub(crate) struct SendRequest {
     backend: Backend,
     model: Option<String>,
     text: String,
-    context: Option<String>,
+    #[serde(default)]
+    project: ProjectChoice,
     #[serde(default)]
     attachments: Vec<Uuid>,
 }
@@ -427,7 +428,7 @@ pub(crate) async fn chat_send(
             request.backend,
             request.model.as_deref().unwrap_or_default(),
             &request.text,
-            request.context.as_deref(),
+            request.project,
             &request.attachments,
             |event| {
                 if let Event::Started(id) = &event {
@@ -463,6 +464,7 @@ mod tests {
         }))
         .unwrap();
         assert!(request.attachments.is_empty());
+        assert_eq!(request.project, ProjectChoice::Keep);
         let error = ChatError::from(io::Error::from(AttachmentError::InvalidFrame));
         assert_eq!(
             serde_json::to_value(error).unwrap(),
@@ -474,6 +476,29 @@ mod tests {
             serde_json::to_value(Failure::FileRejected).unwrap(),
             "file_rejected"
         );
+    }
+
+    #[test]
+    fn send_project_choices_are_distinct() {
+        for (project, expected) in [
+            (serde_json::json!({"type":"keep"}), ProjectChoice::Keep),
+            (
+                serde_json::json!({"type":"general"}),
+                ProjectChoice::General,
+            ),
+            (
+                serde_json::json!({"type":"named","name":"Harbor"}),
+                ProjectChoice::Named {
+                    name: "Harbor".into(),
+                },
+            ),
+        ] {
+            let request: SendRequest = serde_json::from_value(serde_json::json!({
+                "backend":"claude","text":"fictional","project":project
+            }))
+            .unwrap();
+            assert_eq!(request.project, expected);
+        }
     }
 
     fn busy(error: ChatError) {

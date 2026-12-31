@@ -57,6 +57,22 @@ impl Fixture {
         self.tmp.path().join(format!("store/{}.json", self.id))
     }
     fn send(&self, b: Backend, case: &str, text: &str) -> (Conversation, Vec<Event>) {
+        self.send_project(
+            b,
+            case,
+            text,
+            ProjectChoice::Named {
+                name: "quoted project".into(),
+            },
+        )
+    }
+    fn send_project(
+        &self,
+        b: Backend,
+        case: &str,
+        text: &str,
+        project: ProjectChoice,
+    ) -> (Conversation, Vec<Event>) {
         self.case(case);
         let mut events = vec![];
         let c = self
@@ -66,7 +82,7 @@ impl Fixture {
                 b,
                 "demo",
                 text,
-                Some("quoted project"),
+                project,
                 &[],
                 |e| events.push(e),
                 &AtomicBool::new(false),
@@ -131,7 +147,7 @@ exec /bin/sleep 30
                 Claude,
                 "demo",
                 "fictional request",
-                None,
+                ProjectChoice::Keep,
                 &[],
                 |_| {},
                 &AtomicBool::new(false),
@@ -275,7 +291,9 @@ fn a_chosen_model_reaches_the_program_and_keeps_the_session() {
                     b,
                     chosen,
                     "fictional question",
-                    Some("quoted"),
+                    ProjectChoice::Named {
+                        name: "quoted".into(),
+                    },
                     &[],
                     |_| {},
                     &AtomicBool::new(false),
@@ -332,7 +350,9 @@ fn a_refusal_keeps_the_resumed_session_and_requires_an_explicit_default() {
                     b,
                     chosen,
                     "fictional turn",
-                    Some("quoted"),
+                    ProjectChoice::Named {
+                        name: "quoted".into(),
+                    },
                     &[],
                     |_| {},
                     &AtomicBool::new(false),
@@ -370,7 +390,9 @@ fn codex_without_a_known_default_starts_a_new_thread_with_history() {
             Codex,
             "",
             "second fictional",
-            Some("quoted"),
+            ProjectChoice::Named {
+                name: "quoted".into(),
+            },
             &[],
             |event| events.push(event),
             &AtomicBool::new(false),
@@ -574,7 +596,9 @@ fn cancel_and_unwind_kill_the_group() {
                         b,
                         "demo",
                         "first fictional",
-                        Some("quoted"),
+                        ProjectChoice::Named {
+                            name: "quoted".into(),
+                        },
                         &[],
                         |e| {
                             if matches!(e, Event::Text(_)) {
@@ -625,7 +649,7 @@ fn private_atomic_sorted_and_damage_isolated() {
                 Claude,
                 "demo",
                 "fictional",
-                None,
+                ProjectChoice::Keep,
                 &[],
                 |_| {},
                 &AtomicBool::new(false)
@@ -644,7 +668,9 @@ fn refuses_to_overwrite_damage_during_a_turn() {
         Claude,
         "demo",
         "first fictional",
-        Some("quoted"),
+        ProjectChoice::Named {
+            name: "quoted".into(),
+        },
         &[],
         |e| {
             if matches!(e, Event::Text(_)) {
@@ -680,7 +706,7 @@ fn cancellation_does_not_need_a_line_or_a_reader() {
                     b,
                     "demo",
                     &"fictional".repeat(100000),
-                    None,
+                    ProjectChoice::Keep,
                     &[],
                     |_| {},
                     &cancel,
@@ -787,7 +813,9 @@ fn restored_database_starts_a_fresh_installed_session() {
                     backend,
                     "",
                     "fictional question",
-                    Some("quoted"),
+                    ProjectChoice::Named {
+                        name: "quoted".into(),
+                    },
                     &[],
                     |_| {},
                     &AtomicBool::new(false),
@@ -842,7 +870,9 @@ fn cancelled_turns_keep_only_their_committed_changes_until_restore() {
                 backend,
                 "",
                 "A fictional question",
-                Some("quoted"),
+                ProjectChoice::Named {
+                    name: "quoted".into(),
+                },
                 &[],
                 |event| match event {
                     Event::Started(id) => {
@@ -944,7 +974,7 @@ fn cancellation_closes_a_note_and_loading_repairs_a_crash() {
             Codex,
             "demo",
             "quoted fictional question",
-            None,
+            ProjectChoice::Keep,
             &[],
             |event| match event {
                 Event::Text(_) => cancel.store(true, Ordering::Relaxed),
@@ -1038,6 +1068,7 @@ fn old_files_group_by_opening_context_and_rename_keeps_recency() {
     }
     assert!(f.store.search("missing").unwrap().is_empty());
     let mut old: serde_json::Value = serde_json::from_slice(&fs::read(f.path()).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("project");
     old["messages"][0]["context"] = serde_json::Value::Null;
     fs::write(f.path(), old.to_string()).unwrap();
     assert!(matches!(
@@ -1046,6 +1077,119 @@ fn old_files_group_by_opening_context_and_rename_keeps_recency() {
     ));
     f.store.delete(f.id).unwrap();
     assert!(!cache.exists());
+}
+
+#[test]
+fn legacy_chat_keeps_the_opening_project_on_resume() {
+    let f = Fixture::new();
+    for _ in 0..4 {
+        f.send(Codex, "ok", "fictional request");
+    }
+    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(f.path()).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("project");
+    for (index, project) in [Some("Harbor"), None, Some("Orchard"), None]
+        .into_iter()
+        .enumerate()
+    {
+        let message = &mut old["messages"][2 * index];
+        message.as_object_mut().unwrap().remove("project_changed");
+        message["context"] = serde_json::json!(project);
+    }
+    let old = old.to_string();
+    fs::write(f.path(), &old).unwrap();
+    let opened = f.store.open(f.id).unwrap();
+    assert_eq!(opened.project.as_deref(), Some("Harbor"));
+    assert_eq!(opened.messages[0].project_changed, None);
+    assert_eq!(fs::read_to_string(f.path()).unwrap(), old);
+    assert!(
+        matches!(&f.store.list().unwrap()[0], Entry::Summary { project: Some(p), .. } if p == "Harbor")
+    );
+    let (continued, _) = f.send_project(
+        Codex,
+        "resume_project",
+        "fictional request",
+        ProjectChoice::Keep,
+    );
+    assert_eq!(continued.messages[9].error, None);
+    assert_eq!(continued.messages[8].context.as_deref(), Some("Harbor"));
+    assert_eq!(continued.messages[8].project_changed, Some(false));
+    assert!(
+        fs::read_to_string(f.tmp.path().join("project-line"))
+            .unwrap()
+            .ends_with(r#": "Harbor""#)
+    );
+}
+
+#[test]
+fn project_changes_persist_and_reach_resumed_installed_sessions() {
+    for backend in [Codex, Claude] {
+        for (choice, expected) in [
+            (
+                ProjectChoice::Named {
+                    name: "Orchard".into(),
+                },
+                Some("Orchard"),
+            ),
+            (ProjectChoice::General, None),
+            (ProjectChoice::Keep, Some("Harbor")),
+        ] {
+            let f = Fixture::new();
+            let (first, _) = f.send_project(
+                backend,
+                "ok",
+                "fictional request",
+                ProjectChoice::Named {
+                    name: "Harbor".into(),
+                },
+            );
+            assert_eq!(first.messages[0].project_changed, Some(false));
+            assert!(
+                matches!(&f.store.list().unwrap()[0], Entry::Summary { project: Some(p), .. } if p == "Harbor")
+            );
+            let before = fs::read(f.path()).unwrap();
+            assert!(
+                f.store
+                    .send(
+                        f.id,
+                        backend,
+                        "demo",
+                        "",
+                        ProjectChoice::General,
+                        &[],
+                        |_| panic!("sent"),
+                        &AtomicBool::new(false)
+                    )
+                    .is_err()
+            );
+            assert_eq!(fs::read(f.path()).unwrap(), before);
+            let (continued, _) =
+                f.send_project(backend, "resume_project", "fictional request", choice);
+            assert_eq!(continued.messages[3].error, None);
+            let line = fs::read_to_string(f.tmp.path().join("project-line")).unwrap();
+            let label = expected.map_or_else(
+                || "General (no project)".into(),
+                |name| serde_json::json!(name).to_string(),
+            );
+            assert_eq!(
+                line,
+                format!(
+                    "Chat project (replaces any project given earlier in this conversation): {label}"
+                )
+            );
+            let opened = f.store.open(f.id).unwrap();
+            assert_eq!(opened.project.as_deref(), expected);
+            assert_eq!(opened.messages[2].context.as_deref(), expected);
+            assert_eq!(
+                opened.messages[2].project_changed,
+                Some(expected != Some("Harbor"))
+            );
+            for query in ["", "", "fictional"] {
+                assert!(
+                    matches!(&f.store.search(query).unwrap()[0], Entry::Summary { project, .. } if project.as_deref() == expected)
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -1119,7 +1263,9 @@ fn send_files(f: &Fixture, id: Uuid, backend: Backend, text: &str, ids: &[Uuid])
             backend,
             "demo",
             text,
-            Some("quoted fictional project"),
+            ProjectChoice::Named {
+                name: "quoted fictional project".into(),
+            },
             ids,
             |_| {},
             &AtomicBool::new(false),
@@ -1223,7 +1369,7 @@ fn send_validates_all_ids_and_limits_before_saving() {
                 Claude,
                 "",
                 "",
-                None,
+                ProjectChoice::Keep,
                 ids,
                 |_| panic!("sent"),
                 &AtomicBool::new(false),
@@ -1332,7 +1478,7 @@ fn cancelling_a_large_attachment_write_preserves_the_saved_message_and_kills_the
                         backend,
                         "demo",
                         "fictional upload",
-                        None,
+                        ProjectChoice::Keep,
                         &[file.id],
                         |_| {},
                         &cancel,

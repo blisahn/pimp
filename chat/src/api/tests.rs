@@ -210,7 +210,9 @@ fn send(
         backend(provider),
         model,
         "Fictional question",
-        Some("Orchid"),
+        ProjectChoice::Named {
+            name: "Orchid".into(),
+        },
         &[],
         event,
         cancel,
@@ -306,6 +308,8 @@ fn tools_search_and_byte_identical_reopen() {
                 let boundary = items.len();
                 assert_eq!(serde_json::to_vec(items).unwrap(), serde_json::to_vec(&replay[..boundary]).unwrap());
                 assert_eq!(&replay[boundary..replay.len() - 1], earlier);
+                assert!(replay.last().unwrap()["content"].as_str().unwrap()
+                    .contains("Chat project (replaces any project given earlier in this conversation): General (no project)\n"));
                 response(stream, 200, "", &answer(provider, "Reopened."));
             });
             let mut rendered = String::new();
@@ -338,7 +342,21 @@ fn tools_search_and_byte_identical_reopen() {
             let reopened = chat(root.path());
             assert_eq!(reopened.open(id).unwrap().messages.len(), 2);
             assert_eq!(
-                last(&send(&reopened, id, provider, "", |_| {}, &NEVER)).text,
+                last(
+                    &reopened
+                        .send(
+                            id,
+                            backend(provider),
+                            "",
+                            "Fictional follow-up.",
+                            ProjectChoice::General,
+                            &[],
+                            |_| {},
+                            &NEVER
+                        )
+                        .unwrap()
+                )
+                .text,
                 "Reopened."
             );
             assert!(reopened.delete(id).unwrap().remaining_programs.is_empty());
@@ -794,7 +812,7 @@ fn real(provider: Provider) {
             backend(provider),
             "",
             "Read the fictional data with the read tool and summarize it in one sentence.",
-            None,
+            ProjectChoice::Keep,
             &[],
             |_| {},
             &NEVER,
@@ -920,6 +938,7 @@ fn push_turn(c: &mut Conversation, provider: Provider) {
                 String::new()
             },
             context: None,
+            project_changed: None,
             attachments: vec![],
             steps: vec![],
             notes: vec![],
@@ -1322,7 +1341,7 @@ fn restored_database_starts_a_fresh_api_session() {
                         backend(provider),
                         "",
                         "Fictional question",
-                        None,
+                        ProjectChoice::Keep,
                         &[],
                         |_| {},
                         &NEVER,

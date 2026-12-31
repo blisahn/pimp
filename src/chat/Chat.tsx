@@ -1,11 +1,9 @@
 import { useCallback, useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Folder, History, LoaderCircle, PanelRight, Paperclip, Plus, Square, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Folder, History, LoaderCircle, PanelRight, Paperclip, Plus, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { labelColor } from "@/components/common";
 import type { Attachment, ChatMessage } from "@/lib/chat";
 import type { Id, Project } from "@/lib/model";
-import { projectFieldValues } from "@/lib/fields";
 import { useI18n } from "@/lib/i18n";
 import { shortcut } from "@/lib/platform";
 import { useSettings } from "@/lib/settings";
@@ -39,7 +37,7 @@ function Reply({ item, active, fresh, configure, retry, open, latest = false, se
 export function Chat({ options, project, open, page, covered }: {
   options: Options; project?: Project; open: (id: Id) => void; page: boolean; covered: boolean;
 }) {
-  const { client, snapshot, restoring, restoreRevision } = useApp();
+  const { client, snapshot, restoring } = useApp();
   const { settings: { chatOpen }, update } = useSettings();
   const { t } = useI18n();
   const chatShortcut = shortcut("j");
@@ -49,8 +47,8 @@ export function Chat({ options, project, open, page, covered }: {
   const visible = page || !!chatOpen;
   const history = earlier && !page;
   const { draft, setDraft, thread, freshFrom, messages, partial, id, running, following, activeId, unread, loading,
-    choice, setChoice, answers, readError, retryRead, copyToNew, hasNewDraft, canSelect, send, select, deleted, announcement, sendError,
-    fileCards, addFiles, removeFile, filesForSend, canRetryRefusal } = useConversation(options, visible && !history && !covered, page);
+    project: chatProject, setChoice, answers, readError, retryRead, copyToNew, hasNewDraft, canSelect, send, select, deleted, announcement, sendError,
+    fileCards, addFiles, removeFile, filesForSend, canRetryRefusal } = useConversation(options, visible && !history && !covered, page, page ? null : project?.name ?? null);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     if (!loading) { setSlow(false); return; }
@@ -66,15 +64,13 @@ export function Chat({ options, project, open, page, covered }: {
     showEarlier(false);
     if (page && !next) input.current?.focus();
   }, [select, page]);
-  const [removed, remove] = useState(false);
   const [away, setAway] = useState(false);
   const positions = useRef(new Map<string, number>());
   const log = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const welcome = !readError && !messages.length && !running && (!loading || (page && !id)) && !restoring;
-  const picked = welcome && choice !== undefined;
-  const context = picked ? snapshot.projects.find(p => String(p.id) === choice) : page || removed ? undefined : project;
-  const area = snapshot.areas.find(a => a.id === context?.area_id);
+  const projectNames = [...new Set(snapshot.projects.map(p => p.name))];
+  if (chatProject !== null && !projectNames.includes(chatProject)) projectNames.unshift(chatProject);
   const readOnly = running && !following;
   const busy = !!readError || running || loading || restoring || options.undoing;
   const editableFiles = visible && !history && !covered && !loading && !restoring && !readOnly && !readError;
@@ -105,7 +101,6 @@ export function Chat({ options, project, open, page, covered }: {
   useEffect(() => {
     if (!editableFiles) { dragDepth.current = 0; showDropHint(false); }
   }, [editableFiles]);
-  useEffect(() => remove(false), [project?.id, restoreRevision]);
   useLayoutEffect(() => {
     if (!visible) return;
     if (history) document.querySelector<HTMLInputElement>(".chat-list input")?.focus();
@@ -141,16 +136,26 @@ export function Chat({ options, project, open, page, covered }: {
     if (!away && !(id && positions.current.has(id))) end();
   }, [messages, partial, away, id]);
 
-  function submit(text: string, name = context?.name ?? null, source?: SendSource, priorFiles?: Attachment[]) {
+  function submit(text: string, source?: SendSource, priorFiles?: Attachment[]) {
     if (busySending || changingKey || (!text.trim() && !filesForSend(source, priorFiles).length)) return;
     // An unfinished check must not hold back a known choice; the turn reports a problem itself.
     if (!backend && checking) return;
     if (!backend || (status[backend] && !ready(status[backend]))) return configure();
     if (id) positions.current.delete(id);
     setAway(false);
-    void send(text, name, source, priorFiles);
+    void send(text, source, priorFiles);
     input.current?.focus();
   }
+
+  const projectLabels = useMemo(() => {
+    let previousProject: string | null = null;
+    return messages.map((item, index) => {
+      if (item.role !== "user") return null;
+      const changed = item.project_changed || (item.context !== null && item.context !== previousProject);
+      if (item.context !== null) previousProject = item.context;
+      return index === 0 ? item.context : changed ? item.context ?? t.general : null;
+    });
+  }, [messages, t.general]);
 
   // Streaming updates only the partial reply, leaving the transcript untouched.
   const rows = useMemo(() => messages.map((item, index) => {
@@ -160,7 +165,7 @@ export function Chat({ options, project, open, page, covered }: {
     const fresh = freshFrom !== undefined && index >= freshFrom;
     const retrySource = item.error === "model_unavailable" || item.error === "file_rejected" ? "retry-refusal" : "retry";
     return item.role === "user" ? <div key={key} data-fresh={fresh} className="max-w-[88%] justify-self-end">
-      {item.context && <small className="mb-1 block text-right">{item.context}</small>}
+      {projectLabels[index] !== null && <small className="mb-1 block text-right">{projectLabels[index]}</small>}
       {!!item.attachments?.length && <SentAttachments files={item.attachments} visible={visible && !history && !covered}/>}
       {item.text && <p className="rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap">{previous?.questions.length && item.text.startsWith("> ")
         ? item.text.split("\n").map((line, i) => <span key={i} className={line.startsWith("> ") ? "chat-question-quote text-muted-foreground" : undefined}>{i > 0 && "\n"}{line}</span>)
@@ -169,13 +174,13 @@ export function Chat({ options, project, open, page, covered }: {
       latest={index === messages.length - 1}
       initial={saved?.index === index ? saved.values : undefined}
       remember={id && item.questions.length ? values => answers.current.set(id, { index, values }) : undefined}
-      send={!busySending && !changingKey && index === messages.length - 1 ? text => submit(text, context?.name ?? null, "card") : undefined}
+      send={!busySending && !changingKey && index === messages.length - 1 ? text => submit(text, "card") : undefined}
       retry={!busySending && !changingKey && previous && (previous.text.trim() || filesForSend(retrySource, previous.attachments).length)
         && (retrySource !== "retry-refusal" || canRetryRefusal(previous.attachments))
-        ? () => submit(previous.text, previous.context, retrySource, previous.attachments) : undefined}/>;
-  }), [messages, busySending, changingKey, options, open, freshFrom, context, id, answers, fileCards, visible, history, covered, canRetryRefusal]);
+        ? () => submit(previous.text, retrySource, previous.attachments) : undefined}/>;
+  }), [messages, busySending, changingKey, options, open, freshFrom, chatProject, projectLabels, id, answers, fileCards, visible, history, covered, canRetryRefusal]);
 
-  const suggestions = context ? [
+  const suggestions = chatProject !== null ? [
     w("Son tarihi resmi sayfadan kontrol et", "Check the deadline on the official page"),
     w("Gerekli belgeleri görev olarak ekle", "Add required documents as tasks"),
     w("Sırada ne var?", "What's next?"),
@@ -282,22 +287,20 @@ export function Chat({ options, project, open, page, covered }: {
             {w("Kayıtlı model artık yok, varsayılan kullanılıyor.", "The saved model is gone. Using the default.")}</p>}
           {readOnly && <p role="status" className="text-sm text-muted-foreground">
             {w("Başka bir sohbette yanıt hazırlanıyor.", "Waiting for a reply in another chat.")}</p>}
-          {page && <div className="chat-project">
-            <Folder size={15}/>
-            {welcome ? <Select value={context ? choice : "general"} onValueChange={setChoice}>
-              <SelectTrigger size="sm" className="chat-select" aria-label={w("Proje", "Project")}><SelectValue/></SelectTrigger>
+          <div className="chat-project">
+            <Folder size={15} className="shrink-0" aria-hidden/>
+            <Select disabled={busy} value={chatProject === null ? "general" : "project:" + chatProject}
+              onValueChange={value => setChoice(value === "general" ? null : value.slice("project:".length))}>
+              <SelectTrigger size="sm" className="chat-select" aria-label={t.project} title={t.chatProjectNext}>
+                <SelectValue/>
+              </SelectTrigger>
               <SelectContent align="start" sideOffset={6} className="chat-options">
-                <SelectItem value="general">{w("Genel", "General")}</SelectItem>
-                {!!snapshot.projects.length && <SelectSeparator/>}
-                {snapshot.projects.map(p => <SelectItem key={p.id} value={String(p.id)}>{p.name}</SelectItem>)}
+                <SelectItem value="general">{t.general}</SelectItem>
+                {!!projectNames.length && <SelectSeparator/>}
+                {projectNames.map(name => <SelectItem key={name} value={"project:" + name}>{name}</SelectItem>)}
               </SelectContent>
-            </Select> : <span className="truncate">{messages[0]?.context ?? w("Genel", "General")}</span>}
-          </div>}
-          {!page && context && <button className="flex max-w-full min-w-0 items-center gap-2 justify-self-start rounded-full bg-muted px-2 py-1"
-            aria-label={w("Projeyi kaldır", "Remove project") + " " + context.name} onClick={() => picked ? setChoice("general") : remove(true)}>
-            <i className="size-2 shrink-0 rounded-full" style={{ background: labelColor(area && projectFieldValues(area, context).colorLabel) }}/>
-            <span className="truncate">{context.name}</span><X size={14}/>
-          </button>}
+            </Select>
+          </div>
           {!!fileCards.length && <DraftAttachments cards={fileCards} visible={visible && !history && !covered}
             remove={card => { removeFile(card); input.current?.focus({ preventScroll: true }); }}/>}
           {fileLimit && <small role="alert">{t.chatFiles.errors[fileLimit]}</small>}
@@ -314,7 +317,7 @@ export function Chat({ options, project, open, page, covered }: {
             onKeyDown={e => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
                 e.preventDefault();
-                submit(draft, context?.name ?? null, "draft");
+                submit(draft, "draft");
               }
             }}/>
           <div className="flex items-center gap-2">
@@ -344,7 +347,7 @@ export function Chat({ options, project, open, page, covered }: {
             </div>
             <Button size="icon" className="rounded-full" disabled={!following && (busySending || changingKey || (!draft.trim() && !hasFiles))}
               aria-label={following ? w("Durdur", "Stop") : w("Gönder", "Send")}
-              onClick={() => following ? client.chatCancel().catch(reportError) : submit(draft, context?.name ?? null, "draft")}>
+              onClick={() => following ? client.chatCancel().catch(reportError) : submit(draft, "draft")}>
               {following ? <Square fill="currentColor"/> : <ArrowUp/>}
             </Button>
           </div>

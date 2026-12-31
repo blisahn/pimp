@@ -79,6 +79,7 @@ export interface ChatMessage {
   role: "user" | "assistant";
   text: string;
   context: string | null;
+  project_changed?: boolean;
   attachments?: Attachment[];
   steps: ChatStep[];
   notes: ChatNote[];
@@ -97,6 +98,7 @@ export interface ChatSummary {
 }
 
 export interface Conversation extends ChatSummary {
+  project: string | null;
   messages: ChatMessage[];
 }
 
@@ -117,12 +119,14 @@ export type ChatEvent =
 
 export type ChatTurnStatus = { type: "idle" } | { type: "running"; id: ConversationId | null };
 
+export type ChatProjectChoice = { type: "keep" | "general" } | { type: "named"; name: string };
+
 export interface ChatSendRequest {
   id?: ConversationId | null;
   backend: ChatBackend;
   model?: string | null;
   text: string;
-  context?: string | null;
+  project?: ChatProjectChoice;
   attachments?: string[];
 }
 

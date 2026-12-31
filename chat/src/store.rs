@@ -15,6 +15,7 @@ pub struct Conversation {
     /// Unix milliseconds.
     pub created: u64,
     pub updated: u64,
+    pub project: Option<String>,
     pub messages: Vec<Message>,
     #[serde(skip)]
     pub(crate) api: Option<api::Session>,
@@ -36,6 +37,8 @@ struct SavedConversation {
     title: String,
     created: u64,
     updated: u64,
+    #[serde(default, deserialize_with = "read_project", getter = "saved_project")]
+    project: Option<Option<String>>,
     messages: Vec<Message>,
     api: Option<api::Session>,
     sessions: Vec<Session>,
@@ -43,6 +46,37 @@ struct SavedConversation {
     recorded_turns: Vec<RecordedTurn>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     rejected_history_files: BTreeSet<Uuid>,
+}
+
+fn saved_project(c: &Conversation) -> Option<Option<String>> {
+    Some(c.project.clone())
+}
+
+// Only an absent field inherits the opening message's context.
+fn read_project<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
+}
+
+impl From<SavedConversation> for Conversation {
+    fn from(saved: SavedConversation) -> Self {
+        Self {
+            id: saved.id,
+            title: saved.title,
+            created: saved.created,
+            updated: saved.updated,
+            project: saved
+                .project
+                .unwrap_or_else(|| saved.messages.first().and_then(|m| m.context.clone())),
+            messages: saved.messages,
+            api: saved.api,
+            sessions: saved.sessions,
+            claude_dir: saved.claude_dir,
+            recorded_turns: saved.recorded_turns,
+            rejected_history_files: saved.rejected_history_files,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -209,6 +243,7 @@ impl Conversations {
             title: String::new(),
             created: now(),
             updated: 0,
+            project: None,
             messages: vec![],
             api: None,
             sessions: vec![],
@@ -320,7 +355,7 @@ impl Conversations {
             title: c.title,
             created: c.created,
             updated: c.updated,
-            project: c.messages.first().and_then(|m| m.context.clone()),
+            project: c.project,
             unanswered: c.messages.last().is_some_and(|m| !m.questions.is_empty()),
         };
         let cached = CachedSummary {

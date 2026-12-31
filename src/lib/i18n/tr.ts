@@ -19,6 +19,7 @@ export const tr = {
   areas: "Alanlar",
   brand: "PIMP",
   cancel: "Vazgeç",
+  chatProjectNext: "Proje seçimi bir sonraki mesajda uygulanır.",
   chatFiles: {
     add: "Dosya ekle",
     list: "Ekli dosyalar",
