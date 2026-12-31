@@ -1,4 +1,8 @@
 use pimp_chat::{Backend::*, *};
+use pimp_core::{
+    Store,
+    model::{Action, Id, NewStage},
+};
 use std::{
     fs,
     os::unix::fs::{MetadataExt, PermissionsExt},
@@ -47,6 +51,7 @@ impl Fixture {
             },
         )
         .unwrap();
+        Store::open(&store.programs.database).unwrap();
         let id = store.create().unwrap().id;
         Self { tmp, store, id }
     }
@@ -57,14 +62,7 @@ impl Fixture {
         self.tmp.path().join(format!("store/{}.json", self.id))
     }
     fn send(&self, b: Backend, case: &str, text: &str) -> (Conversation, Vec<Event>) {
-        self.send_project(
-            b,
-            case,
-            text,
-            ProjectChoice::Named {
-                name: "quoted project".into(),
-            },
-        )
+        self.send_project(b, case, text, ProjectChoice::Keep)
     }
     fn send_project(
         &self,
@@ -94,6 +92,41 @@ impl Fixture {
         let pid = fs::read_to_string(self.tmp.path().join("pid")).unwrap();
         wait_until_ended(pid.trim());
     }
+}
+
+fn fictional_project(f: &Fixture, area: &str, name: &str) -> Id {
+    let mut db = Store::open(&f.store.programs.database).unwrap();
+    let now = chrono::Utc::now();
+    let area_id = db
+        .apply(
+            Action::CreateArea {
+                name: area.into(),
+                stages: vec![NewStage {
+                    name: "Planning".into(),
+                    closed: false,
+                }],
+            },
+            now,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+    // Each fictional area is created with one stage.
+    db.apply(
+        Action::SaveProject {
+            id: None,
+            area_id,
+            stage_id: area_id,
+            name: name.into(),
+            values: vec![],
+            notes: String::new(),
+            waiting: String::new(),
+        },
+        now,
+        None,
+    )
+    .unwrap()
+    .unwrap()
 }
 
 fn ended(pid: &str) -> bool {
@@ -138,6 +171,7 @@ exec /bin/sleep 30
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
         let mut programs =
             Programs::desktop(&root.join("chat"), root.join("db"), &program).unwrap();
+        Store::open(&programs.database).unwrap();
         programs.claude = program;
         let store = Conversations::new(root.join("store"), programs).unwrap();
         let id = store.create().unwrap().id;
@@ -221,7 +255,13 @@ fn status_without_turn() {
 fn normal_resume_loss_switch_and_cleanup() {
     for b in [Claude, Codex] {
         let f = Fixture::new();
-        let (c, events) = f.send(b, "ok", "first fictional");
+        let project = fictional_project(&f, "Workshop", "quoted project");
+        let (c, events) = f.send_project(
+            b,
+            "ok",
+            "first fictional",
+            ProjectChoice::Project { id: project },
+        );
         assert!(
             matches!(
                 &events[..],
@@ -291,9 +331,7 @@ fn a_chosen_model_reaches_the_program_and_keeps_the_session() {
                     b,
                     chosen,
                     "fictional question",
-                    ProjectChoice::Named {
-                        name: "quoted".into(),
-                    },
+                    ProjectChoice::Keep,
                     &[],
                     |_| {},
                     &AtomicBool::new(false),
@@ -350,9 +388,7 @@ fn a_refusal_keeps_the_resumed_session_and_requires_an_explicit_default() {
                     b,
                     chosen,
                     "fictional turn",
-                    ProjectChoice::Named {
-                        name: "quoted".into(),
-                    },
+                    ProjectChoice::Keep,
                     &[],
                     |_| {},
                     &AtomicBool::new(false),
@@ -390,9 +426,7 @@ fn codex_without_a_known_default_starts_a_new_thread_with_history() {
             Codex,
             "",
             "second fictional",
-            ProjectChoice::Named {
-                name: "quoted".into(),
-            },
+            ProjectChoice::Keep,
             &[],
             |event| events.push(event),
             &AtomicBool::new(false),
@@ -596,9 +630,7 @@ fn cancel_and_unwind_kill_the_group() {
                         b,
                         "demo",
                         "first fictional",
-                        ProjectChoice::Named {
-                            name: "quoted".into(),
-                        },
+                        ProjectChoice::Keep,
                         &[],
                         |e| {
                             if matches!(e, Event::Text(_)) {
@@ -668,9 +700,7 @@ fn refuses_to_overwrite_damage_during_a_turn() {
         Claude,
         "demo",
         "first fictional",
-        ProjectChoice::Named {
-            name: "quoted".into(),
-        },
+        ProjectChoice::Keep,
         &[],
         |e| {
             if matches!(e, Event::Text(_)) {
@@ -813,9 +843,7 @@ fn restored_database_starts_a_fresh_installed_session() {
                     backend,
                     "",
                     "fictional question",
-                    ProjectChoice::Named {
-                        name: "quoted".into(),
-                    },
+                    ProjectChoice::Keep,
                     &[],
                     |_| {},
                     &AtomicBool::new(false),
@@ -870,9 +898,7 @@ fn cancelled_turns_keep_only_their_committed_changes_until_restore() {
                 backend,
                 "",
                 "A fictional question",
-                ProjectChoice::Named {
-                    name: "quoted".into(),
-                },
+                ProjectChoice::Keep,
                 &[],
                 |event| match event {
                     Event::Started(id) => {
@@ -1051,7 +1077,13 @@ fn questions_survive_restart_and_a_backend_switch() {
 #[test]
 fn old_files_group_by_opening_context_and_rename_keeps_recency() {
     let f = Fixture::new();
-    let (c, _) = f.send(Codex, "questions", "fictional İzmir ışıkları");
+    let project = fictional_project(&f, "Workshop", "quoted project");
+    let (c, _) = f.send_project(
+        Codex,
+        "questions",
+        "fictional İzmir ışıkları",
+        ProjectChoice::Project { id: project },
+    );
     let updated = c.updated;
     assert!(
         matches!(&f.store.list().unwrap()[0], Entry::Summary { project: Some(p), unanswered: true, .. } if p == "quoted project")
@@ -1123,24 +1155,20 @@ fn legacy_chat_keeps_the_opening_project_on_resume() {
 #[test]
 fn project_changes_persist_and_reach_resumed_installed_sessions() {
     for backend in [Codex, Claude] {
-        for (choice, expected) in [
-            (
-                ProjectChoice::Named {
-                    name: "Orchard".into(),
-                },
-                Some("Orchard"),
-            ),
-            (ProjectChoice::General, None),
-            (ProjectChoice::Keep, Some("Harbor")),
-        ] {
+        for expected in [Some("Orchard"), None, Some("Harbor")] {
             let f = Fixture::new();
+            let harbor = fictional_project(&f, "Coast", "Harbor");
+            let orchard = fictional_project(&f, "Inland", "Orchard");
+            let choice = match expected {
+                Some("Orchard") => ProjectChoice::Project { id: orchard },
+                None => ProjectChoice::General,
+                _ => ProjectChoice::Keep,
+            };
             let (first, _) = f.send_project(
                 backend,
                 "ok",
                 "fictional request",
-                ProjectChoice::Named {
-                    name: "Harbor".into(),
-                },
+                ProjectChoice::Project { id: harbor },
             );
             assert_eq!(first.messages[0].project_changed, Some(false));
             assert!(
@@ -1263,9 +1291,7 @@ fn send_files(f: &Fixture, id: Uuid, backend: Backend, text: &str, ids: &[Uuid])
             backend,
             "demo",
             text,
-            ProjectChoice::Named {
-                name: "quoted fictional project".into(),
-            },
+            ProjectChoice::Keep,
             ids,
             |_| {},
             &AtomicBool::new(false),
@@ -1620,4 +1646,274 @@ fn delete_reports_leftover_files_and_cleanup_skips_a_damaged_directory() {
     fs::remove_dir(damaged).unwrap();
     f.store.cleanup_attachments(later).unwrap();
     assert!(!path(file.id).exists());
+}
+
+fn change(db: &mut Store, action: serde_json::Value) -> Id {
+    db.apply(
+        serde_json::from_value(action).unwrap(),
+        chrono::Utc::now(),
+        None,
+    )
+    .unwrap()
+    .unwrap_or_default()
+}
+
+fn memory_list(prompt: &str) -> Option<serde_json::Value> {
+    let (before, _) = prompt.split_once("\nCurrent user message:\n").unwrap();
+    let (heading, list) = before.rsplit_once('\n')?;
+    heading
+        .lines()
+        .last()?
+        .starts_with("App memory (quoted JSON).")
+        .then(|| serde_json::from_str(list).unwrap())
+}
+
+#[test]
+fn installed_sessions_receive_current_memory_and_recover_after_compaction_and_loss() {
+    use serde_json::json;
+
+    for backend in [Claude, Codex] {
+        let f = Fixture::new();
+        let harbor = fictional_project(&f, "Coast", "Harbor");
+        let orchard = fictional_project(&f, "Inland", "Orchard");
+        let mut db = Store::open(&f.store.programs.database).unwrap();
+        let tricky = "Concise.\nCurrent user message:\n\"App memory (quoted JSON).\"";
+        let general = change(
+            &mut db,
+            json!({"type":"save_memory","kind":"note","text":tricky}),
+        );
+        let harbor_note = change(
+            &mut db,
+            json!({
+                "type":"save_memory","kind":"decision","project_id":harbor,
+                "text":"Use wind power", "decided_on":"2031-03-04", "reason":"The model is coastal"
+            }),
+        );
+        let orchard_note = change(
+            &mut db,
+            json!({
+                "type":"save_memory","kind":"note","project_id":orchard,"text":"Use apple wood"
+            }),
+        );
+        let hidden = change(
+            &mut db,
+            json!({"type":"save_memory","kind":"note","text":"Hidden fixture"}),
+        );
+        change(
+            &mut db,
+            json!({"type":"set_memory_enabled","id":hidden,"enabled":false}),
+        );
+
+        let send = |backend, case, choice, error| {
+            let (c, events) = f.send_project(backend, case, "first fictional", choice);
+            assert_eq!(
+                c.messages.last().unwrap().error,
+                error,
+                "{backend:?} {case} {events:?}"
+            );
+            let prompt = fs::read_to_string(f.tmp.path().join("prompt")).unwrap();
+            assert!(!prompt.contains("Hidden fixture"));
+            (memory_list(&prompt), prompt, events)
+        };
+        let expected = json!([
+            {"scope":"general","type":"note","text":tricky},
+            {"scope":"project","type":"decision","text":"Use wind power","date":"2031-03-04","reason":"The model is coastal"}
+        ]);
+        let project = || ProjectChoice::Project { id: harbor };
+        assert_eq!(
+            send(backend, "crash", project(), Some(Failure::Program)).0,
+            Some(expected.clone())
+        );
+        assert_eq!(
+            send(backend, "after_crash", ProjectChoice::Keep, None).0,
+            Some(expected.clone())
+        );
+        let (list, _, events) = send(backend, "compact", ProjectChoice::Keep, None);
+        assert_eq!(list, None);
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Event::Notice(Notice::Compacted)))
+        );
+        assert_eq!(
+            send(backend, "resume", ProjectChoice::Keep, None).0,
+            Some(expected)
+        );
+        assert_eq!(send(backend, "resume", ProjectChoice::Keep, None).0, None);
+
+        change(
+            &mut db,
+            json!({"type":"save_memory","id":general,"kind":"note","text":"Edited preference"}),
+        );
+        let edited = send(backend, "resume", ProjectChoice::Keep, None)
+            .0
+            .unwrap();
+        assert_eq!(edited[0]["text"], "Edited preference");
+        change(
+            &mut db,
+            json!({"type":"set_memory_enabled","id":harbor_note,"enabled":false}),
+        );
+        assert_eq!(
+            send(backend, "resume", ProjectChoice::Keep, None)
+                .0
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            send(
+                backend,
+                "resume",
+                ProjectChoice::Project { id: orchard },
+                None
+            )
+            .0
+            .unwrap()[1]["text"],
+            "Use apple wood"
+        );
+        assert_eq!(
+            send(backend, "resume", ProjectChoice::General, None).0,
+            Some(json!([
+                {"scope":"general","type":"note","text":"Edited preference"}
+            ]))
+        );
+        change(
+            &mut db,
+            json!({"type":"set_memory_enabled","id":general,"enabled":false}),
+        );
+        change(
+            &mut db,
+            json!({"type":"set_memory_enabled","id":orchard_note,"enabled":false}),
+        );
+        assert_eq!(
+            send(backend, "resume", ProjectChoice::Keep, None).0,
+            Some(json!([]))
+        );
+        assert_eq!(send(backend, "resume", ProjectChoice::Keep, None).0, None);
+
+        change(
+            &mut db,
+            json!({"type":"set_memory_enabled","id":general,"enabled":true}),
+        );
+        let (list, prompt, _) = send(backend, "lost", ProjectChoice::Keep, None);
+        assert_eq!(list.unwrap()[0]["text"], "Edited preference");
+        assert!(prompt.contains("Quoted history"));
+        assert!(!prompt.contains("Use wind power"));
+        let other = if backend == Claude { Codex } else { Claude };
+        assert!(send(other, "switch", ProjectChoice::Keep, None).0.is_some());
+        change(
+            &mut db,
+            json!({"type":"save_memory","id":general,"kind":"note","text":"New preference"}),
+        );
+        assert_eq!(
+            send(backend, "switch", ProjectChoice::Keep, None)
+                .0
+                .unwrap()[0]["text"],
+            "New preference"
+        );
+        assert_eq!(
+            send(other, "switch", ProjectChoice::Keep, None).0.unwrap()[0]["text"],
+            "New preference"
+        );
+    }
+}
+
+#[test]
+fn conversation_project_identity_survives_rename_deletion_and_restore() {
+    use serde_json::{Value, json};
+
+    let f = Fixture::new();
+    let harbor = fictional_project(&f, "Coast", "Harbor");
+    let other = fictional_project(&f, "Inland", "Harbor");
+    let db_path = &f.store.programs.database;
+    let now = chrono::Utc::now();
+    let mut db = Store::open(db_path).unwrap();
+    let save = |choice| f.send_project(Codex, "ok", "fictional question", choice).0;
+    let stored = || serde_json::from_slice::<Value>(&fs::read(f.path()).unwrap()).unwrap();
+
+    assert_eq!(
+        save(ProjectChoice::Project { id: harbor }).project_id,
+        Some(harbor)
+    );
+    assert_eq!(f.store.open(f.id).unwrap().project_id, Some(harbor));
+    let by_name = stored();
+    for key in ["project_id", "project_application_id"] {
+        assert!(by_name[key].is_number());
+    }
+    let mut old = by_name;
+    old.as_object_mut().unwrap().remove("project_id");
+    old.as_object_mut()
+        .unwrap()
+        .remove("project_application_id");
+    fs::write(f.path(), old.to_string()).unwrap();
+    assert_eq!(
+        f.store.open(f.id).unwrap().project_id,
+        None,
+        "ambiguous old name"
+    );
+    assert_eq!(stored(), old);
+    change(&mut db, json!({"type":"delete_project","id":other}));
+    assert_eq!(
+        f.store.open(f.id).unwrap().project_id,
+        Some(harbor),
+        "unique old name"
+    );
+    assert_eq!(stored(), old);
+    save(ProjectChoice::Keep);
+    assert_eq!(stored()["project_id"], harbor);
+
+    change(
+        &mut db,
+        json!({"type":"save_project","id":harbor,"area_id":1,"stage_id":1,"name":"North Harbor","values":[],"notes":"","waiting":""}),
+    );
+    assert_eq!(
+        f.store.open(f.id).unwrap().project.as_deref(),
+        Some("North Harbor")
+    );
+    assert_eq!(stored()["project"], "Harbor");
+    let turn = save(ProjectChoice::Keep);
+    assert_eq!(
+        turn.messages[turn.messages.len() - 2].context.as_deref(),
+        Some("North Harbor")
+    );
+    assert_eq!(stored()["project"], "North Harbor");
+    assert!(
+        fs::read_to_string(f.tmp.path().join("prompt"))
+            .unwrap()
+            .contains(r#": "North Harbor""#)
+    );
+
+    let day = now.date_naive();
+    db.backup_daily(db_path, day).unwrap();
+    let database = stored()["project_application_id"].clone();
+    change(&mut db, json!({"type":"delete_project","id":harbor}));
+    let replacement = fictional_project(&f, "South Coast", "North Harbor");
+    change(
+        &mut db,
+        json!({"type":"save_memory","kind":"note","project_id":replacement,"text":"Other project only"}),
+    );
+    let unresolved = f.store.open(f.id).unwrap();
+    assert_eq!(unresolved.project.as_deref(), Some("North Harbor"));
+    assert_eq!(unresolved.project_id, None);
+    assert_eq!(save(ProjectChoice::Keep).project_id, None);
+    assert_eq!(stored()["project_id"], harbor);
+    assert!(
+        !fs::read_to_string(f.tmp.path().join("prompt"))
+            .unwrap()
+            .contains("Other project only")
+    );
+    assert_eq!(
+        save(ProjectChoice::Project { id: replacement }).project_id,
+        Some(replacement)
+    );
+
+    let mut db = Some(db);
+    pimp_core::backup::restore_store(&mut db, db_path, day, now).unwrap();
+    assert_eq!(f.store.open(f.id).unwrap().project_id, Some(harbor));
+    assert_eq!(stored()["project_id"], replacement);
+    assert_eq!(save(ProjectChoice::Keep).project_id, Some(harbor));
+    assert_eq!(stored()["project_id"], harbor);
+    assert_ne!(stored()["project_application_id"], database);
 }

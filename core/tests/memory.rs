@@ -520,3 +520,21 @@ fn undoing_assistant_project_creation_preserves_later_memory() {
     ));
     assert_eq!(skips(&db).len(), 1);
 }
+
+#[test]
+fn a_memory_read_failure_is_a_chat_storage_error() {
+    use pimp_core::chat::{ChatStore, ProjectLookup};
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("fixture.db");
+    Store::open(&path).unwrap();
+    let db = Connection::open(&path).unwrap();
+    db.execute("DROP TABLE memories", []).unwrap();
+
+    let chat = ChatStore::open(&path).unwrap();
+    assert!(chat.resolve_project(ProjectLookup::General).is_ok());
+    assert!(matches!(
+        chat.read_turn(ProjectLookup::General),
+        Err(Error::Storage(_))
+    ));
+}

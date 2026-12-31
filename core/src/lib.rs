@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod backup;
+pub mod chat;
 pub mod error;
 pub mod history;
 pub mod import;

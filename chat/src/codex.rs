@@ -472,6 +472,7 @@ fn run_turn(turn: &mut Turn, server: &mut Server, id: Uuid, input: Vec<Value>) -
                             )?;
                         }
                     }
+                    "contextCompaction" if done => turn.installed_compaction(),
                     "userMessage" | "reasoning" | "plan" | "contextCompaction" => {}
                     _ => return Err(Failure::Unsafe),
                 }

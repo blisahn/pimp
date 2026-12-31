@@ -19,6 +19,7 @@ export const tr = {
   areas: "Alanlar",
   brand: "PIMP",
   cancel: "Vazgeç",
+  chatProjectMemoryUnavailable: "Proje hafızası kullanılamıyor.",
   chatProjectNext: "Proje seçimi bir sonraki mesajda uygulanır.",
   chatFiles: {
     add: "Dosya ekle",

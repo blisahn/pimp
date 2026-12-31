@@ -101,6 +101,11 @@ pub(super) struct Session {
     visible: usize,
     /// Index of the current, still unsent Anthropic tool-result batch.
     results: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    memory: Option<MemoryReceipt>,
+    // An unconfirmed list remains in the replayed request, so the next one must supersede it.
+    #[serde(default)]
+    memory_pending: bool,
 }
 
 impl Session {
@@ -536,6 +541,11 @@ fn prepare(
     if resume {
         files.retain(|file| !existing.contains(&file.id));
     }
+    let previous = turn.c.api.as_ref().filter(|_| resume);
+    turn.memory_sent = turn.include_memory(
+        previous.and_then(|session| session.memory.as_ref()),
+        previous.is_some_and(|session| session.memory_pending),
+    );
     let mut prompt = turn.prompt(!resume);
     prompt.push_str(&omitted);
     if resume {
@@ -576,6 +586,8 @@ fn prepare(
             seen: 0,
             visible: 0,
             results: None,
+            memory: None,
+            memory_pending: false,
         });
     }
 
@@ -599,6 +611,7 @@ fn prepare(
         content.push(provider.wire().text(prompt));
         session.items.push(json!({"role":"user","content":content}));
     }
+    session.memory_pending = turn.memory_sent;
     session.seen = seen;
     session.visible = 0;
     session.results = None;
@@ -720,6 +733,17 @@ fn checkpoint(
         session.results = None;
         compacted = session.append_reply(std::mem::take(&mut reply.items), earlier_items);
         session.visible = visible;
+        if session.memory_pending {
+            session.memory = Some(MemoryReceipt {
+                list: turn.memory.clone(),
+                project: turn.c.project_id,
+                compacted: false,
+            });
+            session.memory_pending = false;
+        }
+        if compacted && let Some(receipt) = &mut session.memory {
+            receipt.compacted = true;
+        }
         if compacted {
             turn.answer().notices.push(Notice::Compacted);
         }

@@ -487,10 +487,8 @@ mod tests {
                 ProjectChoice::General,
             ),
             (
-                serde_json::json!({"type":"named","name":"Harbor"}),
-                ProjectChoice::Named {
-                    name: "Harbor".into(),
-                },
+                serde_json::json!({"type":"project","id":42}),
+                ProjectChoice::Project { id: 42 },
             ),
         ] {
             let request: SendRequest = serde_json::from_value(serde_json::json!({

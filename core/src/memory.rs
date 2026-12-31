@@ -4,7 +4,7 @@ use crate::{
     store::checked_date,
 };
 use chrono::{DateTime, Utc};
-use rusqlite::{Row, Transaction, params};
+use rusqlite::{Connection, Row, Transaction, params};
 use std::str::FromStr;
 
 const ENTRY_LIMIT: usize = 500;
@@ -18,6 +18,14 @@ impl Store {
             .prepare("SELECT * FROM memories ORDER BY project_id,id")?;
         stmt.query_and_then([], read)?.collect()
     }
+}
+
+pub(crate) fn enabled(db: &Connection, project: Option<Id>) -> Result<Vec<Memory>> {
+    let mut stmt = db.prepare(
+        "SELECT * FROM memories WHERE enabled AND (project_id IS NULL OR project_id=?)
+         ORDER BY project_id,id",
+    )?;
+    stmt.query_and_then([project], read)?.collect()
 }
 
 fn parse<T: FromStr>(value: String) -> Result<T> {

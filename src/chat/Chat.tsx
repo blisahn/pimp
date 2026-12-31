@@ -47,8 +47,8 @@ export function Chat({ options, project, open, page, covered }: {
   const visible = page || !!chatOpen;
   const history = earlier && !page;
   const { draft, setDraft, thread, freshFrom, messages, partial, id, running, following, activeId, unread, loading,
-    project: chatProject, setChoice, answers, readError, retryRead, copyToNew, hasNewDraft, canSelect, send, select, deleted, announcement, sendError,
-    fileCards, addFiles, removeFile, filesForSend, canRetryRefusal } = useConversation(options, visible && !history && !covered, page, page ? null : project?.name ?? null);
+    project: { project: chatProject, project_id: chatProjectId }, savedProject, setChoice, answers, readError, retryRead, copyToNew, hasNewDraft, canSelect, send, select, deleted, announcement, sendError,
+    fileCards, addFiles, removeFile, filesForSend, canRetryRefusal } = useConversation(options, visible && !history && !covered, page, page ? null : project ?? null);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     if (!loading) { setSlow(false); return; }
@@ -76,8 +76,18 @@ export function Chat({ options, project, open, page, covered }: {
   const log = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const welcome = !readError && !messages.length && !running && (!loading || (page && !id)) && !restoring;
-  const projectNames = [...new Set(snapshot.projects.map(p => p.name))];
-  if (chatProject !== null && !projectNames.includes(chatProject)) projectNames.unshift(chatProject);
+  const unresolved = chatProject !== null && chatProjectId === null;
+  const unresolvedName = savedProject.project_id === null ? savedProject.project : null;
+  const projectValue = chatProjectId !== null ? "project:" + chatProjectId : unresolved ? "keep" : "general";
+  const projectLabel = (item: Project) => {
+    const matches = snapshot.projects.filter(other => other.name === item.name);
+    if (matches.length < 2) return item.name;
+    const area = snapshot.areas.find(area => area.id === item.area_id)?.name;
+    const label = area ? item.name + " · " + area : item.name;
+    return matches.some(other => other.id !== item.id && other.area_id === item.area_id)
+      ? label + " #" + item.id : label;
+  };
+  const currentProject = snapshot.projects.find(item => item.id === chatProjectId);
   const readOnly = running && !following;
   const busy = !!readError || running || loading || restoring || options.undoing;
   const editableFiles = visible && !history && !covered && !loading && !restoring && !readOnly && !readError;
@@ -314,18 +324,25 @@ export function Chat({ options, project, open, page, covered }: {
             {w("Başka bir sohbette yanıt hazırlanıyor.", "Waiting for a reply in another chat.")}</p>}
           <div className="chat-project">
             <Folder size={15} className="shrink-0" aria-hidden/>
-            <Select disabled={busy} value={chatProject === null ? "general" : "project:" + chatProject}
-              onValueChange={value => setChoice(value === "general" ? null : value.slice("project:".length))}>
+            <Select disabled={busy} value={projectValue} onValueChange={value => {
+              if (value === "general") setChoice(null);
+              else if (value === "keep") setChoice();
+              else setChoice(snapshot.projects.find(item => "project:" + item.id === value));
+            }}>
               <SelectTrigger size="sm" className="chat-select" aria-label={t.project} title={t.chatProjectNext}>
-                <SelectValue/>
+                <SelectValue>{currentProject ? projectLabel(currentProject) : chatProject ?? t.general}</SelectValue>
               </SelectTrigger>
               <SelectContent align="start" sideOffset={6} className="chat-options">
                 <SelectItem value="general">{t.general}</SelectItem>
-                {!!projectNames.length && <SelectSeparator/>}
-                {projectNames.map(name => <SelectItem key={name} value={"project:" + name}>{name}</SelectItem>)}
+                {(unresolvedName !== null || unresolved) && <SelectItem value="keep">{unresolvedName ?? chatProject}</SelectItem>}
+                {!!snapshot.projects.length && <SelectSeparator/>}
+                {snapshot.projects.map(item => <SelectItem key={item.id} value={"project:" + item.id}>
+                  {projectLabel(item)}
+                </SelectItem>)}
               </SelectContent>
             </Select>
           </div>
+          {unresolved && <small className="text-muted-foreground">{t.chatProjectMemoryUnavailable}</small>}
           {!!fileCards.length && <DraftAttachments cards={fileCards} visible={visible && !history && !covered}
             remove={card => { removeFile(card); input.current?.focus({ preventScroll: true }); }}/>}
           {fileLimit && <small role="alert">{t.chatFiles.errors[fileLimit]}</small>}

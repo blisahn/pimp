@@ -102,6 +102,7 @@ fn chat(root: &Path) -> Conversations {
             .unwrap();
         let fixture = programs.database.parent().unwrap();
         fs::create_dir(fixture).unwrap();
+        pimp_core::Store::open(&programs.database).unwrap();
         fs::write(fixture.join("description"), "Read fictional data").unwrap();
         // A freshly written program can be "busy" while a parallel test forks.
         let program = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mcp.py");
@@ -210,9 +211,7 @@ fn send(
         backend(provider),
         model,
         "Fictional question",
-        ProjectChoice::Named {
-            name: "Orchid".into(),
-        },
+        ProjectChoice::Keep,
         &[],
         event,
         cancel,
@@ -254,7 +253,7 @@ fn tools_search_and_byte_identical_reopen() {
                 assert_eq!(first["tools"][0]["name"], "read");
                 assert_eq!(first["tools"][1]["name"], "write");
                 assert!(input(provider, &first)[0]["content"].as_str().unwrap().contains("Local date:"));
-                assert!(input(provider, &first)[0]["content"].as_str().unwrap().contains("Orchid"));
+                assert!(input(provider, &first)[0]["content"].as_str().unwrap().contains("General (no project)"));
                 if provider == Provider::OpenAi {
                     assert_eq!(first["store"], false);
                     assert_eq!(first["include"], json!(["reasoning.encrypted_content"]));
@@ -977,6 +976,8 @@ fn test_turn<'a>(
         text_saved: None,
         restored: false,
         sent_files: BTreeSet::new(),
+        memory: "[]".into(),
+        memory_sent: false,
     }
 }
 
@@ -1943,4 +1944,106 @@ fn api_refusal_of_a_history_only_file_allows_the_next_text_request() {
         .unwrap();
     assert!(sent.is_empty());
     assert!(body.to_string().contains("Earlier attachments left out"));
+}
+
+#[test]
+fn api_memory_retries_a_failed_delivery_and_refreshes_after_compaction() {
+    let root = tempfile::tempdir().unwrap();
+    let chat = chat(root.path());
+    let expected = json!([
+        {"scope":"general","type":"note","text":"Give metric units"},
+        {"scope":"project","type":"decision","text":"Plant orchids","date":"2032-02-03","reason":"The garden is shaded"}
+    ]);
+    let general = json!([expected[0].clone()]);
+    let empty = json!([]);
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let id = chat.create().unwrap().id;
+        for (index, (current, sent)) in [
+            (&expected, Some(&expected)),
+            (&expected, Some(&expected)),
+            (&expected, None),
+            (&expected, Some(&expected)),
+            (&general, Some(&general)),
+            (&empty, Some(&empty)),
+            (&empty, None),
+            (&expected, Some(&expected)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (mut c, mut file) = chat.load(id).unwrap();
+            if index < 4 {
+                c.project = Some("Orchid".into());
+                c.project_id = Some(1);
+            }
+            let mut ignore = |_| {};
+            let mut turn = test_turn(&chat, &mut c, &mut file, provider, &mut ignore);
+            turn.memory = current.to_string();
+            let model = if index >= 6 { "new-model" } else { "model" };
+            let mut resumed = prepare(&mut turn, provider, model, &[], false).unwrap();
+            let request = turn.c.api.as_ref().unwrap().request();
+            let prompt = input(provider, &request).last().unwrap()["content"]
+                .as_str()
+                .unwrap();
+            let (before, _) = prompt.split_once("\nCurrent user message:\n").unwrap();
+            let (heading, list) = before.rsplit_once('\n').unwrap();
+            assert_eq!(
+                heading
+                    .lines()
+                    .last()
+                    .unwrap()
+                    .starts_with("App memory (quoted JSON).")
+                    .then(|| serde_json::from_str::<Value>(list).unwrap())
+                    .as_ref(),
+                sent,
+                "{} turn {index}",
+                provider.name()
+            );
+            if index == 6 {
+                assert!(prompt.contains("Quoted history"));
+                assert!(!prompt.contains("Plant orchids"));
+                assert!(!prompt.contains("Give metric units"));
+            }
+            if index == 0 {
+                // A failed request has a persisted user item but no acknowledged reply.
+                assert!(turn.c.api.as_ref().unwrap().memory.is_none());
+                turn.answer().error = Some(Failure::KeyRejected);
+                turn.save().unwrap();
+                continue;
+            }
+            let compact = index == 2;
+            let items = match provider {
+                Provider::OpenAi => {
+                    let message = openai_text("Fictional answer.", json!([]));
+                    if compact {
+                        vec![
+                            json!({"type":"compaction","encrypted_content":"fictional-summary"}),
+                            message,
+                        ]
+                    } else {
+                        vec![message]
+                    }
+                }
+                Provider::Anthropic => {
+                    let mut content = vec![];
+                    if compact {
+                        content.push(json!({"type":"compaction","content":"fictional-summary"}));
+                    }
+                    content.push(text("Fictional answer."));
+                    vec![json!({"role":"assistant","content":content})]
+                }
+            };
+            let mut reply = Reply {
+                items,
+                calls: vec![],
+                display: None,
+                end: Ok(Next::Done),
+            };
+            assert!(matches!(
+                checkpoint(&mut turn, 0, &mut reply, &mut resumed),
+                Ok(Next::Done)
+            ));
+            assert_eq!(turn.answer().notices.contains(&Notice::Compacted), compact);
+        }
+    }
 }

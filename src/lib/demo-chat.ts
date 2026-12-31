@@ -2,8 +2,8 @@ import { matcher } from "./text";
 import catalog from "../../chat/model-catalog.json";
 import type { Api } from "./api";
 import type { ApiBackend, ApiModels, Attachment, ChatMessage, Conversation, InstalledBackend } from "./chat";
-import { demoHistory } from "./demo";
-import type { Change } from "./model";
+import { demo, demoHistory } from "./demo";
+import type { Change, Project } from "./model";
 import { attachmentError, attachmentLimits as limits, attachmentName, attachmentType, checkText, unpackAttachment } from "./attachmentFrame";
 import { currentMessages } from "./i18n/messages";
 
@@ -23,9 +23,11 @@ interface DemoOptions {
   remaining?: InstalledBackend[];
   correctedText?: string;
   allowRestore?: boolean;
+  projects?: () => Project[];
 }
 
 export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "backupStatus" | "dataVersion"> {
+  const projects = options.projects ?? (() => demo.projects);
   const initialChange = demoHistory[1]!;
   const created = Date.now() - 3600000;
   const conversations = new Map<string, Conversation>([[starterId, {
@@ -34,6 +36,7 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
     created,
     updated: created,
     project: "Yapay Zekâ",
+    project_id: demo.projects.find(item => item.name === "Yapay Zekâ")!.id,
     messages: [
       message("user", "Referans tarihini bulup ekler misin?", "Yapay Zekâ"),
       {
@@ -55,7 +58,8 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
     const updated = created - (index + 1) * 86400000;
     const answer = message("assistant", text);
     if (!text) answer.questions = [{ title: "Ne zaman başlayalım?", options: ["Bugün", "Yarın"], multiple: false }];
-    conversations.set(id, { id, title, created: updated, updated, project, messages: [message("user", question, project), answer] });
+    const project_id = demo.projects.find(item => item.name === project)?.id ?? null;
+    conversations.set(id, { id, title, created: updated, updated, project, project_id, messages: [message("user", question, project), answer] });
   });
   const history = new Map(demoHistory.map(change => [change.id, { ...change }]));
   let nextChange = Math.max(...history.keys()) + 1;
@@ -136,7 +140,8 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
     chatOpen: async id => {
       const conversation = conversations.get(id);
       if (!conversation) throw { code: "chat_not_found" };
-      return structuredClone(conversation);
+      const project = projects().find(item => item.id === conversation.project_id);
+      return structuredClone({ ...conversation, project: project?.name ?? conversation.project, project_id: project?.id ?? null });
     },
     chatDelete: async id => {
       if (active) throw { code: "chat_busy" };
@@ -159,6 +164,10 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
       if (attachments.reduce((sum, file) => sum + file.size, 0) > limits.messageBytes) throw attachmentError("too_large");
       if (attachments.reduce((sum, file) => sum + (file.pages ?? 0), 0) > limits.messagePages) throw attachmentError("too_many_pages");
       if (!attachments.length && !request.text.trim()) throw attachmentError("empty_message");
+      const choice = request.project;
+      const id = choice?.type === "project" ? choice.id : choice?.type === "general" ? null : prior?.project_id ?? null;
+      const selected = projects().find(item => item.id === id);
+      if (choice?.type === "project" && !selected) throw { code: "chat_storage" };
       const now = Date.now();
       const conversation: Conversation = prior ?? {
         id: crypto.randomUUID(),
@@ -166,6 +175,7 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
         created: now,
         updated: now,
         project: null,
+        project_id: null,
         messages: [],
       };
       const turn = { id: conversation.id, cancelled: false };
@@ -178,11 +188,11 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
         error: "interrupted",
       };
       const continuing = conversation.messages.at(-1)?.questions.length;
-      const choice = request.project;
-      const project = choice?.type === "named" ? choice.name : choice?.type === "general" ? null : conversation.project;
+      const project = choice?.type === "general" ? null : selected?.name ?? conversation.project;
       const user = message("user", request.text, project);
-      user.project_changed = !!conversation.messages.length && conversation.project !== project;
+      user.project_changed = !!conversation.messages.length && conversation.project_id !== id;
       conversation.project = project;
+      conversation.project_id = id;
       if (attachments.length) user.attachments = attachments;
       conversation.messages.push(user, answer);
       conversation.updated = now;

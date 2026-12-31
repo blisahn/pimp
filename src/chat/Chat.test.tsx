@@ -13,14 +13,16 @@ import { failures, notices, sendFailures } from "./words";
 vi.mock("@/lib/api", () => ({ loadApi: vi.fn() }));
 let api: Api;
 let saved: Conversation;
+let projects: typeof demo.projects;
 beforeEach(async () => {
   vi.spyOn(navigator, "language", "get").mockReturnValue("tr-TR");
   HTMLElement.prototype.scrollIntoView = vi.fn();
   HTMLElement.prototype.hasPointerCapture = () => false;
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, addEventListener() {}, removeEventListener() {} }));
+  projects = demo.projects;
   api = {
-    ...demoChat(), snapshot: async () => demo, dataVersion: async () => demo.data_version,
+    ...demoChat({ projects: () => projects }), snapshot: async () => demo, dataVersion: async () => demo.data_version,
     backupStatus: async () => ({ backups: [{ day: "2027-01-01", size: 10 }], last_failure: false }),
   };
   saved = await api.chatOpen((await api.chatList())[0]!.id!);
@@ -731,7 +733,7 @@ test("a single question can be browsed with the keyboard before sending", async 
   await user.click(log.getByRole("button", { name: "Gönder" }));
   await log.findByText("Devam", { selector: "p" });
   expect(api.chatSend).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    text: "> Tarih\nMart", project: { type: "named", name: "Veri Bilimi" },
+    text: "> Tarih\nMart", project: { type: "project", id: demo.projects.find(item => item.name === "Veri Bilimi")!.id },
   }), expect.anything());
 });
 
@@ -836,7 +838,7 @@ test("the project picker sets the first context and later chats default to Gener
   click("Sırada ne var?");
   await within(screen.getByRole("log")).findByText("Geri al");
   expect(api.chatSend).toHaveBeenCalledWith(expect.objectContaining({
-    project: { type: "named", name: "Veri Bilimi" },
+    project: { type: "project", id: demo.projects.find(item => item.name === "Veri Bilimi")!.id },
   }), expect.anything());
   click("Yeni sohbet");
   expect(screen.getByLabelText("Proje").textContent).toBe("Genel");
@@ -845,9 +847,8 @@ test("the project picker sets the first context and later chats default to Gener
 const projectPicker = () => screen.getByRole("combobox", { name: "Proje" });
 
 test("a chat started beside Harbor keeps it beside Orchard, and General stays General", async () => {
-  api.snapshot = async () => ({
-    ...demo, projects: demo.projects.map((p, index) => ({ ...p, name: ["Harbor", "Orchard"][index] ?? p.name })),
-  });
+  projects = demo.projects.map((p, index) => ({ ...p, name: ["Harbor", "Orchard"][index] ?? p.name }));
+  api.snapshot = async () => ({ ...demo, projects });
   const send = vi.spyOn(api, "chatSend");
   const input = await start();
   click("Projeler");
@@ -886,6 +887,7 @@ test("a chat started beside Harbor keeps it beside Orchard, and General stays Ge
 
 test.each(["program", "model_unavailable"] as const)("retry after %s keeps the chat project instead of the old message context", async failure => {
   saved.project = "Harbor";
+  saved.project_id = null;
   saved.messages[0]!.context = "Orchard";
   saved.messages[1]!.error = failure;
   vi.spyOn(api, "chatOpen").mockResolvedValueOnce(saved);
@@ -900,6 +902,7 @@ test.each(["program", "model_unavailable"] as const)("retry after %s keeps the c
 
 test("choices stay with their chat through a rejected send and switching during a saved turn", async () => {
   saved.project = "Harbor";
+  saved.project_id = null;
   vi.spyOn(api, "chatOpen").mockResolvedValueOnce(saved);
   const send = vi.spyOn(api, "chatSend").mockRejectedValueOnce({ code: "chat_storage" });
   await earlier();
@@ -963,6 +966,7 @@ test("switching back to the first running turn keeps the selected project", asyn
 test("legacy messages label only the first or a different named project", async () => {
   const [user, answer] = saved.messages;
   saved.project = "Harbor";
+  saved.project_id = null;
   saved.messages = ["Harbor", null, "Harbor", "Orchard", null].flatMap((context, index) => [
     { ...user!, text: "Message " + index, context }, answer!,
   ]);
@@ -975,6 +979,7 @@ test("legacy messages label only the first or a different named project", async 
 test("a chat that continues in its project after an old mix-up shows the return", async () => {
   const [user, answer] = saved.messages;
   saved.project = "Harbor";
+  saved.project_id = null;
   saved.messages = [{ context: "Harbor" }, { context: "Orchard" }, { context: null },
     { context: "Harbor", project_changed: false }, { context: "Harbor", project_changed: false },
   ].flatMap(fields => [{ ...user!, ...fields }, answer!]);
@@ -1312,6 +1317,8 @@ test("send acquires the undo guard before the buttons update", async () => {
 test("a failed read after restore can retry without losing the draft", async () => {
   Object.assign(api, demoChat({ allowRestore: true }));
   await earlier();
+  await userEvent.click(projectPicker());
+  await userEvent.click(screen.getByRole("option", { name: "Veri Bilimi" }));
   const input = screen.getByPlaceholderText("Sor ya da yaptır");
   fireEvent.change(input, { target: { value: "Keep this" } });
   vi.spyOn(api, "chatOpen").mockRejectedValueOnce({ code: "chat_storage" });
@@ -1322,6 +1329,7 @@ test("a failed read after restore can retry without losing the draft", async () 
   fireEvent.click(await screen.findByText("Tekrar dene"));
   await screen.findByText(saved.messages[0]!.text);
   expect(input).toHaveProperty("value", "Keep this");
+  expect(projectPicker().textContent).toBe("Yapay Zekâ");
   expect(api.chatOpen).toHaveBeenLastCalledWith(saved.id);
 });
 
@@ -1767,4 +1775,44 @@ test("the composer explains the Codex page limit and charges for replay once", a
   await userEvent.click(screen.getByRole("option", { name: "OpenAI API · ücretli" }));
   expect(screen.getAllByText(/API, bu sohbetteki dosyaları/)).toHaveLength(1);
   expect(screen.queryByText(/Codex, PDF’lerin ilk sayfalarından/)).toBeNull();
+});
+
+test("the project picker distinguishes same-named projects by area and sends the selected ID", async () => {
+  const first = demo.projects[0]!;
+  const second = demo.projects[1]!;
+  const third = demo.projects[2]!;
+  const areas = [{ ...demo.areas[0]!, name: "Coast" }, { ...demo.areas[0]!, id: 2, name: "Inland" }];
+  projects = [{ ...first, name: "Harbor" }, { ...second, area_id: 2, name: "Harbor" }, { ...third, name: "Harbor" }];
+  api.snapshot = async () => ({ ...demo, areas, projects });
+  const send = vi.spyOn(api, "chatSend");
+  const input = await start();
+  await userEvent.click(projectPicker());
+  expect(screen.getByRole("option", { name: "Harbor · Coast #" + first.id })).toBeTruthy();
+  expect(screen.getByRole("option", { name: "Harbor · Coast #" + third.id })).toBeTruthy();
+  await userEvent.click(screen.getByRole("option", { name: "Harbor · Inland" }));
+  expect(projectPicker().textContent).toBe("Harbor · Inland");
+  fireEvent.change(input, { target: { value: "Plan the fictional harbor" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(send.mock.calls[0]![0].project).toEqual({ type: "project", id: second.id });
+  expect(await send.mock.results[0]!.value).toMatchObject({ project: "Harbor", project_id: second.id });
+});
+
+test("the project picker shows the current name of a saved project after a rename", async () => {
+  projects = demo.projects.map(project => project.id === saved.project_id
+    ? { ...project, name: "North Harbor" } : project);
+  api.snapshot = async () => ({ ...demo, projects });
+  await earlier();
+  expect(projectPicker().textContent).toBe("North Harbor");
+  expect(screen.queryByText("Proje hafızası kullanılamıyor.")).toBeNull();
+});
+
+test("the project picker keeps the stored name and shows a quiet memory notice when unresolved", async () => {
+  projects = demo.projects.filter(project => project.id !== saved.project_id);
+  api.snapshot = async () => ({ ...demo, projects });
+  await earlier();
+  expect(projectPicker().textContent).toBe(saved.project);
+  expect(screen.getByText("Proje hafızası kullanılamıyor.")).toBeTruthy();
+  await userEvent.click(projectPicker());
+  await userEvent.click(screen.getByRole("option", { name: "Genel" }));
+  expect(screen.queryByText("Proje hafızası kullanılamıyor.")).toBeNull();
 });

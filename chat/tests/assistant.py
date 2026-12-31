@@ -38,7 +38,7 @@ def malformed():
 
 def prompt(text, resumed):
     assert not list(Path.cwd().iterdir())
-    assert "fictional" in text
+    assert "fictional" in text or text.endswith("Current user message:\n")
     assert any("fictional" in p.read_text() for p in (root / "store").glob("*.json"))
     project_lines = [line for line in text.splitlines() if line.startswith("Chat project (")]
     assert len(project_lines) == 1
@@ -71,6 +71,7 @@ def prompt(text, resumed):
     if case == "stderr":
         sys.stderr.write("fictional" * 10000)
         sys.stderr.flush()
+    (root / "prompt").write_text(text)
     (root / "started").touch()
 
 def file_input(blocks):
@@ -193,6 +194,9 @@ if claude:
     if case in ("extra", "server"):
         time.sleep(60)
     prompt(text, "--resume" in args)
+    if case == "compact":
+        emit(type="system", subtype="compact_boundary", session_id=sid,
+             compact_metadata=dict(trigger="auto", pre_tokens=1000))
     if case in ("files_rejected", "files_rejected_resumed", "files_rejected_history", "reject_old_files"):
         if case == "reject_old_files":
             assert "--resume" in args
@@ -364,6 +368,8 @@ for line in sys.stdin:
         denied = json.loads(next(sys.stdin))
         assert denied["id"] == 100 and "error" in denied
         ids = dict(threadId=sid, turnId="turn")
+        if case == "compact":
+            emit(method="item/completed", params=dict(**ids, item=dict(type="contextCompaction", id="compact")))
         if case == "questions":
             for index, args in enumerate([dict(questions=[dict(title="First", options=["A","B"])]),
                                            questions, dict(questions=[]), questions]):

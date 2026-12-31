@@ -20,6 +20,7 @@ export const en = {
   areas: "Areas",
   brand: "PIMP",
   cancel: "Cancel",
+  chatProjectMemoryUnavailable: "Project memory is unavailable.",
   chatProjectNext: "A project choice applies to the next message.",
   chatFiles: {
     add: "Attach files",

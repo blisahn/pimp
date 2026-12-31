@@ -99,6 +99,7 @@ export interface ChatSummary {
 
 export interface Conversation extends ChatSummary {
   project: string | null;
+  project_id: Id | null;
   messages: ChatMessage[];
 }
 
@@ -119,7 +120,7 @@ export type ChatEvent =
 
 export type ChatTurnStatus = { type: "idle" } | { type: "running"; id: ConversationId | null };
 
-export type ChatProjectChoice = { type: "keep" | "general" } | { type: "named"; name: string };
+export type ChatProjectChoice = { type: "keep" | "general" } | { type: "project"; id: Id };
 
 export interface ChatSendRequest {
   id?: ConversationId | null;

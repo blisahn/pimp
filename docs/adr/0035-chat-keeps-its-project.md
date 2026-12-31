@@ -1,7 +1,7 @@
 # 0035: A chat keeps its project
 
 Status: Accepted, 2026-12-31. Extends ADR 0020 and 0027. Replaces the grouping
-rule in ADR 0027.
+rule in ADR 0027. ADR 0036 supersedes the stored-by-name limitation.
 
 ## Context
 

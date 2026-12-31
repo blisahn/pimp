@@ -202,7 +202,7 @@ fn flag<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<bool,
 /// backup waits for it.
 pub struct AgentStore {
     // Closed before the lock is released.
-    store: Store,
+    pub(crate) store: Store,
     _lock: File,
 }
 

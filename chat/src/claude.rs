@@ -243,6 +243,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, input: Vec<Value>) -> R
         };
         match string(&v["type"])? {
             "system" if v["subtype"] == "init" => return Err(Failure::Unsafe),
+            "system" if v["subtype"] == "compact_boundary" => turn.installed_compaction(),
             "stream_event" => {
                 let e = &v["event"];
                 match string(&e["type"])? {

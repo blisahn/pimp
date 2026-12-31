@@ -1,3 +1,4 @@
+import type { Project } from "@/lib/model";
 import type { Answers } from "./Questions";
 import { chatTransition } from "./transition";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -46,19 +47,23 @@ function receive(reply: ChatMessage, event: ChatEvent): ChatMessage {
   }
 }
 
-export function useConversation(options: Options, visible: boolean, page: boolean, newProject: string | null) {
-  const { client, restoreRevision, restoring, chatWrites } = useApp();
+type ProjectContext = Pick<Conversation, "project" | "project_id">;
+type OpenConversation = ProjectContext & Pick<Conversation, "messages">;
+const general: ProjectContext = { project: null, project_id: null };
+
+export function useConversation(options: Options, visible: boolean, page: boolean, newProject: Project | null) {
+  const { client, snapshot, restoreRevision, restoring, chatWrites } = useApp();
   const files = useAttachmentDrafts(client);
   const [draft, showDraft] = useState("");
   const drafts = useRef(new Map<string | undefined, Draft>());
-  const [choices, setChoices] = useState(new Map<string | undefined, string | null>());
+  const [choices, setChoices] = useState(new Map<string | undefined, Project | null>());
   const answers = useRef(new Map<string, { index: number; values: Answers }>());
   const [readError, setReadError] = useState<"missing" | "failed">();
   const [attempt, retry] = useState(0);
   const [thread, setThread] = useState(0);
   const [freshFrom, setFreshFrom] = useState<number>();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [project, setProject] = useState<string | null>(null);
+  const [savedProject, setProject] = useState(general);
   const [partial, setPartial] = useState<ChatMessage>();
   const { running, setRunning } = options;
   const [loading, setLoading] = useState(true);
@@ -72,24 +77,26 @@ export function useConversation(options: Options, visible: boolean, page: boolea
   const shown = useRef(visible);
   const selection = useRef(0);
   // One in-flight turn owns the streaming reply even while another chat is open.
-  const prior = useRef<Pick<Conversation, "messages" | "project"> | null>(null);
+  const prior = useRef<OpenConversation | null>(null);
   const recovery = useRef<{ turn?: string } | null>(null);
   const following = running && (!activeId || id === activeId);
   const choice = choices.get(id);
-  const effectiveProject = choice !== undefined ? choice : id ? project : newProject;
+  const selectedProject = choice !== undefined ? choice : id ? null : newProject;
+  const effectiveProject = selectedProject ? { project: selectedProject.name, project_id: selectedProject.id }
+    : choice === null || !id ? general : savedProject;
 
-  function saveChoice(owner: string | undefined, name: string | null | undefined) {
+  function saveChoice(owner: string | undefined, project: Project | null | undefined) {
     setChoices(previous => {
       const next = new Map(previous);
-      if (name === undefined) next.delete(owner);
-      else next.set(owner, name);
+      if (project === undefined) next.delete(owner);
+      else next.set(owner, project);
       return next;
     });
   }
 
-  function displayConversation(data?: Pick<Conversation, "messages" | "project"> | null) {
+  function displayConversation(data?: OpenConversation | null) {
     setMessages(data?.messages ?? []);
-    setProject(data?.project ?? null);
+    setProject({ project: data?.project ?? null, project_id: data?.project_id ?? null });
   }
 
   function saveDraft(owner: string | undefined, value: Draft) {
@@ -129,7 +136,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     } else if (result) setUnread(prev => new Set(prev).add(result.id));
     chatWrites.current.pending = false;
     // A switch back to this turn may still be waiting for the transition snapshot.
-    if (prior.current && result) Object.assign(prior.current, { messages: result.messages, project: result.project });
+    if (prior.current && result) Object.assign(prior.current, result);
     prior.current = null;
     setPartial(undefined);
     setActiveId(undefined);
@@ -137,7 +144,11 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     setRunning(false);
   }
 
-  useLayoutEffect(() => { selection.current++; }, [restoreRevision]);
+  useLayoutEffect(() => {
+    selection.current++;
+    // Pending IDs belong to the database where the projects were picked.
+    setChoices(previous => new Map([...previous].filter(([, project]) => project === null)));
+  }, [restoreRevision]);
   useEffect(() => {
     let disposed = false;
     let timer: number;
@@ -161,7 +172,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
             if (turn) {
               const data = await client.chatOpen(turn);
               if (disposed) return;
-              prior.current = { messages: data.messages.slice(0, -1), project: data.project };
+              prior.current = { ...data, messages: data.messages.slice(0, -1) };
               displayConversation(prior.current);
               setRevision(restoreRevision);
               setLoading(false);
@@ -258,13 +269,15 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     announce("");
     setSendError(undefined);
     const model = options.model(backend) ?? null;
+    const { project, project_id } = effectiveProject;
+    const name = snapshot.projects.find(item => item.id === project_id)?.name ?? project;
     const history = [...messages, {
-      ...message("user", text), context: effectiveProject, attachments,
-      project_changed: !!messages.length && effectiveProject !== project,
+      ...message("user", text), context: name, attachments,
+      project_changed: !!messages.length && (project_id !== savedProject.project_id || project !== savedProject.project),
     }];
-    prior.current = { messages: history, project: effectiveProject };
+    prior.current = { messages: history, project: name, project_id };
     const requestedProject: ChatProjectChoice | undefined = choice === undefined && (id || newProject === null)
-      ? undefined : effectiveProject === null ? { type: "general" } : { type: "named", name: effectiveProject };
+      ? undefined : selectedProject ? { type: "project", id: selectedProject.id } : { type: "general" };
     let accepting = true;
     let started = false;
     let turn = id;
@@ -305,7 +318,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
           started = true;
           moveDraft(event.data);
           setActiveId(turn);
-          setProject(effectiveProject);
+          setProject({ project: name, project_id });
           saveChoice(id, undefined);
           if (id) answers.current.delete(id);
           choose(turn);
@@ -355,8 +368,8 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     void select();
   }
 
-  return { draft, setDraft, project: following && prior.current ? prior.current.project : effectiveProject,
-    setChoice: (name: string | null) => saveChoice(current.current, name), answers, readError, retryRead: () => retry(n => n + 1),
+  return { draft, setDraft, project: following && prior.current ? prior.current : effectiveProject, savedProject,
+    setChoice: (project?: Project | null) => saveChoice(current.current, project), answers, readError, retryRead: () => retry(n => n + 1),
     fileCards: files.cards(id), addFiles: (selected: File[]) => files.add(current.current, selected),
     removeFile: (card: DraftFile) => files.remove(current.current, card), filesForSend, canRetryRefusal,
     copyToNew, hasNewDraft: drafts.current.has(undefined) || files.cards(undefined).length > 0, id, activeId, unread, following, partial: following ? partial : undefined,

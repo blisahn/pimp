@@ -103,6 +103,14 @@ Search, area management and settings remain available at either width (ADR 0029)
    at the bottom. Switching conversations preserves each draft, pending project choice and reading
    position for the session. Both history lists group conversations by their saved project name,
    newest first, and support search in titles and messages, rename and confirmed deletion (ADR 0035).
+   Chats keep the project ID and database application ID alongside the name. A renamed project uses its
+   current name. After a restore or for an older chat, the saved name must match exactly one project.
+   A deleted project in the same database keeps its saved name. The picker distinguishes projects
+   with the same name by area and shows when a saved project cannot supply memory.
+   All four assistants receive enabled General memory and, when resolved, the chat project's enabled
+   memory. The app supplies the list as quoted JSON at session start, after a change, and on the
+   turn after compaction. Each list replaces the previous one. Memory guides preferences for how
+   to answer and work, with the current message first and project memory ahead of General (ADR 0036).
    On the chat page, hide the history list to give the thread its space. The app remembers this
    preference, and the thread toolbar can restore the list or start a new chat and shows reply activity.
    Arrow keys move through chats, Enter opens, F2 renames and Delete asks for confirmation.

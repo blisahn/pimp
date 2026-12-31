@@ -16,6 +16,11 @@ pub struct Conversation {
     pub created: u64,
     pub updated: u64,
     pub project: Option<String>,
+    pub project_id: Option<Id>,
+    #[serde(skip)]
+    pub(crate) saved_project_id: Option<Id>,
+    #[serde(skip)]
+    pub(crate) project_application_id: Option<i32>,
     pub messages: Vec<Message>,
     #[serde(skip)]
     pub(crate) api: Option<api::Session>,
@@ -39,6 +44,14 @@ struct SavedConversation {
     updated: u64,
     #[serde(default, deserialize_with = "read_project", getter = "saved_project")]
     project: Option<Option<String>>,
+    #[serde(
+        default,
+        rename = "project_id",
+        skip_serializing_if = "Option::is_none"
+    )]
+    saved_project_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_application_id: Option<i32>,
     messages: Vec<Message>,
     api: Option<api::Session>,
     sessions: Vec<Session>,
@@ -69,6 +82,9 @@ impl From<SavedConversation> for Conversation {
             project: saved
                 .project
                 .unwrap_or_else(|| saved.messages.first().and_then(|m| m.context.clone())),
+            project_id: None,
+            saved_project_id: saved.saved_project_id,
+            project_application_id: saved.project_application_id,
             messages: saved.messages,
             api: saved.api,
             sessions: saved.sessions,
@@ -88,7 +104,17 @@ pub(crate) struct RecordedTurn {
 }
 
 impl Conversation {
-    pub(crate) fn refresh_changes(&mut self, database: Option<&AgentStore>) -> io::Result<()> {
+    pub(crate) fn project_lookup(&self) -> ProjectLookup<'_> {
+        self.project
+            .as_deref()
+            .map_or(ProjectLookup::General, |name| ProjectLookup::Saved {
+                name,
+                id: self.saved_project_id,
+                application_id: self.project_application_id,
+            })
+    }
+
+    pub(crate) fn refresh_changes(&mut self, database: Option<&ChatStore>) -> io::Result<()> {
         for message in &mut self.messages {
             message.change_ids.clear();
         }
@@ -118,6 +144,10 @@ pub(crate) struct Session {
     /// Files the installed program may carry in this thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<BTreeSet<Uuid>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<MemoryReceipt>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub memory_pending: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -244,6 +274,9 @@ impl Conversations {
             created: now(),
             updated: 0,
             project: None,
+            project_id: None,
+            saved_project_id: None,
+            project_application_id: None,
             messages: vec![],
             api: None,
             sessions: vec![],
@@ -257,12 +290,20 @@ impl Conversations {
 
     pub fn open(&self, id: Uuid) -> io::Result<Conversation> {
         let (mut c, _) = self.load(id)?;
-        let database = if c.recorded_turns.is_empty() {
+        let database = if c.recorded_turns.is_empty() && c.project.is_none() {
             None
         } else {
-            AgentStore::open(&self.programs.database).ok()
+            ChatStore::open(&self.programs.database).ok()
         };
         c.refresh_changes(database.as_ref())?;
+        if let Some(database) = &database
+            && let Some((id, name)) = database
+                .resolve_project(c.project_lookup())
+                .map_err(io::Error::other)?
+        {
+            c.project = Some(name);
+            c.project_id = Some(id);
+        }
         Ok(c)
     }
 
