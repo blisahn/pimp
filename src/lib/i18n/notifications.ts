@@ -35,9 +35,10 @@ export function notifySuccess(message: (t: Messages) => string) {
   return show((t, id) => toast.success(message(t), { id }));
 }
 
-export function notifyWithUndo(message: (t: Messages) => string, onClick: React.MouseEventHandler<HTMLButtonElement>) {
+export function notifyWithUndo(message: (t: Messages) => string, onClick: React.MouseEventHandler<HTMLButtonElement>, toasterId?: string) {
   const undoId = show((t, id) => toast.success(message(t), {
     id,
+    toasterId,
     duration: 8000,
     action: { label: t.undo, onClick: event => { if (undoNotifications.has(undoId)) onClick(event); } },
   }));
@@ -45,8 +46,8 @@ export function notifyWithUndo(message: (t: Messages) => string, onClick: React.
   return undoId;
 }
 
-export function notifyDeletion(name: string, undo: React.MouseEventHandler<HTMLButtonElement>) {
-  deletionToast = notifyWithUndo(t => t.deleted(name), undo);
+export function notifyDeletion(name: string, undo: React.MouseEventHandler<HTMLButtonElement>, toasterId?: string) {
+  deletionToast = notifyWithUndo(t => t.deleted(name), undo, toasterId);
 }
 
 export function notifyAssistantChanges(agent: string | null, count: number, onShow: () => void) {

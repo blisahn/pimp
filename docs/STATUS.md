@@ -30,7 +30,7 @@ Read this first in a new session. Update it when a step finishes; keep it under 
    finished projects, with a switch in Settings.
 5. Unanswered: a chat rule to save every used source in the project instead of listing sources in the answer.
 6. One real API answer. It needs a key in Settings and is billed.
-7. Assistant memory (ADR 0036, accepted 2026-12-31), in its build order. Step 1 (core) is done, step 2 (Settings page, project panel) is in progress.
+7. Assistant memory (ADR 0036, accepted 2026-12-31), in its build order. Steps 1 (core) and 2 (Settings page, project panel) are done, step 3 (reading in chats) is in progress.
 8. Done, to be released together with memory (user, 2026-12-31): chats keep their project (ADR 0035), hideable chat list.
 
 ## Open

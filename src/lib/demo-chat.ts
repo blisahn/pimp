@@ -273,6 +273,7 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
       const change = history.get(id);
       return change ? [change] : [];
     })),
+    memories: async () => [],
     apply: async action => {
       if (action.type !== "undo_change") {
         throw { code: "invalid", message: "Tarayıcı demosu salt okunur." };

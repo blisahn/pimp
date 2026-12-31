@@ -140,6 +140,11 @@ export type TaskFields = Pick<Task, "title" | "notes" | "priority" | "due"> & {
 };
 export type DeadlineFields = Pick<Deadline, "label" | "date" | "time" | "zone" | "verified">;
 
+export interface Memory extends MemoryFields {
+  id: Id;
+  enabled: boolean;
+}
+
 export interface MemoryFields {
   project_id: Id | null;
   kind: "note" | "decision";

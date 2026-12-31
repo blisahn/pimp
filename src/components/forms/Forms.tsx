@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { fieldLabel, formatFieldValue } from "@/lib/history";
 import type { Action, Area, Deadline, Id, Link, Priority, Project, Snapshot, Task } from "@/lib/model";
 import { projectFieldValues } from "@/lib/fields";
-import { useApp } from "@/lib/state";
+import { reportError, useApp } from "@/lib/state";
 import { matcher } from "@/lib/text";
 import { mergeDeadline, mergeFields, type MergeValue } from "./merge";
 import { SelectField } from "./SelectField";
@@ -38,10 +38,13 @@ interface ConflictState {
   snapshot: Snapshot;
 }
 
-export function Editor({ title, children, action, safeSave, close, created, disabled }: FormProps & {
+export function Editor({ title, children, action, expected, recheck, safeSave, close, created, disabled }: FormProps & {
   title: string;
   children: ReactNode;
   action?: (data: FormData) => Action | null;
+  expected?: number;
+  /** After an unrelated change: the version to retry with, or undefined if this item changed too. */
+  recheck?: () => Promise<number | undefined>;
   safeSave?: SafeSave;
   disabled?: boolean;
 }) {
@@ -52,6 +55,7 @@ export function Editor({ title, children, action, safeSave, close, created, disa
   const focusBeforeSave = useRef<HTMLElement | null>(null);
   const formEl = useRef<HTMLFormElement | null>(null);
   const [checking, setChecking] = useState(false);
+  const [saveError, setSaveError] = useState<string>();
   const [missing, setMissing] = useState(false);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
   const decided = useRef<Record<string, MergeValue>>({});
@@ -106,7 +110,7 @@ export function Editor({ title, children, action, safeSave, close, created, disa
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) guard(close); }}>
     <DialogContent aria-describedby={undefined} showCloseButton={false} className="editor" onCloseAutoFocus={event => {
-      const target = opener instanceof HTMLElement && opener.isConnected && opener.closest(".project-panel")
+      const target = opener instanceof HTMLElement && opener.isConnected && opener.closest(".project-panel, .settings-window")
         ? opener : document.querySelector<HTMLElement>("main[inert] ~ .project-panel .close-project");
       if (target) {
         event.preventDefault();
@@ -121,7 +125,22 @@ export function Editor({ title, children, action, safeSave, close, created, disa
           const next = action?.(new FormData(e.currentTarget));
           if (!next) return;
           focusBeforeSave.current = document.activeElement as HTMLElement;
-          const id = await apply(next);
+          setSaveError(undefined);
+          const save = async (version: number | undefined, retries: number): Promise<Id | null | undefined> => {
+            let stale = false;
+            const id = await apply(next, { expected: version, onError: error => {
+              if (version === undefined || !error || !Object.hasOwn(t.errors, error.code)) return false;
+              stale = error.code === "stale" && !!recheck && retries > 0;
+              if (!stale) setSaveError(t.errors[error.code]);
+              return true;
+            } });
+            if (!stale) return id;
+            const fresh = await recheck!().catch(reportError);
+            if (typeof fresh === "number") return save(fresh, retries - 1);
+            setSaveError(t.errors.stale);
+          };
+          setChecking(true);
+          const id = await save(expected, 3).finally(() => setChecking(false));
           if (id !== undefined) {
             close();
             if (id !== null) created?.(id);
@@ -131,6 +150,7 @@ export function Editor({ title, children, action, safeSave, close, created, disa
         await saveChecked(safeSave, e.currentTarget);
       }}>
         <fieldset className="contents" disabled={busy} inert={busy}>{children}</fieldset>
+        {saveError && <p role="alert" className="text-destructive">{saveError}</p>}
         {missing && <div role="alert" className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
           {t.itemNoLongerExists}
         </div>}

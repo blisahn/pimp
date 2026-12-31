@@ -5,15 +5,17 @@ import { useI18n } from "@/lib/i18n";
 import { useWords } from "@/chat/words";
 import { useId, useSyncExternalStore } from "react";
 import { Tabs } from "radix-ui";
-import { DatabaseBackup, KeyRound, Languages, MessageCircle, Palette, Settings } from "lucide-react";
+import { MemoryList } from "./MemoryList";
+import { Brain, DatabaseBackup, KeyRound, Languages, MessageCircle, Palette, Settings } from "lucide-react";
 import { accents, themes, useSettings } from "@/lib/settings";
 import { useApp } from "@/lib/state";
 import { Backups } from "./Backups";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
+import { Toaster } from "./ui/sonner";
 import "./settings.css";
 
 const sections = [
-  ["appearance", Palette], ["language", Languages], ["chat", MessageCircle], ["keys", KeyRound], ["backups", DatabaseBackup],
+  ["appearance", Palette], ["language", Languages], ["chat", MessageCircle], ["memory", Brain], ["keys", KeyRound], ["backups", DatabaseBackup],
 ] as const;
 
 const narrowQuery = "(width < 640px)";
@@ -71,6 +73,7 @@ interface Props { options: Options; onRestored: () => void }
 // Mounted only while the window is open, so an unsaved key is dropped with it.
 function Sections({ options, onRestored }: Props) {
   const w = useWords();
+  const { settings } = useSettings();
   const { t } = useI18n();
   const { snapshot, loading, backupStatus, restoreBackup } = useApp();
   const narrow = useSyncExternalStore(watchWidth, () => matchMedia(narrowQuery).matches);
@@ -79,6 +82,7 @@ function Sections({ options, onRestored }: Props) {
       case "appearance": return <Appearance/>;
       case "language": return <Language/>;
       case "chat": return <ChatSection options={options}/>;
+      case "memory": return <MemoryList/>;
       case "keys": return <KeySection options={options}/>;
       case "backups": return <>
         {options.running && <p role="status">{w("Yedeği geri yüklemek için sohbet yanıtının bitmesini bekle veya yanıtı durdur.",
@@ -103,6 +107,11 @@ function Sections({ options, onRestored }: Props) {
       <h2>{t.settingsSections[id]}</h2>
       <div className="settings-body">{body(id)}</div>
     </Tabs.Content>)}
+    {/* The modal blocks interaction with the main window's Undo button. */}
+    <div className="absolute">
+      <Toaster id="settings" theme={settings.theme === "black" ? "dark" : settings.theme}
+        position="bottom-right" containerAriaLabel={t.notifications}/>
+    </div>
   </Tabs.Root>;
 }
 

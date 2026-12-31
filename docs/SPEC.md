@@ -67,9 +67,13 @@ Search, area management and settings remain available at either width (ADR 0029)
    asks for, with a summary of how many needs are met.
 4. **Project panel.** Opens beside any page. Edit tasks, deadlines, links, notes and the waiting note.
    Add a task by typing its name, and change the stage in place.
+   Manage this project's memory with the same controls as in Settings. New entries default to this project.
 5. **Search.** Ctrl+K finds a project, task or page from anywhere.
 6. **Settings.** At the bottom of the side panel: language (the first start follows the system: Turkish, or English for any other), light, dark or black theme, accent color for light and dark (ADR 0014),
    and backups: the last one, and restoring an earlier day (ADR 0016).
+   Memory lists General first, then projects by name. Filter by scope, add or edit notes and dated
+   decisions with optional reasons, switch entries on or off, and delete with undo. Counters show
+   the 500-character entry limit and 4,000 enabled characters per list (ADR 0036).
 7. **Assistants.** ChatGPT, Codex and Claude Code can read, add and change data through `pimp-mcp`, never delete.
    Assistants may create an area with 1 to 8 stages and up to 8 fields. Only the user can edit them.
    If no area fits, chat asks first unless the user already requested a new area. An assistant's changes

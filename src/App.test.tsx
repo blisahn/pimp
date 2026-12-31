@@ -16,6 +16,7 @@ vi.mock("./lib/api", () => ({ loadApi: vi.fn() }));
 const emptyGroups = { starred: [], overdue: [], due_today: [], upcoming: [] };
 const apply = vi.fn<Api["apply"]>();
 const snapshot = vi.fn<Api["snapshot"]>();
+const memories = vi.fn<Api["memories"]>();
 const backupStatus = vi.fn<Api["backupStatus"]>();
 const restoreBackup = vi.fn<Api["restoreBackup"]>();
 const history = vi.fn<Api["history"]>();
@@ -29,12 +30,13 @@ beforeEach(() => {
   vi.spyOn(navigator, "language", "get").mockReturnValue("tr-TR");
   vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, addEventListener() {}, removeEventListener() {} }));
   apply.mockReset().mockResolvedValue(null);
+  memories.mockReset().mockResolvedValue([]);
   snapshot.mockReset().mockResolvedValue(demo);
   backupStatus.mockReset().mockResolvedValue({ backups: [], last_failure: false });
   restoreBackup.mockReset().mockResolvedValue(undefined);
   history.mockReset().mockResolvedValue([]);
   dataVersion.mockReset().mockResolvedValue(1);
-  vi.mocked(loadApi).mockResolvedValue({ ...demoChat(), apply, snapshot, backupStatus, restoreBackup, history, dataVersion });
+  vi.mocked(loadApi).mockResolvedValue({ ...demoChat(), apply, memories, snapshot, backupStatus, restoreBackup, history, dataVersion });
 });
 afterEach(() => {
   localStorage.removeItem("pimp.settings");
@@ -1036,6 +1038,8 @@ test("keyboard settings apply the theme immediately and retain it across mounts"
   selected("Yedekler");
   await user.keyboard("{ArrowUp}");
   selected("API anahtarları");
+  await user.keyboard("{ArrowUp}");
+  selected("Hafıza");
   await user.keyboard("{Home}");
   selected("Görünüm");
   await user.tab();
@@ -2702,4 +2706,159 @@ test.each(["stage", "card"])("a pending %s reorder blocks pickup during the init
   expect(document.querySelector("[data-dragging=true]")).toBeNull();
   await act(async () => finish(demo));
   expect(document.querySelector(selector)?.getAttribute("aria-disabled")).toBe("false");
+});
+
+const entry = { id: 11, text: "Kısa yaz", enabled: true, kind: "note", project_id: null, reason: null, decided_on: null } as const;
+
+async function memoryPage() {
+  const user = await home();
+  await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  await user.click(screen.getByRole("tab", { name: "Hafıza" }));
+  return user;
+}
+
+test("memory groups, filters and counts only enabled characters, including reasons", async () => {
+  memories.mockResolvedValue([
+    { ...entry, project_id: 1, text: "İğ😀", kind: "decision", decided_on: "2027-01-04", reason: "Öğle" },
+    { ...entry, project_id: 1, id: 12, text: "Kapalı", enabled: false },
+    { ...entry, project_id: 2, id: 13, text: "Renk seç" }, entry,
+  ]);
+  const user = await memoryPage();
+  const pane = within(screen.getByRole("tabpanel"));
+  expect(pane.getAllByRole("heading", { level: 3 }).map(h => h.textContent)).toEqual(["Genel", "Etkileşim Tasarımı", "Veri Bilimi"]);
+  expect(pane.getByText("7 / 4.000")).toBeTruthy();
+  expect(pane.getByText("Öğle")).toBeTruthy();
+  expect(pane.getByText("4 Oca 2027")).toBeTruthy();
+  await user.click(pane.getByRole("combobox"));
+  expect(screen.queryByRole("option", { name: "Mimarlık" })).toBeNull();
+  await user.click(screen.getByRole("option", { name: "Veri Bilimi" }));
+  expect(pane.queryByText("Kısa yaz")).toBeNull();
+  expect(pane.getByRole("switch", { name: "Kapalı", checked: false })).toBeTruthy();
+});
+
+test("memory keeps the draft after both limits, guards dismissal and saves a dated decision", async () => {
+  const user = await memoryPage();
+  await user.click(screen.getByRole("button", { name: "Hafızaya ekle" }));
+  const text = screen.getByLabelText("Metin");
+  fireEvent.change(text, { target: { value: "  İ😀ş " } });
+  await user.click(screen.getByRole("combobox", { name: "Tür" }));
+  await user.click(screen.getByRole("option", { name: "Karar" }));
+  await user.type(screen.getByLabelText("Gerekçe (isteğe bağlı)"), " Öç ");
+  expect(screen.getByText("5 / 500")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByText("Düzenlemeye dön"));
+  for (const [code, message] of [["memory_too_long", "kısalt"], ["memory_list_full", "kapat veya sil"]] as const) {
+    apply.mockRejectedValueOnce({ code });
+    await user.click(screen.getByText("Kaydet"));
+    expect(screen.getByRole("alert").textContent).toContain(message);
+    expect((screen.getByLabelText("Metin") as HTMLTextAreaElement).value).toBe("  İ😀ş ");
+  }
+  await user.click(screen.getByText("Kaydet"));
+  expect(apply).toHaveBeenLastCalledWith({ type: "save_memory", id: null, kind: "decision", project_id: null,
+    text: "  İ😀ş ", reason: " Öç ", decided_on: demo.local_date }, demo.data_version);
+});
+
+test("a memory form saves after an unrelated change but not over a newer version of the entry", async () => {
+  memories.mockResolvedValue([entry]);
+  const user = await memoryPage();
+  await user.click(await screen.findByRole("button", { name: "Kısa yaz kaydını düzenle" }));
+  const text = screen.getByLabelText("Metin");
+  fireEvent.change(text, { target: { value: "Kısa ve net yaz" } });
+  memories.mockResolvedValue([{ ...entry, text: "Başka metin" }]);
+  dataVersion.mockResolvedValue(demo.data_version + 1);
+  apply.mockRejectedValueOnce({ code: "stale" });
+  await user.click(screen.getByText("Kaydet"));
+  expect((await screen.findByRole("alert")).textContent).toContain("veriler değişti");
+  expect((text as HTMLTextAreaElement).value).toBe("Kısa ve net yaz");
+  expect(apply).toHaveBeenCalledTimes(1);
+
+  memories.mockResolvedValue([{ ...entry }]);
+  apply.mockRejectedValueOnce({ code: "stale" });
+  await user.click(screen.getByText("Kaydet"));
+  await waitFor(() => expect(screen.queryByLabelText("Metin")).toBeNull());
+  expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ text: "Kısa ve net yaz" }), demo.data_version + 1);
+});
+
+test("project memory presets its scope and edits a decision into a general note", async () => {
+  memories.mockResolvedValue([entry, { ...entry, id: 12, project_id: 1, text: "Mavi", kind: "decision", reason: "Deniz", decided_on: demo.local_date }]);
+  const user = await detail();
+  expect(screen.queryByText(entry.text)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Hafızaya ekle" }));
+  expect(screen.getByRole("combobox", { name: "Kapsam" }).textContent).toContain("Veri Bilimi");
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Mavi kaydını düzenle" }));
+  for (const [name, option] of [["Tür", "Not"], ["Kapsam", "Genel"]] as const) {
+    await user.click(screen.getByRole("combobox", { name }));
+    await user.click(screen.getByRole("option", { name: option }));
+  }
+  await user.click(screen.getByText("Kaydet"));
+  expect(apply).toHaveBeenCalledWith({ type: "save_memory", id: 12, kind: "note", project_id: null,
+    text: "Mavi", reason: null, decided_on: null }, demo.data_version);
+});
+
+test("memory switches, deletes and restores through guarded writes", async () => {
+  memories.mockResolvedValue([entry]);
+  const user = await memoryPage();
+  memories.mockResolvedValue([{ ...entry, enabled: false }]);
+  snapshot.mockResolvedValue({ ...demo });
+  await user.click(screen.getByRole("switch"));
+  expect(apply).toHaveBeenCalledWith({ type: "set_memory_enabled", id: 11, enabled: false }, demo.data_version);
+  expect(await screen.findByRole("switch", { checked: false })).toBeTruthy();
+  apply.mockRejectedValueOnce({ code: "memory_list_full" });
+  await user.click(screen.getByRole("switch"));
+  expect(screen.getByRole("alert").textContent).toContain("kapat veya sil");
+  await user.click(screen.getByRole("button", { name: "Kısa yaz kaydını sil" }));
+  memories.mockResolvedValue([]);
+  snapshot.mockResolvedValue({ ...demo });
+  apply.mockResolvedValueOnce(42);
+  await user.click(within(screen.getByRole("alertdialog")).getByText("Sil"));
+  expect(apply).toHaveBeenLastCalledWith({ type: "delete_memory", id: 11 }, demo.data_version);
+  expect(await screen.findByText(/Henüz kayıt yok/)).toBeTruthy();
+  memories.mockResolvedValue([entry]);
+  snapshot.mockResolvedValue({ ...demo });
+  const deletion = await screen.findByText("“Kısa yaz” silindi");
+  await user.click(within(deletion.closest("li")!).getByRole("button", { name: "Geri al" }));
+  expect(apply).toHaveBeenLastCalledWith({ type: "undo_delete", token: 42 });
+  expect(await screen.findByRole("switch")).toBeTruthy();
+});
+
+test("memory follows project deletion and undo", async () => {
+  const projectEntry = { ...entry, project_id: 1 };
+  memories.mockResolvedValue([projectEntry]);
+  const user = await detail();
+  expect(await screen.findByRole("switch", { name: entry.text })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Projeyi sil" }));
+  apply.mockResolvedValueOnce(91);
+  snapshot.mockResolvedValue({ ...demo, projects: demo.projects.slice(1) });
+  memories.mockResolvedValue([]);
+  await user.click(within(screen.getByRole("alertdialog")).getByText("Sil"));
+  await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  await user.click(screen.getByRole("tab", { name: "Hafıza" }));
+  expect(await screen.findByText(/Henüz kayıt yok/)).toBeTruthy();
+  await user.keyboard("{Escape}");
+  snapshot.mockResolvedValue(demo);
+  memories.mockResolvedValue([projectEntry]);
+  const deletion = await screen.findByText("“Veri Bilimi” silindi");
+  await user.click(within(deletion.closest("li")!).getByRole("button", { name: "Geri al" }));
+  expect(apply).toHaveBeenLastCalledWith({ type: "undo_delete", token: 91 });
+  await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  await user.click(screen.getByRole("tab", { name: "Hafıza" }));
+  expect(await screen.findByRole("switch", { name: entry.text })).toBeTruthy();
+});
+
+test("memory ignores late reads after snapshot refreshes", async () => {
+  let finish!: (rows: typeof entry[]) => void;
+  memories.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await memoryPage();
+  const refresh = async (data: Snapshot, rows: Awaited<ReturnType<Api["memories"]>>) => {
+    snapshot.mockResolvedValue(data);
+    memories.mockResolvedValue(rows);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+  };
+  await refresh({ ...demo, projects: demo.projects.slice(1) }, []);
+  expect(screen.getByText(/Henüz kayıt yok/)).toBeTruthy();
+  await refresh(demo, [{ ...entry, project_id: 1, text: "Geri geldi" }]);
+  await act(async () => finish([entry]));
+  expect(screen.getByText("Geri geldi")).toBeTruthy();
+  expect(screen.queryByText(entry.text)).toBeNull();
 });

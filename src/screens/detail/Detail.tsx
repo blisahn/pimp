@@ -1,50 +1,17 @@
 import { useI18n } from "@/lib/i18n";
-import { useState, type ReactNode } from "react";
-import { X, CalendarDays, ExternalLink, ListChecks, Link2, MessageCircle, Pencil, Plus, Trash2 } from "lucide-react";
+import { type ReactNode } from "react";
+import { X, CalendarDays, ExternalLink, ListChecks, Link2, MessageCircle, Pencil, Plus } from "lucide-react";
 import { openExternal } from "@/lib/openExternal";
-import { notifyError, notifyDeletion } from "@/lib/i18n/notifications";
+import { notifyError } from "@/lib/i18n/notifications";
 import { ColorLabel, CompletionRing, TaskDate, TaskStar, DeadlineText, Progress, Status, Tick, useCelebration } from "@/components/common";
 import { StageMenu } from "../board/ProjectList";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import {
-  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
-  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
+import { Remove } from "@/components/Remove";
+import { MemoryList } from "@/components/MemoryList";
 import { projectFieldValues } from "@/lib/fields";
 import { useApp } from "@/lib/state";
 import type { Action, Deadline, Id, Link, Project, Task } from "@/lib/model";
-
-function Remove({ name, description, action, back }: {
-  name: string; description: string; action: Action; back?: () => void;
-}) {
-  const { t } = useI18n();
-  const { loading, apply, undo } = useApp();
-  const [open, setOpen] = useState(false);
-  return <AlertDialog open={open} onOpenChange={setOpen}>
-    <AlertDialogTrigger asChild>
-      {back ? <Button variant="destructive"><Trash2/>{t.deleteProject}</Button> :
-        <Button variant="ghost" size="icon" aria-label={t.deleteRecord(name)}><Trash2/></Button>}
-    </AlertDialogTrigger>
-    <AlertDialogContent>
-      <AlertDialogHeader>
-        <AlertDialogTitle>{t.confirmDelete(name)}</AlertDialogTitle>
-        <AlertDialogDescription>{description}</AlertDialogDescription>
-      </AlertDialogHeader>
-      <AlertDialogFooter>
-        <AlertDialogCancel>{t.cancel}</AlertDialogCancel>
-        <Button variant="destructive" disabled={loading} onClick={async () => {
-          const token = await apply(action);
-          if (token !== undefined) {
-            if (token !== null) notifyDeletion(name, undo({ type: "undo_delete", token }));
-            setOpen(false);
-            back?.();
-          }
-        }}>{t.delete}</Button>
-      </AlertDialogFooter>
-    </AlertDialogContent>
-  </AlertDialog>;
-}
 
 function Row({ children, edit, name, ...remove }: {
   children: ReactNode; edit: () => void; name: string; action: Action; description: string;
@@ -164,6 +131,7 @@ export function Detail({ project: p, back, title, updateTitle, edit }: TaskProps
       {p.notes && <p>{p.notes}</p>}
     </section>
     <Tasks project={p} title={title} updateTitle={updateTitle} edit={edit}/><DatesAndLinks project={p} edit={edit}/>
+    <MemoryList key={p.id} projectId={p.id}/>
     <Remove name={p.name} back={back} action={{ type: "delete_project", id: p.id }}
       description={t.deleteProjectHelp}/>
   </div>;

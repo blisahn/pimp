@@ -12,7 +12,7 @@ use chrono_tz::Tz;
 use pimp_core::backup::{self, BackupStatus, DailyBackups};
 use pimp_core::error::Error;
 use pimp_core::history::Change;
-use pimp_core::model::{Action, Id, Snapshot};
+use pimp_core::model::{Action, Id, Memory, Snapshot};
 use pimp_core::store::Store;
 use tauri::{Manager, State};
 
@@ -72,6 +72,11 @@ fn snapshot(db: State<'_, Db>) -> Result<Snapshot, Error> {
         );
         Ok(snapshot)
     })
+}
+
+#[tauri::command(async)]
+fn memories(db: State<'_, Db>) -> Result<Vec<Memory>, Error> {
+    db.with(|state, path| state.open(&db.folder, path)?.memories())
 }
 
 #[tauri::command(async)]
@@ -157,6 +162,7 @@ fn main() {
             #[cfg(target_os = "macos")]
             open_external_url,
             snapshot,
+            memories,
             apply,
             backup_status,
             restore_backup,

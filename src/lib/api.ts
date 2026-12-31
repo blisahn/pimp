@@ -1,9 +1,10 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
-import type { Action, BackupStatus, Change, DateString, Id, Snapshot } from "./model";
+import type { Action, BackupStatus, Change, DateString, Id, Memory, Snapshot } from "./model";
 
 import type { ChatApi, ChatEvent } from "./chat";
 
 export interface Api extends ChatApi {
+  memories(): Promise<Memory[]>;
   snapshot(): Promise<Snapshot>;
   /** Resolves to the created id or deletion token, if any. Rejects with an ApiError. */
   apply(action: Action, expected?: number): Promise<Id | null>;
@@ -15,6 +16,7 @@ export interface Api extends ChatApi {
 }
 
 const native: Api = {
+  memories: () => invoke("memories"),
   snapshot: () => invoke("snapshot"),
   apply: (action, expected) => invoke("apply", { action, expected }),
   backupStatus: () => invoke("backup_status"),

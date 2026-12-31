@@ -7,7 +7,7 @@ import { names } from "./words";
 export const ChatActivity = createContext<Pick<Options, "running" | "undoing" | "beginUndo"> | null>(null);
 export const backends = Object.keys(names) as ChatBackend[];
 export type Probe = ChatStatus | { type: "error"; failure: ChatFailure };
-export type Section = "appearance" | "language" | "chat" | "keys" | "backups";
+export type Section = "appearance" | "language" | "chat" | "memory" | "keys" | "backups";
 export const ready = (probe?: Probe) => probe?.type === "ready" || probe?.type === "api_ready";
 export const installed = (b: ChatBackend): b is InstalledBackend => b === "codex" || b === "claude";
 const READY_MAX_AGE = 5 * 60_000;
