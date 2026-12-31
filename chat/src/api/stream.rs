@@ -39,7 +39,14 @@ impl Call {
         Ok(Self {
             id: string(&item[id])?.into(),
             name: string(&item["name"])?.into(),
-            arguments: arguments.filter(|args| args.is_object() && within_depth(args, JSON_DEPTH)),
+            arguments: arguments.filter(|args| {
+                args.is_object()
+                    && within_depth(args, JSON_DEPTH)
+                    && !(item["name"] == "propose_memory"
+                        && item["status"]
+                            .as_str()
+                            .is_some_and(|status| status != "completed"))
+            }),
         })
     }
 }
@@ -75,6 +82,15 @@ pub(super) struct OpenAiStream {
 impl OpenAiStream {
     fn event(&mut self, event: &str, value: &Value, turn: &mut Turn<'_>) -> Result<Option<Reply>> {
         let item = &value["item"];
+        if matches!(
+            event,
+            "response.output_item.added" | "response.output_item.done"
+        ) && !matches!(
+            item["type"].as_str(),
+            Some("message" | "reasoning" | "compaction" | "function_call")
+        ) {
+            turn.external_tool = true;
+        }
         match event {
             "response.function_call_arguments.delta" => {
                 if let (Some(id), Some(delta)) =
@@ -124,7 +140,7 @@ impl OpenAiStream {
                     .clone();
                 for item in &mut items {
                     if item["type"] == "function_call"
-                        && item["name"] == "ask_user"
+                        && (item["name"] == "ask_user" || item["name"] == "propose_memory")
                         && item["arguments"].as_str().is_none_or(str::is_empty)
                         && let Some(args) =
                             item["id"].as_str().and_then(|id| self.arguments.remove(id))
@@ -176,7 +192,8 @@ impl OpenAiStream {
                                 display.push(message);
                             }
                         }
-                        _ => {}
+                        Some("reasoning" | "compaction") => {}
+                        _ => turn.external_tool = true,
                     }
                 }
                 let end = if refused || response["incomplete_details"]["reason"] == "content_filter"
@@ -236,9 +253,11 @@ impl AnthropicStream {
                         turn.start(string(&block["id"])?, "web_search")?;
                     }
                     "web_search_tool_result" => {
+                        turn.external_tool = true;
                         turn.finish(string(&block["tool_use_id"])?, !block["content"].is_array())?;
                     }
-                    _ => {}
+                    "tool_use" | "thinking" | "redacted_thinking" | "compaction" => {}
+                    _ => turn.external_tool = true,
                 }
                 self.blocks.push(block.clone());
                 self.open = Some((index, String::new()));

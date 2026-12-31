@@ -4,6 +4,8 @@ import type { Action, BackupStatus, Change, DateString, Id, Memory, Snapshot } f
 import type { ChatApi, ChatEvent } from "./chat";
 
 export interface Api extends ChatApi {
+  memorySkipCount(): Promise<number>;
+  clearMemorySkips(): Promise<void>;
   memories(): Promise<Memory[]>;
   snapshot(): Promise<Snapshot>;
   /** Resolves to the created id or deletion token, if any. Rejects with an ApiError. */
@@ -16,6 +18,9 @@ export interface Api extends ChatApi {
 }
 
 const native: Api = {
+  memorySkipCount: () => invoke("memory_skip_count"),
+  clearMemorySkips: () => invoke("clear_memory_skips"),
+  chatProposal: (id, proposalId, action) => invoke("chat_proposal", { id, proposalId, action }),
   memories: () => invoke("memories"),
   snapshot: () => invoke("snapshot"),
   apply: (action, expected) => invoke("apply", { action, expected }),

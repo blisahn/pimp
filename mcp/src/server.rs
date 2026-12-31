@@ -12,6 +12,7 @@ use pimp_core::{
         fold_turkish,
     },
     backup::DailyBackups,
+    memory::ProposeMemory,
     model::{Area, Deadline, Field, Health, Id, Link, Priority, Project, Snapshot, Stage, Task},
     questions::AskUser,
 };
@@ -56,6 +57,7 @@ impl PimpServer {
         let mut tool_router = Self::tool_router();
         if chat_turn.is_none() {
             tool_router.remove_route("ask_user");
+            tool_router.remove_route("propose_memory");
         }
         Self {
             db_path: Arc::new(db_path),
@@ -781,6 +783,22 @@ fn build_search(snapshot: &Snapshot, query: &str) -> SearchResponse {
 
 #[tool_router]
 impl PimpServer {
+    #[tool(
+        description = "Propose one lasting preference, fact or decision for later chats. Use replaces for an existing entry. Never claim it was saved.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn propose_memory(
+        &self,
+        Parameters(input): Parameters<ProposeMemory>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(match input.validate() {
+            Ok(_) => CallToolResult::success(vec![ContentBlock::text(
+                "The app decides and the user may still decline. Never say this was saved.",
+            )]),
+            Err(error) => tool_error(error.to_string()),
+        })
+    }
+
     #[tool(
         description = "Show selectable questions in chat. End the turn after asking. The next user message contains the reply.",
         annotations(read_only_hint = true, open_world_hint = false)

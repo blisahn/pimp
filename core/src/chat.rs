@@ -1,4 +1,4 @@
-//! Desktop chat reads. The MCP server uses AgentStore, which has no memory access.
+//! Desktop chat storage. The MCP server uses AgentStore, which has no memory access.
 
 use crate::{
     Error, Result,
@@ -9,7 +9,7 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension};
 use std::path::Path;
 
-pub struct ChatStore(AgentStore);
+pub struct ChatStore(pub(crate) AgentStore);
 
 pub enum ProjectLookup<'a> {
     General,

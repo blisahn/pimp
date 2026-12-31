@@ -84,6 +84,7 @@ impl Deletion {
             })?;
         }
         if let Some((stage, pos, id)) = self.location {
+            crate::memory::trim_skips(tx)?;
             // Other projects may have moved out of the stage in the meantime.
             let end: i64 = tx.query_row(
                 "SELECT count(*) FROM projects WHERE stage_id=? AND id<>?",

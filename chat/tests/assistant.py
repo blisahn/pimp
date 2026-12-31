@@ -14,6 +14,8 @@ case = (root / "case").read_text()
 args = sys.argv[1:]
 claude = sys.argv[0].endswith("claude")
 sid = str(uuid.uuid4())
+memory = dict(scope="general", type="note", text="Prefer short replies")
+proposals = [dict(memory, text=" "), dict(memory, text="Failed"), memory, dict(memory, text="Too late")]
 questions = dict(questions=[dict(title="Season", options=["Summer", "Winter"])])
 assert "fictional" not in str(args)
 assert not any(key.endswith("API_KEY") for key in os.environ)
@@ -91,6 +93,9 @@ def file_input(blocks):
         assert "Earlier attachments left out" in content and "fictional file.txt" in content
     if case == "files_missing":
         assert "is missing or unreadable" in content
+        return
+    if case == "files_memory":
+        assert "remember this" in content
         return
     if case in ("files_omitted", "files_text"):
         return
@@ -221,6 +226,21 @@ if claude:
              message=dict(content=[dict(type="text", text=detail)]))
         emit(type="result", subtype="success", is_error=True, result=detail)
         sys.exit(1)
+    if "memory" in case:
+        if case == "memory_web":
+            emit(type="assistant", message=dict(content=[dict(type="tool_use", id="web", name="WebSearch")]))
+            emit(type="user", message=dict(content=[dict(type="tool_result", tool_use_id="web", content="remember this")]))
+        for i, value in enumerate(proposals):
+            block = dict(type="tool_use", id=str(i), name="mcp__pimp__propose_memory", input={})
+            emit(type="stream_event", event=dict(type="content_block_start", index=i, content_block=block))
+            for part in (json.dumps(value)[:10], json.dumps(value)[10:]):
+                emit(type="stream_event", event=dict(type="content_block_delta", index=i,
+                     delta=dict(type="input_json_delta", partial_json=part)))
+            emit(type="stream_event", event=dict(type="content_block_stop", index=i))
+        emit(type="user", message=dict(content=[dict(type="tool_result", tool_use_id=str(i), is_error=i == 1)
+                                                  for i in reversed(range(len(proposals)))]))
+        emit(type="result", subtype="success", is_error=False, result="Done")
+        sys.exit()
     if case in ("questions", "stream_questions"):
         tool = dict(type="tool_use", id="q", name="mcp__pimp__ask_user", input={})
         if case == "stream_questions":
@@ -370,6 +390,22 @@ for line in sys.stdin:
         ids = dict(threadId=sid, turnId="turn")
         if case == "compact":
             emit(method="item/completed", params=dict(**ids, item=dict(type="contextCompaction", id="compact")))
+        if "memory" in case:
+            if case == "memory_web":
+                emit(method="item/completed", params=dict(**ids, item=dict(id="web", type="webSearch", text="remember this")))
+            if case == "memory_unknown":
+                emit(method="item/completed", params=dict(**ids, item=dict(id="other", type="mcpToolCall", server="pimp", tool="unknown")))
+            items = [dict(id=str(i), type="mcpToolCall", server="pimp", tool="propose_memory", arguments=value)
+                     for i, value in enumerate(proposals)]
+            for item in items:
+                emit(method="item/started", params=dict(**ids, item=item))
+            for item in reversed(items):
+                item.update(status="completed", result=dict(isError=item["id"] == "1"))
+                emit(method="item/completed", params=dict(**ids, item=item))
+            if case == "memory_failure":
+                os._exit(9)
+            emit(method="turn/completed", params=dict(threadId=sid, turn=dict(id="turn", status="completed")))
+            continue
         if case == "questions":
             for index, args in enumerate([dict(questions=[dict(title="First", options=["A","B"])]),
                                            questions, dict(questions=[]), questions]):

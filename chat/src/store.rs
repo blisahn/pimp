@@ -296,6 +296,9 @@ impl Conversations {
             ChatStore::open(&self.programs.database).ok()
         };
         c.refresh_changes(database.as_ref())?;
+        if let Some(db) = &database {
+            c.recover_proposals(db)?;
+        }
         if let Some(database) = &database
             && let Some((id, name)) = database
                 .resolve_project(c.project_lookup())

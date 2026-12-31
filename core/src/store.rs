@@ -175,7 +175,7 @@ fn same_area(actual: Id, expected: Id) -> Result<()> {
     Ok(())
 }
 
-fn location(tx: &Transaction, id: Id) -> Result<(Id, i64)> {
+pub(crate) fn location(tx: &Transaction, id: Id) -> Result<(Id, i64)> {
     Ok(tx.query_row(
         "SELECT stage_id,position FROM projects WHERE id=?",
         [id],

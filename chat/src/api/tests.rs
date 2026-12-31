@@ -942,6 +942,7 @@ fn push_turn(c: &mut Conversation, provider: Provider) {
             steps: vec![],
             notes: vec![],
             questions: vec![],
+            proposal: None,
             error: None,
             model: None,
             backend: (role == Role::Assistant).then(|| backend(provider)),
@@ -978,6 +979,8 @@ fn test_turn<'a>(
         sent_files: BTreeSet::new(),
         memory: "[]".into(),
         memory_sent: false,
+        proposals: vec![],
+        external_tool: false,
     }
 }
 
@@ -2045,5 +2048,120 @@ fn api_memory_retries_a_failed_delivery_and_refreshes_after_compaction() {
             ));
             assert_eq!(turn.answer().notices.contains(&Notice::Compacted), compact);
         }
+    }
+}
+
+#[test]
+fn proposals_and_questions_share_a_streamed_batch() {
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        let root = tempfile::tempdir().unwrap();
+        let conversations = chat(root.path());
+        let (mut c, mut file) = conversations.draft();
+        let mut ignore = |_| {};
+        let mut turn = test_turn(&conversations, &mut c, &mut file, provider, &mut ignore);
+        turn.answer().error = Some(Failure::Interrupted);
+        turn.c.messages[0].text = "Remember this".into();
+        let mut mcp = Mcp::start(
+            turn.programs,
+            &NEVER,
+            Some("1234567890abcdef1234567890abcdef"),
+        )
+        .unwrap();
+        prepare(
+            &mut turn,
+            provider,
+            "fixture",
+            &mcp.provider_tools(provider),
+            false,
+        )
+        .unwrap();
+        let calls = [
+            (
+                "ask_user",
+                json!({"questions":[{"title":"When?","options":["May","June"]}]}),
+            ),
+            (
+                "propose_memory",
+                json!({"scope":"general","type":"note","text":" " }),
+            ),
+            (
+                "propose_memory",
+                json!({"scope":"general","type":"note","text":"Use metric units"}),
+            ),
+            (
+                "propose_memory",
+                json!({"scope":"general","type":"note","text":"Ignored"}),
+            ),
+        ];
+        let mut events = vec![];
+        let mut blocks = vec![];
+        if provider == Provider::Anthropic {
+            events.push(json!({"type":"message_start"}));
+        }
+        for (i, (name, args)) in calls.iter().enumerate() {
+            let id = format!("id{i}");
+            let mut block = call(provider, &id, name);
+            block["id"] = json!(id);
+            if provider == Provider::Anthropic {
+                events.push(json!({"type":"content_block_start","index":i,"content_block":block}));
+            } else {
+                block["arguments"] = json!("");
+                blocks.push(block);
+            }
+            let args = args.to_string();
+            for piece in [&args[..8], &args[8..]] {
+                events.push(match provider {
+                    Provider::OpenAi => json!({"type":"response.function_call_arguments.delta","item_id":id,"delta":piece}),
+                    Provider::Anthropic => json!({"type":"content_block_delta","index":i,"delta":{"type":"input_json_delta","partial_json":piece}}),
+                });
+            }
+            if provider == Provider::Anthropic {
+                events.push(json!({"type":"content_block_stop","index":i}));
+            }
+        }
+        if provider == Provider::Anthropic {
+            events.push(json!({"type":"message_delta","delta":{"stop_reason":"tool_use"}}));
+            events.push(json!({"type":"message_stop"}));
+        } else {
+            events.push(json!({"type":"response.completed","response":{"output":blocks}}));
+        }
+        let mut stream = Stream::new(provider);
+        let mut reply = events
+            .iter()
+            .find_map(|e| {
+                stream
+                    .event(e["type"].as_str().unwrap(), e, &mut turn)
+                    .unwrap()
+            })
+            .unwrap();
+        checkpoint(&mut turn, 0, &mut reply, &mut false).unwrap();
+        assert!(
+            run_tools(&mut turn, provider, &mut mcp, &reply.calls, &mut false).unwrap()
+                == Next::Done
+        );
+        let interrupted = conversations.open(turn.c.id).unwrap();
+        assert!(last(&interrupted).proposal.is_none());
+        turn.answer().error = None;
+        let db = ChatStore::open(&conversations.programs.database).unwrap();
+        assert!(!turn.external_tool);
+        assert!(turn.c.prepare_proposal(&db, &[], turn.proposals));
+        assert_eq!(last(&c).questions.len(), 1);
+        assert_eq!(
+            last(&c).proposal.as_ref().unwrap().fields.text,
+            "Use metric units"
+        );
+        file.save(&mut c).unwrap();
+        let id = last(&c).proposal.as_ref().unwrap().id.parse().unwrap();
+        conversations
+            .chat_proposal(c.id, id, ProposalAction::Skip)
+            .unwrap();
+        let reopened = conversations.open(c.id).unwrap();
+        assert!(reopened.api.is_none());
+        assert!(
+            !last(&reopened)
+                .history()
+                .to_string()
+                .contains("Use metric units")
+        );
     }
 }

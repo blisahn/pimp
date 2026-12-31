@@ -466,7 +466,7 @@ fn run_turn(turn: &mut Turn, server: &mut Server, id: Uuid, input: Vec<Value>) -
                                 key,
                                 item["status"] == "failed"
                                     || item["result"]["isError"] == true
-                                    || (asking(name)
+                                    || ((asking(name) || proposing(name))
                                         && (item["status"] != "completed"
                                             || !item["error"].is_null())),
                             )?;

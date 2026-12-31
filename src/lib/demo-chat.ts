@@ -283,6 +283,9 @@ export function demoChat(options: DemoOptions = {}): Omit<Api, "snapshot" | "bac
       const change = history.get(id);
       return change ? [change] : [];
     })),
+    memorySkipCount: async () => 0,
+    clearMemorySkips: async () => {},
+    chatProposal: async () => { throw { code: "chat_not_found" }; },
     memories: async () => [],
     apply: async action => {
       if (action.type !== "undo_change") {

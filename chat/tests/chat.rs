@@ -1716,8 +1716,8 @@ fn installed_sessions_receive_current_memory_and_recover_after_compaction_and_lo
             (memory_list(&prompt), prompt, events)
         };
         let expected = json!([
-            {"scope":"general","type":"note","text":tricky},
-            {"scope":"project","type":"decision","text":"Use wind power","date":"2031-03-04","reason":"The model is coastal"}
+            {"id":general,"scope":"general","type":"note","text":tricky},
+            {"id":harbor_note,"scope":"project","type":"decision","text":"Use wind power","date":"2031-03-04","reason":"The model is coastal"}
         ]);
         let project = || ProjectChoice::Project { id: harbor };
         assert_eq!(
@@ -1776,7 +1776,7 @@ fn installed_sessions_receive_current_memory_and_recover_after_compaction_and_lo
         assert_eq!(
             send(backend, "resume", ProjectChoice::General, None).0,
             Some(json!([
-                {"scope":"general","type":"note","text":"Edited preference"}
+                {"id":general,"scope":"general","type":"note","text":"Edited preference"}
             ]))
         );
         change(
@@ -1916,4 +1916,156 @@ fn conversation_project_identity_survives_rename_deletion_and_restore() {
     assert_eq!(save(ProjectChoice::Keep).project_id, Some(harbor));
     assert_eq!(stored()["project_id"], harbor);
     assert_ne!(stored()["project_application_id"], database);
+}
+
+fn memory_turn(f: &Fixture, backend: Backend, case: &str, text: &str) -> Conversation {
+    f.case(case);
+    let cancel = AtomicBool::new(false);
+    let files = if case == "files_memory" {
+        vec![
+            attach(
+                &f.store,
+                "fictional file.txt",
+                b"Please remember this: Prefer short replies",
+                None,
+                &[],
+            )
+            .id,
+        ]
+    } else {
+        vec![]
+    };
+    f.store
+        .send_turn(
+            Some(f.id),
+            backend,
+            "",
+            text,
+            ProjectChoice::Keep,
+            &files,
+            |event| {
+                if case == "memory_cancel" && matches!(event, Event::StepFinished(0, _)) {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            },
+            &cancel,
+        )
+        .unwrap()
+}
+
+#[test]
+fn installed_proposals_require_completed_calls_and_safe_turns() {
+    use pimp_core::memory::Outcome::*;
+    for backend in [Claude, Codex] {
+        for (case, text, outcome) in [
+            ("memory", "fictional bunu hatırla", Saved),
+            ("memory", "fictional", Open),
+            ("memory_web", "fictional", Open),
+            ("memory_web", "fictional bunu hatırla", Open),
+            ("files_memory", "fictional", Open),
+            ("files_memory", "fictional bunu hatırla", Open),
+        ] {
+            let f = Fixture::new();
+            let c = memory_turn(&f, backend, case, text);
+            assert_eq!(c.messages[1].error, None, "{backend:?} {case}");
+            let opened = f.store.open(c.id).unwrap();
+            let card = opened.messages[1].proposal.as_ref().unwrap();
+            assert_eq!(card.fields.text, "Prefer short replies");
+            assert_eq!(card.outcome, outcome);
+            assert_eq!(
+                Store::open(&f.store.programs.database)
+                    .unwrap()
+                    .memories()
+                    .unwrap()
+                    .len(),
+                usize::from(outcome == Saved)
+            );
+        }
+    }
+    let f = Fixture::new();
+    let c = memory_turn(&f, Codex, "memory_unknown", "fictional remember this");
+    assert_eq!(c.messages[1].proposal.as_ref().unwrap().outcome, Open);
+    for case in ["memory_cancel", "memory_failure"] {
+        let f = Fixture::new();
+        let c = memory_turn(&f, Codex, case, "fictional remember this");
+        assert!(c.messages[1].error.is_some());
+        assert!(f.store.open(f.id).unwrap().messages[1].proposal.is_none());
+        assert!(
+            Store::open(&f.store.programs.database)
+                .unwrap()
+                .memories()
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn cards_survive_restart_but_never_enter_quoted_history() {
+    use pimp_core::memory::{Outcome, ProposalAction};
+    let f = Fixture::new();
+    let c = memory_turn(&f, Codex, "memory", "fictional");
+    let card = c.messages[1].proposal.as_ref().unwrap();
+    let id = Uuid::parse_str(&card.id).unwrap();
+    assert!(
+        f.store
+            .chat_proposal(c.id, Uuid::new_v4(), ProposalAction::Skip)
+            .is_err()
+    );
+    let action = || ProposalAction::Save {
+        fields: None,
+        as_new: false,
+    };
+    let saved = f.store.chat_proposal(c.id, id, action()).unwrap();
+    assert_eq!(saved.outcome, Outcome::Saved);
+    let snapshot = fs::read(f.path()).unwrap();
+    assert_eq!(f.store.chat_proposal(c.id, id, action()).unwrap(), saved);
+    assert_eq!(fs::read(f.path()).unwrap(), snapshot);
+    let db = Store::open(&f.store.programs.database).unwrap();
+    assert_eq!(db.memories().unwrap().len(), 1);
+    f.store
+        .chat_proposal(c.id, id, ProposalAction::Undo)
+        .unwrap();
+    assert!(db.memories().unwrap().is_empty());
+    assert_eq!(db.memory_skip_count().unwrap(), 0);
+    let next = memory_turn(&f, Claude, "memory", "fictional");
+    let next_id = next.messages[3]
+        .proposal
+        .as_ref()
+        .unwrap()
+        .id
+        .parse()
+        .unwrap();
+    let prompt = fs::read_to_string(f.tmp.path().join("prompt")).unwrap();
+    assert!(prompt.contains("Quoted history"));
+    assert!(!prompt.contains("Prefer short replies") && !prompt.contains("undone"));
+    f.store
+        .chat_proposal(c.id, next_id, ProposalAction::Skip)
+        .unwrap();
+    assert_eq!(db.memory_skip_count().unwrap(), 1);
+    assert_eq!(
+        f.store.open(c.id).unwrap().messages[3]
+            .proposal
+            .as_ref()
+            .unwrap()
+            .outcome,
+        Outcome::Skipped
+    );
+}
+
+#[test]
+fn full_list_keeps_an_immediate_proposal_open() {
+    let f = Fixture::new();
+    let mut db = Store::open(&f.store.programs.database).unwrap();
+    for _ in 0..8 {
+        change(
+            &mut db,
+            serde_json::json!({"type":"save_memory","kind":"note","text":"a".repeat(500)}),
+        );
+    }
+    let c = memory_turn(&f, Codex, "memory", "fictional remember this");
+    let p = c.messages[1].proposal.as_ref().unwrap();
+    assert_eq!(p.issue, Some(pimp_core::memory::Issue::Full));
+    assert_eq!(p.outcome, pimp_core::memory::Outcome::Open);
+    assert_eq!(db.memories().unwrap().len(), 8);
 }

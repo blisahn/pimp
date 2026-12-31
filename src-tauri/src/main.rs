@@ -80,6 +80,16 @@ fn memories(db: State<'_, Db>) -> Result<Vec<Memory>, Error> {
 }
 
 #[tauri::command(async)]
+fn memory_skip_count(db: State<'_, Db>) -> Result<i64, Error> {
+    db.with(|state, path| state.open(&db.folder, path)?.memory_skip_count())
+}
+
+#[tauri::command(async)]
+fn clear_memory_skips(db: State<'_, Db>) -> Result<(), Error> {
+    db.with(|state, path| state.open(&db.folder, path)?.clear_memory_skips())
+}
+
+#[tauri::command(async)]
 fn apply(db: State<'_, Db>, action: Action, expected: Option<i64>) -> Result<Option<Id>, Error> {
     db.with(|state, path| {
         state
@@ -163,6 +173,9 @@ fn main() {
             open_external_url,
             snapshot,
             memories,
+            memory_skip_count,
+            clear_memory_skips,
+            chat::chat_proposal,
             apply,
             backup_status,
             restore_backup,

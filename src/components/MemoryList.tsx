@@ -1,9 +1,9 @@
 import { Brain, Pencil, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useI18n } from "@/lib/i18n";
-import type { Id, Memory } from "@/lib/model";
+import type { Id, Memory, MemoryFields } from "@/lib/model";
 import { useSettings } from "@/lib/settings";
-import { useApp } from "@/lib/state";
+import { reportError, useApp } from "@/lib/state";
 import { DateField } from "./forms/DateField";
 import { Editor } from "./forms/Forms";
 import { SelectField } from "./forms/SelectField";
@@ -25,18 +25,26 @@ interface Draft {
 
 type Scope = { value: string; label: string };
 
-function MemoryEditor({ draft, scopes, close }: { draft: Draft; scopes: Scope[]; close: () => void }) {
+export function MemoryEditor({ draft, scopes, close, proposal }: {
+  draft: Draft; scopes: Scope[]; close: () => void;
+  proposal?: { fields: MemoryFields; save: (fields: MemoryFields) => Promise<string | undefined> };
+}) {
   const { t } = useI18n();
   const { client, snapshot } = useApp();
   const { entry } = draft;
-  const [text, setText] = useState(entry?.text ?? "");
-  const [kind, setKind] = useState<string>(entry?.kind ?? "note");
+  const initial = proposal?.fields ?? entry;
+  const [text, setText] = useState(initial?.text ?? "");
+  const [kind, setKind] = useState<string>(initial?.kind ?? "note");
   const [scope, setScope] = useState(String(draft.project ?? "general"));
-  const [date, setDate] = useState(entry?.decided_on ?? snapshot.local_date);
-  const [reason, setReason] = useState(entry?.reason ?? "");
+  const [date, setDate] = useState(initial?.decided_on ?? snapshot.local_date);
+  const [reason, setReason] = useState(initial?.reason ?? "");
   const decision = kind === "decision";
   const count = lengthOf(text, decision ? reason : null);
-  return <Editor title={entry ? t.memory.edit : t.memory.add} close={close} expected={draft.expected}
+  const fields: MemoryFields = {
+    project_id: scope === "general" ? null : Number(scope),
+    text, kind: decision ? "decision" : "note", decided_on: decision ? date : null, reason: decision ? reason : null,
+  };
+  return <Editor submit={proposal && (() => proposal.save(fields))} title={entry || proposal ? t.memory.edit : t.memory.add} close={close} expected={draft.expected}
     recheck={async () => {
       const version = await client.dataVersion();
       const fresh = entry && (await client.memories()).find(e => e.id === entry.id);
@@ -44,10 +52,7 @@ function MemoryEditor({ draft, scopes, close }: { draft: Draft; scopes: Scope[];
       return same ? version : undefined;
     }}
     disabled={!lengthOf(text, null) || (decision && !date)}
-    action={() => ({
-      type: "save_memory", id: entry?.id ?? null, project_id: scope === "general" ? null : Number(scope),
-      text, kind: decision ? "decision" : "note", decided_on: decision ? date : null, reason: decision ? reason : null,
-    })}>
+    action={() => ({ type: "save_memory", id: entry?.id ?? null, ...fields })}>
     <label>{t.memory.text}<Textarea className="max-h-36" name="text" required value={text} onChange={e => setText(e.target.value)}/></label>
     <div className="grid grid-cols-2 gap-3">
       <SelectField name="kind" label={t.memory.kind} value={kind} onValueChange={setKind}
@@ -101,16 +106,20 @@ export function MemoryList({ projectId }: { projectId?: Id }) {
   const { settings: { language } } = useSettings();
   const [draft, setDraft] = useState<Draft>();
   const [filter, setFilter] = useState("all");
+  const [skips, setSkips] = useState(0);
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{ entries: Memory[]; expected: number } | null>();
 
   useEffect(() => {
     let current = true;
+    if (projectId === undefined) client.memorySkipCount().then(count => {
+      if (current) setSkips(count);
+    }, reportError);
     client.memories().then(entries => {
       if (current) setResult({ entries, expected: snapshot.data_version });
     }, () => { if (current) setResult(null); });
     return () => { current = false; };
-  }, [client, snapshot, retry]);
+  }, [client, snapshot, retry, projectId]);
 
   const groups = new Map<string, Memory[]>();
   for (const entry of result?.entries ?? []) {
@@ -158,6 +167,13 @@ export function MemoryList({ projectId }: { projectId?: Id }) {
     {content}
   </section> : <>
     <p>{t.memory.help}</p>
+    {skips > 0 && <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+      {t.memory.skipped(skips)}
+      <Button size="sm" variant="outline" onClick={() => void client.clearMemorySkips().then(() => {
+        setSkips(0);
+        setRetry(n => n + 1);
+      }, reportError)}>{t.memory.clear}</Button>
+    </div>}
     <div className="flex items-end justify-between gap-3">
       <SelectField label={t.memory.filter} value={selected} onValueChange={setFilter}
         options={[{ value: "all", label: t.all }, ...available]}/>

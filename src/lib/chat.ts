@@ -1,4 +1,4 @@
-import type { ApiError, Id } from "./model";
+import type { ApiError, Id, Memory, MemoryFields } from "./model";
 
 export type ApiBackend = "open_ai_api" | "anthropic_api";
 export type InstalledBackend = "codex" | "claude";
@@ -74,7 +74,20 @@ export interface Question {
   multiple: boolean;
 }
 
+export interface MemoryProposal {
+  id: string;
+  fields: MemoryFields;
+  project_name: string | null;
+  before: Memory | null;
+  saved: Memory | null;
+  outcome: "open" | "saved" | "skipped" | "undone";
+  issue: "full" | "changed" | "restored" | null;
+}
+
+export type ProposalAction = { type: "save"; fields?: MemoryFields; as_new: boolean } | { type: "skip" | "undo" };
+
 export interface ChatMessage {
+  proposal?: MemoryProposal;
   questions: Question[];
   role: "user" | "assistant";
   text: string;
@@ -142,6 +155,7 @@ export interface ChatApi {
   chatModelChoices(backend: InstalledBackend): Promise<ModelChoice[]>;
   chatRename(id: ConversationId, title: string): Promise<void>;
   chatList(query?: string, signal?: AbortSignal): Promise<ChatEntry[]>;
+  chatProposal(id: ConversationId, proposalId: string, action: ProposalAction): Promise<MemoryProposal>;
   chatOpen(id: ConversationId): Promise<Conversation>;
   chatDelete(id: ConversationId): Promise<{ remaining_programs: InstalledBackend[]; remaining_files: boolean }>;
   chatSend(request: ChatSendRequest, onEvent: (event: ChatEvent) => void): Promise<Conversation>;

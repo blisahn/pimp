@@ -255,7 +255,9 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, input: Vec<Value>) -> R
                     "content_block_start" => {
                         let block = &e["content_block"];
                         tool(turn, block)?;
-                        if block["name"] == "mcp__pimp__ask_user" {
+                        if block["name"] == "mcp__pimp__ask_user"
+                            || block["name"] == "mcp__pimp__propose_memory"
+                        {
                             inputs.insert(
                                 e["index"].as_u64().unwrap_or_default(),
                                 (string(&block["id"])?.into(), String::new()),
@@ -339,7 +341,7 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, input: Vec<Value>) -> R
                 if turn.c.messages.last().unwrap().text.is_empty() {
                     if let Some(text) = v["result"].as_str() {
                         turn.delta(text)?;
-                    } else if turn.answer().questions.is_empty() {
+                    } else if turn.answer().questions.is_empty() && turn.proposals.is_empty() {
                         return Err(Failure::Protocol);
                     }
                 }
@@ -355,6 +357,9 @@ pub(super) fn run(turn: &mut Turn, resume: Option<Uuid>, input: Vec<Value>) -> R
 }
 
 fn tool(turn: &mut Turn, b: &Value) -> Result<()> {
+    if b["type"] == "server_tool_use" || b["type"] == "web_search_tool_result" {
+        turn.external_tool = true;
+    }
     if b["type"] == "tool_use" || b["type"] == "server_tool_use" {
         let name = match string(&b["name"])? {
             "web_search" if b["type"] == "server_tool_use" => "WebSearch",

@@ -218,6 +218,8 @@ export const tr = {
   zoneMissing: "saat dilimi belirtilmemiş",
   zonePlaceholder: "Örn. Europe/Paris",
   memory: {
+    skipped: (n: number) => `Atlanan öneriler: ${n}`,
+    clear: "Atlanan önerileri temizle",
     help: "Asistanlar açık genel kayıtları her sohbette, proje kayıtlarını yalnızca o projenin sohbetlerinde okur. Bu kayıtlar seçtiğin sağlayıcıya gönderilir.",
     empty: "Henüz kayıt yok. Örneğin “Yanıtları kısa tut” diye bir not ekleyebilirsin.",
     add: "Hafızaya ekle",

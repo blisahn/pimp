@@ -477,6 +477,10 @@ fn no_mcp_tool_exposes_or_changes_memory() {
         ("save_deadline", json!({"id":1,"label":"Example date"})),
         ("save_link", json!({"id":1,"title":"Example link"})),
         (
+            "propose_memory",
+            json!({"scope":"general","type":"note","text":"Use concise replies"}),
+        ),
+        (
             "ask_user",
             json!({"questions":[{"title":"Example question","options":["A","B"]}]}),
         ),
@@ -1180,6 +1184,18 @@ fn only_chat_can_ask_questions_even_without_a_database() {
             .to_string()
             .contains("ask_user")
     );
+    assert!(
+        !external
+            .request("tools/list", None)
+            .to_string()
+            .contains("propose_memory")
+    );
+    let proposal = json!({"scope":"project","type":"decision","text":"Use metric units","date":"2030-04-02","replaces":8});
+    let result = external.request(
+        "tools/call",
+        Some(json!({"name":"propose_memory","arguments":proposal})),
+    );
+    assert!(result.get("error").is_some() || result["result"]["isError"] == true);
     let question = json!({"title":"Date", "options":["March","April"]});
     let input = json!({"questions":[question]});
     let result = external.request(
@@ -1193,6 +1209,16 @@ fn only_chat_can_ask_questions_even_without_a_database() {
         .args(["--chat-turn", "1234567890abcdef1234567890abcdef"]);
     let mut chat = McpClient::spawn_command(cmd);
     chat.initialize("chat", None);
+    assert!(
+        chat.call_tool("propose_memory", proposal)
+            .to_string()
+            .contains("may still decline")
+    );
+    chat.call_err(
+        "propose_memory",
+        json!({"scope":"general","type":"decision","text":"Missing date"}),
+    );
+    assert!(!path.exists());
     assert!(
         chat.request("tools/list", None)["result"]["tools"]
             .as_array()

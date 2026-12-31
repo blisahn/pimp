@@ -74,6 +74,8 @@ Search, area management and settings remain available at either width (ADR 0029)
    Memory lists General first, then projects by name. Filter by scope, add or edit notes and dated
    decisions with optional reasons, switch entries on or off, and delete with undo. Counters show
    the 500-character entry limit and 4,000 enabled characters per list (ADR 0036).
+   When proposals have been skipped, show the count and an option to clear the list. Keep the
+   latest 100 skips across all scopes. No assistant receives the skip list.
 7. **Assistants.** ChatGPT, Codex and Claude Code can read, add and change data through `pimp-mcp`, never delete.
    Assistants may create an area with 1 to 8 stages and up to 8 fields. Only the user can edit them.
    If no area fits, chat asks first unless the user already requested a new area. An assistant's changes
@@ -111,6 +113,17 @@ Search, area management and settings remain available at either width (ADR 0029)
    memory. The app supplies the list as quoted JSON at session start, after a change, and on the
    turn after compaction. Each list replaces the previous one. Memory guides preferences for how
    to answer and work, with the current message first and project memory ahead of General (ADR 0036).
+   Only during a chat turn, `propose_memory` can suggest a lasting note or decision, including a
+   replacement by entry ID. The tool writes nothing. Show the first valid completed proposal under
+   the answer, alongside any questions. Ignore duplicates and skipped texts in the same scope.
+   Cancelled or failed turns produce no proposal. Save immediately only for an explicit Turkish
+   or English request in the user's own message when there are no attachments and every tool
+   step belongs to PIMP. Web searches and unknown tools always require review.
+   Open cards show the scope, type, text, date, reason and any previous text. Save, edit or skip
+   even on earlier messages. A full list links to Memory. A changed replacement can be saved
+   as a new entry. Show the exact saved text with Undo until the user undoes it. Undo only
+   affects unchanged entries. Keep outcomes across restarts and omit them and proposal content
+   from quoted history. After skipping, start from quoted history to avoid replaying tool arguments.
    On the chat page, hide the history list to give the thread its space. The app remembers this
    preference, and the thread toolbar can restore the list or start a new chat and shows reply activity.
    Arrow keys move through chats, Enter opens, F2 renames and Delete asks for confirmation.

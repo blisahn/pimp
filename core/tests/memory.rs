@@ -538,3 +538,218 @@ fn a_memory_read_failure_is_a_chat_storage_error() {
         Err(Error::Storage(_))
     ));
 }
+
+mod proposals {
+    use super::*;
+    use pimp_core::{
+        chat::ChatStore,
+        memory::{Issue, Outcome, Proposal, ProposalAction, ProposeMemory},
+    };
+
+    fn input(text: &str, replaces: Option<Id>) -> ProposeMemory {
+        serde_json::from_value(
+            json!({"scope":"general","type":"note","text":text,"replaces":replaces}),
+        )
+        .unwrap()
+    }
+
+    fn save() -> ProposalAction {
+        ProposalAction::Save {
+            fields: None,
+            as_new: false,
+        }
+    }
+
+    fn act(chat: &mut ChatStore, p: Proposal, action: ProposalAction) -> Proposal {
+        chat.act_on_proposal(p, action, |_| Ok(())).unwrap()
+    }
+
+    #[test]
+    fn skip_scope_normalization_and_retention() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fixture");
+        let mut store = Store::open(&path).unwrap();
+        projects(&mut store);
+        let mut chat = ChatStore::open(&path).unwrap();
+        let other = add(&mut store, note(Some(2), "Other project"));
+        let old = add(&mut store, note(None, "IŞIK    ölçüsü"));
+        let sent = store.memories().unwrap();
+        assert!(
+            chat.proposal(input("  ışık\nÖLÇÜSÜ ", None), "one".into(), None, &sent)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            chat.proposal(input("Other", Some(other)), "one".into(), Some(1), &sent)
+                .unwrap()
+                .is_none()
+        );
+        store
+            .apply(
+                SetMemoryEnabled {
+                    id: old,
+                    enabled: false,
+                },
+                NOW,
+                None,
+            )
+            .unwrap();
+        assert!(
+            chat.proposal(input("New", Some(old)), "one".into(), None, &sent)
+                .unwrap()
+                .is_none()
+        );
+        let project = || {
+            serde_json::from_value(json!({"scope":"project","type":"note","text":"Işık ölçüsü"}))
+                .unwrap()
+        };
+        assert!(chat.proposal(project(), "one".into(), None, &sent).is_err());
+        let first = chat
+            .proposal(project(), "one".into(), Some(1), &sent)
+            .unwrap()
+            .unwrap();
+        let mut interrupted = first.clone();
+        chat.act_on_proposal(first, ProposalAction::Skip, |p| {
+            interrupted = p.clone();
+            Ok(())
+        })
+        .unwrap();
+        chat.recover_proposal(&mut interrupted).unwrap();
+        assert_eq!(interrupted.outcome, Outcome::Skipped);
+        assert!(
+            chat.proposal(project(), "two".into(), Some(1), &sent)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            chat.proposal(project(), "two".into(), Some(2), &sent)
+                .unwrap()
+                .is_some()
+        );
+        for i in 0..100 {
+            let p = chat
+                .proposal(
+                    input(&format!("Fixture {i}"), None),
+                    i.to_string(),
+                    None,
+                    &[],
+                )
+                .unwrap()
+                .unwrap();
+            act(&mut chat, p, ProposalAction::Skip);
+        }
+        assert_eq!(store.memory_skip_count().unwrap(), 100);
+        assert!(
+            chat.proposal(project(), "new".into(), Some(1), &sent)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            chat.proposal(input("  FİXTURE\t 99 ", None), "last".into(), None, &[])
+                .unwrap()
+                .is_none()
+        );
+        store.clear_memory_skips().unwrap();
+        assert_eq!(store.memory_skip_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn checkpoint_before_and_after_commit_for_add_replace_and_undo() {
+        for replace in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("fixture");
+            let mut store = Store::open(&path).unwrap();
+            let id = replace.then(|| add(&mut store, note(None, "Before")));
+            let mut chat = ChatStore::open(&path).unwrap();
+            let card = chat
+                .proposal(
+                    input("After", id),
+                    "fixture".into(),
+                    None,
+                    &store.memories().unwrap(),
+                )
+                .unwrap()
+                .unwrap();
+            let mut checkpoint = card.clone();
+            let mut current = card.clone();
+            for undo in [false, true] {
+                let action = || if undo { ProposalAction::Undo } else { save() };
+                for commit in [false, true] {
+                    let result = chat.act_on_proposal(current.clone(), action(), |p| {
+                        checkpoint =
+                            serde_json::from_value(serde_json::to_value(p).unwrap()).unwrap();
+                        if commit {
+                            Ok(())
+                        } else {
+                            Err(std::io::Error::other("Interrupted"))
+                        }
+                    });
+                    assert_eq!(result.is_ok(), commit);
+                    chat = ChatStore::open(&path).unwrap();
+                    chat.recover_proposal(&mut checkpoint).unwrap();
+                    if !commit {
+                        assert_eq!(checkpoint.outcome, current.outcome);
+                        continue;
+                    }
+                    current = checkpoint.clone();
+                }
+                if !undo {
+                    assert_eq!(current.outcome, Outcome::Saved);
+                    let saved = store.memories().unwrap();
+                    assert_eq!(saved.len(), 1);
+                    assert_eq!(saved[0].fields.text, "After");
+                    assert_eq!(act(&mut chat, card.clone(), save()).outcome, Outcome::Saved);
+                    assert_eq!(saved, store.memories().unwrap());
+                }
+            }
+            assert_eq!(current.outcome, Outcome::Undone);
+            let rows = store.memories().unwrap();
+            assert_eq!(rows.len(), usize::from(replace));
+            if replace {
+                assert_eq!(rows[0].fields.text, "Before");
+                assert!(rows[0].proposal_id.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn changed_entries_are_protected_before_and_after_an_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fixture");
+        let mut store = Store::open(&path).unwrap();
+        let id = add(&mut store, note(None, "Before"));
+        let mut chat = ChatStore::open(&path).unwrap();
+        let p = chat
+            .proposal(
+                input("After", Some(id)),
+                "fixture".into(),
+                None,
+                &store.memories().unwrap(),
+            )
+            .unwrap()
+            .unwrap();
+        let edit = |id| SaveMemory {
+            id: Some(id),
+            fields: note(None, "Changed"),
+        };
+        store.apply(edit(id), NOW, None).unwrap();
+        let p = act(&mut chat, p, save());
+        assert_eq!(p.issue, Some(Issue::Changed));
+        let action = |text| ProposalAction::Save {
+            as_new: true,
+            fields: Some(note(None, text)),
+        };
+        assert!(
+            chat.act_on_proposal(p.clone(), action("  "), |_| Ok(()))
+                .is_err()
+        );
+        let saved = act(&mut chat, p, action("  Edited  "));
+        let entry = saved.saved.as_ref().unwrap();
+        assert_eq!(entry.fields.text, "Edited");
+        assert_ne!(entry.id, id);
+        store.apply(edit(entry.id), NOW, None).unwrap();
+        let p = act(&mut chat, saved, ProposalAction::Undo);
+        assert_eq!(p.issue, Some(Issue::Changed));
+        assert_eq!(store.memories().unwrap().len(), 2);
+    }
+}

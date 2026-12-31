@@ -9,6 +9,7 @@ import { shortcut } from "@/lib/platform";
 import { useSettings } from "@/lib/settings";
 import { useApp, reportError } from "@/lib/state";
 import { Activity, Answer } from "./Answer";
+import { MemoryCard } from "./MemoryCard";
 import { Changes } from "./Changes";
 import { Questions, type Answers } from "./Questions";
 import { Earlier } from "./Earlier";
@@ -21,7 +22,8 @@ import { draftLimit } from "./useAttachmentDrafts";
 import { carriesFiles } from "@/lib/attachmentFrame";
 import "./chat.css";
 
-function Reply({ item, active, fresh, configure, retry, open, latest = false, send, initial, remember }: {
+function Reply({ memory, item, active, fresh, configure, retry, open, latest = false, send, initial, remember }: {
+  memory?: React.ReactNode;
   initial?: Answers; remember?: (answers: Answers) => void;
   fresh: boolean; latest?: boolean; send?: (text: string) => void;
   item: ChatMessage; active: boolean; configure: () => void; retry?: () => void; open: (id: Id) => void;
@@ -29,6 +31,7 @@ function Reply({ item, active, fresh, configure, retry, open, latest = false, se
   return <div className="chat-reply grid min-w-0 gap-1" data-fresh={fresh}>
     <Answer item={item} active={active} configure={configure} retry={retry}/>
     {!!item.change_ids.length && <Changes ids={item.change_ids} open={open}/>}
+    {memory}
     {!!item.questions.length && <Questions key={JSON.stringify(item.questions)} questions={item.questions}
       latest={latest || active} send={send} initial={initial} remember={remember}/>}
   </div>;
@@ -47,7 +50,7 @@ export function Chat({ options, project, open, page, covered }: {
   const visible = page || !!chatOpen;
   const history = earlier && !page;
   const { draft, setDraft, thread, freshFrom, messages, partial, id, running, following, activeId, unread, loading,
-    project: { project: chatProject, project_id: chatProjectId }, savedProject, setChoice, answers, readError, retryRead, copyToNew, hasNewDraft, canSelect, send, select, deleted, announcement, sendError,
+    updateProposal, project: { project: chatProject, project_id: chatProjectId }, savedProject, setChoice, answers, readError, retryRead, copyToNew, hasNewDraft, canSelect, send, select, deleted, announcement, sendError,
     fileCards, addFiles, removeFile, filesForSend, canRetryRefusal } = useConversation(options, visible && !history && !covered, page, page ? null : project ?? null);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -193,6 +196,8 @@ export function Chat({ options, project, open, page, covered }: {
         ? item.text.split("\n").map((line, i) => <span key={i} className={line.startsWith("> ") ? "chat-question-quote text-muted-foreground" : undefined}>{i > 0 && "\n"}{line}</span>)
         : item.text}</p>}
     </div> : <Reply key={key} fresh={fresh} item={item} active={false} configure={() => options.configure(item.backend ?? backend)} open={open}
+      memory={id && item.proposal && <MemoryCard key={item.proposal.id} conversation={id} options={options}
+        proposal={item.proposal} update={updateProposal}/>}
       latest={index === messages.length - 1}
       initial={saved?.index === index ? saved.values : undefined}
       remember={id && item.questions.length ? values => answers.current.set(id, { index, values }) : undefined}
@@ -200,7 +205,7 @@ export function Chat({ options, project, open, page, covered }: {
       retry={!busySending && !changingKey && previous && (previous.text.trim() || filesForSend(retrySource, previous.attachments).length)
         && (retrySource !== "retry-refusal" || canRetryRefusal(previous.attachments))
         ? () => submit(previous.text, retrySource, previous.attachments) : undefined}/>;
-  }), [messages, busySending, changingKey, options, open, freshFrom, chatProject, projectLabels, id, answers, fileCards, visible, history, covered, canRetryRefusal]);
+  }), [messages, updateProposal, busySending, changingKey, options, open, freshFrom, chatProject, projectLabels, id, answers, fileCards, visible, history, covered, canRetryRefusal]);
 
   const suggestions = chatProject !== null ? [
     w("Son tarihi resmi sayfadan kontrol et", "Check the deadline on the official page"),

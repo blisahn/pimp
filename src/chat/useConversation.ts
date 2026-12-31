@@ -2,7 +2,7 @@ import type { Project } from "@/lib/model";
 import type { Answers } from "./Questions";
 import { chatTransition } from "./transition";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Attachment, ChatError, ChatEvent, ChatMessage, ChatProjectChoice, Conversation } from "@/lib/chat";
+import type { Attachment, ChatError, ChatEvent, ChatMessage, ChatProjectChoice, Conversation, MemoryProposal } from "@/lib/chat";
 import { useApp, reportError } from "@/lib/state";
 import { failureOf, installed, type Options } from "./options";
 import { failures, sendFailures } from "./words";
@@ -132,7 +132,7 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     }
     if (shown.current && selected) {
       for (const change of last?.change_ids ?? []) chatWrites.current.ids.add(change);
-      announce(last ? [last.text, ...last.questions.map(q => q.title)].join("\n") : "");
+      announce(last ? [last.text, last.proposal?.saved?.text ?? last.proposal?.fields.text, ...last.questions.map(q => q.title)].filter(Boolean).join("\n") : "");
     } else if (result) setUnread(prev => new Set(prev).add(result.id));
     chatWrites.current.pending = false;
     // A switch back to this turn may still be waiting for the transition snapshot.
@@ -368,7 +368,11 @@ export function useConversation(options: Options, visible: boolean, page: boolea
     void select();
   }
 
-  return { draft, setDraft, project: following && prior.current ? prior.current : effectiveProject, savedProject,
+  const updateProposal = useCallback((proposal: MemoryProposal) => {
+    setMessages(items => items.map(item => item.proposal?.id === proposal.id ? { ...item, proposal } : item));
+  }, []);
+
+  return { draft, setDraft, updateProposal, project: following && prior.current ? prior.current : effectiveProject, savedProject,
     setChoice: (project?: Project | null) => saveChoice(current.current, project), answers, readError, retryRead: () => retry(n => n + 1),
     fileCards: files.cards(id), addFiles: (selected: File[]) => files.add(current.current, selected),
     removeFile: (card: DraftFile) => files.remove(current.current, card), filesForSend, canRetryRefusal,

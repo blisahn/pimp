@@ -1816,3 +1816,74 @@ test("the project picker keeps the stored name and shows a quiet memory notice w
   await userEvent.click(screen.getByRole("option", { name: "Genel" }));
   expect(screen.queryByText("Proje hafızası kullanılamıyor.")).toBeNull();
 });
+
+function memoryProposal() {
+  const fields = { kind: "decision" as const, text: "Use metric units", project_id: saved.project_id,
+    reason: "Lab convention", decided_on: "2031-01-01" };
+  return { id: "proposal", fields, project_name: saved.project, before: { ...fields, id: 1, enabled: true, text: "Use feet" },
+    outcome: "open" as const, issue: null, saved: null };
+}
+
+test("an older proposal saves once by ID and offers undo for the final text", async () => {
+  const user = userEvent.setup();
+  const proposal = memoryProposal();
+  saved.messages[1]!.proposal = proposal;
+  saved.messages.push(saved.messages[0]!, { ...saved.messages[1]!, proposal: undefined, change_ids: [] });
+  api.chatOpen = async () => saved;
+  let finish!: (value: Awaited<ReturnType<Api["chatProposal"]>>) => void;
+  api.chatProposal = vi.fn<Api["chatProposal"]>().mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  await earlier();
+  const card = within(screen.getByRole("region", { name: "Hafıza önerisi" }));
+  expect(card.getByText(/Use feet/)).toBeTruthy();
+  expect(card.getByText("Lab convention")).toBeTruthy();
+  expect(card.getByText(/Karar/).textContent).toContain(saved.project);
+  const save = card.getByRole("button", { name: "Kaydet" });
+  save.focus();
+  await user.keyboard("{Enter}");
+  fireEvent.click(save);
+  expect(api.chatProposal).toHaveBeenCalledTimes(1);
+  expect(api.chatProposal).toHaveBeenCalledWith(saved.id, proposal.id, { type: "save", as_new: false });
+  await act(async () => finish({ ...proposal, outcome: "saved", saved: { ...proposal.before, text: "Saved version" } }));
+  const line = screen.getByText("Saved version").closest('[role="status"]')!;
+  fireEvent.click(within(line as HTMLElement).getByRole("button", { name: "Geri al" }));
+  await act(async () => finish({ ...proposal, outcome: "undone" }));
+  expect(await screen.findByText("Hafıza kaydı geri alındı.")).toBeTruthy();
+});
+
+test("a proposal can be edited while questions remain available", async () => {
+  const proposal = memoryProposal();
+  saved.messages[1]!.proposal = proposal;
+  api.chatProposal = vi.fn<Api["chatProposal"]>().mockResolvedValue({
+    ...proposal, outcome: "saved", saved: { ...proposal.before, text: "Edited" },
+  });
+  const log = await openQuestions(true);
+  const card = within(log.getByRole("region", { name: "Hafıza önerisi" }));
+  fireEvent.click(card.getByRole("button", { name: "Düzenle" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Metin"), { target: { value: "Edited" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Kaydet" }));
+  expect(await log.findByText("Edited")).toBeTruthy();
+  expect(api.chatProposal).toHaveBeenCalledWith(saved.id, proposal.id,
+    { type: "save", as_new: false, fields: { ...proposal.fields, text: "Edited" } });
+  expect(log.getByRole("radio", { name: "Mart" })).toBeTruthy();
+  expect(api.chatSend).not.toHaveBeenCalled();
+});
+
+test("skipping leaves a quiet line and the memory page can clear the count", async () => {
+  const proposal = memoryProposal();
+  saved.messages[1]!.proposal = proposal;
+  api.chatOpen = async () => saved;
+  api.chatProposal = vi.fn<Api["chatProposal"]>().mockResolvedValue({ ...proposal, outcome: "skipped" });
+  api.memorySkipCount = vi.fn().mockResolvedValueOnce(1).mockResolvedValue(0);
+  api.clearMemorySkips = vi.fn(async () => {});
+  await earlier();
+  click("Atla");
+  expect(await screen.findByText("Öneri atlandı.")).toBeTruthy();
+  expect(screen.queryByText("Lab convention")).toBeNull();
+  click("Ayarlar");
+  fireEvent.click(await screen.findByRole("tab", { name: "Hafıza" }));
+  expect(await screen.findByText("Atlanan öneriler: 1")).toBeTruthy();
+  click("Atlanan önerileri temizle");
+  await waitFor(() => expect(screen.queryByText("Atlanan öneriler: 1")).toBeNull());
+  expect(api.clearMemorySkips).toHaveBeenCalledOnce();
+});

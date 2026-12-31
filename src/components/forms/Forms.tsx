@@ -38,9 +38,10 @@ interface ConflictState {
   snapshot: Snapshot;
 }
 
-export function Editor({ title, children, action, expected, recheck, safeSave, close, created, disabled }: FormProps & {
+export function Editor({ title, children, submit, action, expected, recheck, safeSave, close, created, disabled }: FormProps & {
   title: string;
   children: ReactNode;
+  submit?: () => Promise<string | undefined>;
   action?: (data: FormData) => Action | null;
   expected?: number;
   /** After an unrelated change: the version to retry with, or undefined if this item changed too. */
@@ -110,7 +111,7 @@ export function Editor({ title, children, action, expected, recheck, safeSave, c
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) guard(close); }}>
     <DialogContent aria-describedby={undefined} showCloseButton={false} className="editor" onCloseAutoFocus={event => {
-      const target = opener instanceof HTMLElement && opener.isConnected && opener.closest(".project-panel, .settings-window")
+      const target = opener instanceof HTMLElement && opener.isConnected && opener.closest(".project-panel, .settings-window, .chat")
         ? opener : document.querySelector<HTMLElement>("main[inert] ~ .project-panel .close-project");
       if (target) {
         event.preventDefault();
@@ -121,6 +122,14 @@ export function Editor({ title, children, action, expected, recheck, safeSave, c
       <form ref={setFormRef} onSubmit={async e => {
         e.preventDefault();
         if (busy) return;
+        if (submit) {
+          setChecking(true);
+          setSaveError(undefined);
+          const error = await submit().finally(() => setChecking(false));
+          if (error) setSaveError(error);
+          else close();
+          return;
+        }
         if (!safeSave) {
           const next = action?.(new FormData(e.currentTarget));
           if (!next) return;

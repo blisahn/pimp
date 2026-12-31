@@ -411,6 +411,25 @@ pub(crate) struct SendRequest {
 }
 
 #[tauri::command]
+pub(crate) async fn chat_proposal(
+    chat: State<'_, Chat>,
+    id: Uuid,
+    proposal_id: Uuid,
+    action: pimp_core::memory::ProposalAction,
+) -> Result<pimp_core::memory::Proposal, ChatError> {
+    let chat = chat.inner().clone();
+    blocking(move || {
+        chat.conversations()?
+            .chat_proposal(id, proposal_id, action)
+            .map_err(|error| match error.downcast::<pimp_core::Error>() {
+                Ok(error) => ChatError::Core(error),
+                Err(error) => error.into(),
+            })
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn chat_send(
     app: AppHandle,
     chat: State<'_, Chat>,

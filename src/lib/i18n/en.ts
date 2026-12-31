@@ -219,6 +219,8 @@ export const en = {
   zoneMissing: "no time zone set",
   zonePlaceholder: "E.g. Europe/Paris",
   memory: {
+    skipped: (n: number) => `Skipped proposals: ${n}`,
+    clear: "Clear skipped proposals",
     help: "Assistants read enabled general entries in every chat and project entries only in that project’s chats. These entries are sent to your chosen provider.",
     empty: "No entries yet. Try adding a note like “Keep answers short”.",
     add: "Add to memory",

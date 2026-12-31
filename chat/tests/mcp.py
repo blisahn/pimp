@@ -24,7 +24,8 @@ for line in sys.stdin:
             {"name": "read", "description": (directory / "description").read_text(), "inputSchema": schema}
         ]}
         if len(sys.argv) > 3:
-            result["tools"].append({"name": "ask_user", "inputSchema": schema})
+            for name in ("ask_user", "propose_memory"):
+                result["tools"].append({"name": name, "inputSchema": schema, "annotations": {"readOnlyHint": True}})
     elif request["method"] == "tools/call":
         name = request["params"]["name"]
         calls += 1

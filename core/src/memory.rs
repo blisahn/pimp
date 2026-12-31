@@ -1,3 +1,9 @@
+mod proposal;
+mod request;
+
+pub use proposal::*;
+pub use request::requests_memory;
+
 use crate::{
     Error, Result, Store,
     model::{Id, Memory, MemoryFields, MemoryKind},
@@ -93,25 +99,7 @@ pub(crate) fn save(
     now: DateTime<Utc>,
 ) -> Result<Option<Id>> {
     let current = id.map(|id| find(tx, id)).transpose()?;
-    fields.text = fields.text.trim().into();
-    if fields.text.is_empty() {
-        return Err(Error::Invalid("Memory text is required."));
-    }
-    fields.reason = fields
-        .reason
-        .map(|reason| reason.trim().to_owned())
-        .filter(|reason| !reason.is_empty());
-    let kind = match fields.kind {
-        MemoryKind::Note if fields.reason.is_some() || fields.decided_on.is_some() => {
-            return Err(Error::Invalid("A note cannot have a reason or a date."));
-        }
-        MemoryKind::Decision if fields.decided_on.is_none() => {
-            return Err(Error::Invalid("A decision needs a date."));
-        }
-        MemoryKind::Note => "note",
-        MemoryKind::Decision => "decision",
-    };
-    let date = fields.decided_on.map(checked_date).transpose()?;
+    normalize(&mut fields)?;
     if current.as_ref().is_some_and(|entry| entry.fields == fields) {
         return Ok(None);
     }
@@ -129,19 +117,7 @@ pub(crate) fn save(
         check_capacity(tx, fields.project_id, id, length)?;
     }
     if let Some(id) = id {
-        tx.execute(
-            "UPDATE memories SET project_id=?,kind=?,text=?,reason=?,decided_on=?,updated_at=?
-             WHERE id=?",
-            params![
-                fields.project_id,
-                kind,
-                fields.text,
-                fields.reason,
-                date,
-                now.to_rfc3339(),
-                id
-            ],
-        )?;
+        update(tx, id, &fields, now)?;
         Ok(None)
     } else {
         tx.execute(
@@ -149,10 +125,10 @@ pub(crate) fn save(
              VALUES (?,?,?,?,?,?6,?6)",
             params![
                 fields.project_id,
-                kind,
+                kind_name(fields.kind),
                 fields.text,
                 fields.reason,
-                date,
+                fields.decided_on.map(|date| date.to_string()),
                 now.to_rfc3339()
             ],
         )?;
@@ -175,6 +151,53 @@ pub(crate) fn set_enabled(tx: &Transaction, id: Id, enabled: bool) -> Result<()>
     tx.execute(
         "UPDATE memories SET enabled=? WHERE id=?",
         params![enabled, id],
+    )?;
+    Ok(())
+}
+
+fn normalize(fields: &mut MemoryFields) -> Result<()> {
+    fields.text = fields.text.trim().into();
+    if fields.text.is_empty() {
+        return Err(Error::Invalid("Memory text is required."));
+    }
+    fields.reason = fields
+        .reason
+        .take()
+        .map(|reason| reason.trim().to_owned())
+        .filter(|reason| !reason.is_empty());
+    match fields.kind {
+        MemoryKind::Note if fields.reason.is_some() || fields.decided_on.is_some() => {
+            return Err(Error::Invalid("A note cannot have a reason or a date."));
+        }
+        MemoryKind::Decision if fields.decided_on.is_none() => {
+            return Err(Error::Invalid("A decision needs a date."));
+        }
+        _ => {}
+    };
+    fields.decided_on.map(checked_date).transpose()?;
+    Ok(())
+}
+
+fn kind_name(kind: MemoryKind) -> &'static str {
+    match kind {
+        MemoryKind::Note => "note",
+        MemoryKind::Decision => "decision",
+    }
+}
+
+fn update(tx: &Transaction, id: Id, fields: &MemoryFields, now: DateTime<Utc>) -> Result<()> {
+    tx.execute(
+        "UPDATE memories SET project_id=?,kind=?,text=?,reason=?,decided_on=?,updated_at=?
+             WHERE id=?",
+        params![
+            fields.project_id,
+            kind_name(fields.kind),
+            fields.text,
+            fields.reason,
+            fields.decided_on.map(|date| date.to_string()),
+            now.to_rfc3339(),
+            id
+        ],
     )?;
     Ok(())
 }
