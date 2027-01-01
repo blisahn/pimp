@@ -33,8 +33,8 @@ Read this first in a new session. Update it when a step finishes; keep it under 
 7. 0.16.0 (2026-12-31): assistant memory (ADR 0036, schema 6), chats keep their project (ADR 0035), hideable chat list.
    Window tests with Codex and Claude Code: `memory.py`, `read.py`, `propose.py` in `.orchestra/state/window/`.
    Memory over the two APIs was tested only against local servers. Skills may come later.
-   Installed, and the user confirmed it with Claude Code. Open: does Codex propose a stated decision by itself since
-   51d041d? Check with `rare.py` (its usage limit stopped the last run).
+   Installed, and the user confirmed it with Claude Code. Since 51d041d Codex also proposes stated decisions and
+   preferences by itself: `rare.py` passed in 3 of 3 runs on 2027-01-01.
 
 ## Open
 - The "Task completed" notice covers the chat composer for a few seconds when the panel is open. Seen while recording.
